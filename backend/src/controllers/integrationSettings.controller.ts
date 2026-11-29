@@ -1,14 +1,18 @@
 import { Request, Response } from 'express';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
-import { listGeminiModels } from '../services/integrations/gemini.client';
+import { DEFAULT_GEMINI_MODEL, listGeminiModels } from '../services/integrations/gemini.client';
 import {
   clearInvoiceAi,
+  getInvoiceAiConfig,
   parseApiKey,
   parseModel,
   readInvoiceAiStatus,
   saveInvoiceAi,
   storedApiKey,
+  storedModel,
 } from '../services/integrations/invoiceAi.service';
+import { prepareFilesForReading, runInvoiceRead } from '../services/integrations/invoiceExtraction.service';
+import { invoiceCustomer } from './invoices.controller';
 
 // Configuración -> Integraciones. Sólo admin (lo exige la ruta).
 
@@ -20,6 +24,8 @@ function handleError(req: Request, res: Response, error: unknown, fallback: stri
   logUnexpectedError(req, error);
   res.status(500).json({ error: fallback });
 }
+
+const blank = (value: unknown) => value === undefined || value === null || value === '';
 
 const logChange = (req: Request, event: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ event, request_id: req.id, user_id: req.user?.id, ...extra }));
@@ -54,11 +60,14 @@ export const putInvoiceAiSettings = async (req: Request, res: Response): Promise
     const model = parseModel(body.model);
     if (body.enabled !== undefined && typeof body.enabled !== 'boolean') throw new AppError('enabled debe ser verdadero o falso', 400);
     const enabled = body.enabled ?? true;
-    const apiKey = body.apiKey === undefined || body.apiKey === null || body.apiKey === '' ? undefined : parseApiKey(body.apiKey);
+    const apiKey = blank(body.apiKey) ? undefined : parseApiKey(body.apiKey);
 
-    // Una clave nueva no se guarda sin comprobar que Gemini la acepta y que el modelo existe para ella.
-    if (apiKey) {
-      const models = await listGeminiModels(apiKey);
+    // Una clave nueva no se guarda sin comprobar que Gemini la acepta y que el
+    // modelo existe para ella. Con la clave guardada, se comprueba el modelo
+    // sólo si cambió (pausar o reactivar no debe depender de que Google responda).
+    const keyToCheck = apiKey ?? (model !== await storedModel() ? await storedApiKey() : null);
+    if (keyToCheck) {
+      const models = await listGeminiModels(keyToCheck);
       if (!models.some(m => m.id === model)) throw new AppError('Ese modelo no está disponible para esta clave: elige otro de la lista', 400);
     }
 
@@ -77,5 +86,42 @@ export const deleteInvoiceAiSettings = async (req: Request, res: Response): Prom
     res.json({ data: await readInvoiceAiStatus(), message: 'Integración quitada' });
   } catch (error) {
     handleError(req, res, error, 'Error al quitar la integración');
+  }
+};
+
+/**
+ * «Probar lectura»: lee un comprobante real por el mismo camino que el
+ * formulario (instrucción, esquema y normalización) y devuelve lo leído con el
+ * tiempo y los tokens. Sirve con la clave y el modelo aún sin guardar, o con la
+ * integración en pausa, para probar antes de que la vea el personal. No guarda
+ * nada, salvo el rastro de la última lectura si se usó la clave guardada.
+ */
+export const testInvoiceAiRead = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const files = prepareFilesForReading(req.files as Express.Multer.File[] | undefined);
+    const body = req.body ?? {};
+    const typedKey = blank(body.apiKey) ? undefined : parseApiKey(body.apiKey);
+    const typedModel = blank(body.model) ? undefined : parseModel(body.model);
+    const apiKey = typedKey ?? (await getInvoiceAiConfig({ ignoreEnabled: true }))?.apiKey;
+    if (!apiKey) throw new AppError('Escribe la clave de API de Gemini para probar la lectura', 400);
+    const model = typedModel ?? (await storedModel()) ?? DEFAULT_GEMINI_MODEL;
+
+    const run = await runInvoiceRead({ apiKey, model }, files, invoiceCustomer.customerDocument, {
+      requestId: req.id, userId: req.user?.id, source: 'test', record: !typedKey,
+    });
+    res.json({
+      fields: run.fields,
+      documentNumber: run.documentNumber,
+      items: run.items,
+      warnings: run.warnings,
+      readFiles: run.readFiles,
+      itemsDiscarded: run.itemsDiscarded,
+      durationMs: run.durationMs,
+      inputTokens: run.usage.inputTokens,
+      outputTokens: run.usage.outputTokens,
+      model: run.model,
+    });
+  } catch (error) {
+    handleError(req, res, error, 'Error al probar la lectura');
   }
 };
