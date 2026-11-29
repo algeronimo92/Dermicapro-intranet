@@ -674,3 +674,194 @@
   font-size: var(--font-size-sm);
 }
 .invoice-read__result ul { margin: 6px 0 0; padding-left: 18px; color: var(--color-warning-dark); }
+
+/* ---------- Campos del formulario: marcas de la lectura ---------- */
+.invoice-fields .invoice-field {
+  display: grid;
+  align-content: start;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+.invoice-fields .invoice-field > label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+.invoice-form .invoice-field > label > span.invoice-field-badge,
+.invoice-field-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--color-success-alpha-10);
+  color: var(--color-success);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: 1.5;
+}
+.invoice-form .invoice-field > label > span.invoice-field-badge--missing,
+.invoice-field-badge--missing {
+  background: var(--color-error-alpha-10);
+  color: var(--color-error);
+}
+.invoice-field--read input:not(.sr-only),
+.invoice-field--read .ds-select__trigger {
+  border-color: var(--color-success);
+}
+.invoice-field--missing input:not(.sr-only),
+.invoice-field--missing .ds-select__trigger {
+  border-color: var(--color-error);
+}
+.invoice-read__legend {
+  margin: 8px 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+.invoice-read__error {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+/* Avisos del formulario (sin almacenamiento de adjuntos). */
+.invoice-notice {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0 0 var(--spacing-sm);
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-warning-alpha-10);
+  color: var(--color-warning-dark);
+  font-size: var(--font-size-sm);
+}
+.invoice-notice svg { flex-shrink: 0; margin-top: 2px; }
+
+/* Error al guardar, junto al botón (con «Guardar sin la foto» o el enlace al duplicado). */
+.invoice-save-error {
+  display: grid;
+  gap: var(--spacing-sm);
+  justify-items: start;
+  margin-top: var(--spacing-md);
+  padding: 10px 12px;
+  border-left: 3px solid var(--color-error);
+  border-radius: var(--radius-md);
+  background: var(--color-error-alpha-10);
+  font-size: var(--font-size-sm);
+}
+.invoice-save-error p { margin: 0; }
+.invoice-save-error a { color: var(--color-primary-text); font-weight: 600; }
+
+/* Adjuntos: preparando la foto y lo que no se pudo adjuntar. */
+.invoice-attachments__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-text-secondary);
+  white-space: normal;
+}
+.invoice-attachments__problems {
+  white-space: normal;
+  color: var(--color-error);
+}
+.invoice-attachments__problems p { margin: 0 0 4px; }
+.invoice-spin { animation: invoice-spin 0.9s linear infinite; }
+@keyframes invoice-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .invoice-spin { animation: none; } }
+
+/* Botón de quitar un adjunto: grande para el dedo en pantallas táctiles. */
+@media (pointer: coarse) {
+  .invoice-attachments__remove { width: 44px; height: 44px; }
+}
+
+/* ---------- Confirmar antes de reemplazar lo escrito ---------- */
+.invoice-conflict p { margin: 0 0 var(--spacing-md); }
+.invoice-conflict__table {
+  display: grid;
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+}
+.invoice-conflict__table > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--spacing-sm);
+  padding: 8px 10px;
+  border-top: 1px solid var(--color-border-secondary);
+  overflow-wrap: anywhere;
+}
+.invoice-conflict__table > .invoice-conflict__head {
+  border-top: 0;
+  background: var(--color-bg-secondary);
+  font-weight: 600;
+}
+.invoice-conflict__actions {
+  justify-content: flex-end;
+  margin-top: var(--spacing-md);
+}
+.invoice-conflict__actions .btn { min-height: 44px; }
+@media (max-width: 480px) {
+  .invoice-conflict__table > .invoice-conflict__head { display: none; }
+  .invoice-conflict__table > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .invoice-conflict__table span[role='rowheader'] { font-weight: 600; }
+  .invoice-conflict__table span[data-label]::before {
+    content: attr(data-label) ': ';
+    color: var(--color-text-secondary);
+  }
+  .invoice-conflict__actions .btn { flex: 1 1 100%; }
+}
+
+/* ---------- Configuración → Integraciones: probar lectura ---------- */
+.invoice-ai-history { margin-top: var(--spacing-sm); }
+.invoice-ai-test {
+  margin-top: var(--spacing-lg);
+  padding-top: var(--spacing-md);
+  border-top: 1px solid var(--color-border-secondary);
+}
+.invoice-ai-test h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 var(--spacing-xs);
+  font-size: var(--font-size-base);
+}
+.invoice-ai-test__result {
+  margin-top: var(--spacing-md);
+  padding: 10px 12px;
+  border-left: 3px solid var(--color-success);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-secondary);
+  font-size: var(--font-size-sm);
+}
+.invoice-ai-test__result > p { margin: 0 0 var(--spacing-sm); }
+.invoice-ai-test__warnings { margin: 0 0 var(--spacing-sm); padding-left: 18px; color: var(--color-warning-dark); }
+.invoice-ai-test__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--spacing-sm);
+  margin: 0 0 var(--spacing-sm);
+}
+.invoice-ai-test__fields dt { color: var(--color-text-secondary); font-size: var(--font-size-xs); }
+.invoice-ai-test__fields dd { margin: 0; overflow-wrap: anywhere; }
+.invoice-ai-test__items { overflow-x: auto; }
+.invoice-ai-test__items table { width: 100%; border-collapse: collapse; }
+.invoice-ai-test__items caption { text-align: left; font-weight: 600; padding-bottom: 4px; }
+.invoice-ai-test__items th,
+.invoice-ai-test__items td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--color-border-secondary);
+  text-align: left;
+  vertical-align: top;
+}
+@media (max-width: 560px) {
+  .invoice-ai-test__items thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .invoice-ai-test__items tr { display: grid; padding: 6px 0; border-bottom: 1px solid var(--color-border-secondary); }
+  .invoice-ai-test__items td { border: 0; padding: 2px 0; }
+  .invoice-ai-test__items td::before { content: attr(data-label) ': '; color: var(--color-text-secondary); }
+  .invoice-ai-test__items td:first-child::before { content: none; }
+  .invoice-ai-test__items td:first-child { font-weight: 600; }
+}

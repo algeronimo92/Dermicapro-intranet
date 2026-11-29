@@ -9,9 +9,13 @@ import { InvoiceList } from './InvoiceList';
 import '../styles/invoices.css';
 import { InvoiceEntryForm } from '../components/InvoiceEntryForm';
 import { customerFields, defaultFields, entryGroups, type InvoiceField } from '../components/invoiceFields';
+import { formatDocumentNumber } from '../utils/invoiceEntry';
 
-const detailGroups: { title: string; fields: readonly InvoiceField[] }[] = [
-  entryGroups[0],
+// Serie y número se muestran juntos («F001-45871») en la cabecera y en una sola fila.
+const isDocumentNumberField = (field: InvoiceField) => field.name === 'series' || field.name === 'number';
+
+const detailGroups: { title: string; fields: readonly InvoiceField[]; documentNumber?: boolean }[] = [
+  { ...entryGroups[0], fields: entryGroups[0].fields.filter(field => !isDocumentNumberField(field)), documentNumber: true },
   { title: 'Datos del cliente', fields: customerFields },
   { title: 'Importes y condiciones', fields: [...entryGroups[1].fields, ...defaultFields] },
 ];
@@ -132,7 +136,10 @@ function InvoiceDetails({ canEdit, canDelete }: { canEdit: boolean; canDelete: b
         <>
           <header className="invoice-header">
             <div>
-              <h1>{invoice.documentType} · {invoice.issuerName}</h1>
+              <h1>
+                {invoice.documentType}
+                {formatDocumentNumber(invoice.series, invoice.number) && ` ${formatDocumentNumber(invoice.series, invoice.number)}`} · {invoice.issuerName}
+              </h1>
               <p>
                 <span className={`invoice-category invoice-category--${invoice.category}`}>{INVOICE_CATEGORY_LABELS[invoice.category]}</span>{' '}
                 Registrado por {invoice.createdBy.firstName} {invoice.createdBy.lastName}
@@ -155,6 +162,9 @@ function InvoiceDetails({ canEdit, canDelete }: { canEdit: boolean; canDelete: b
             <section className="invoice-panel" key={group.title}>
               <h2>{group.title}</h2>
               <dl className="invoice-fields">
+                {group.documentNumber && (
+                  <div><dt>Serie y número</dt><dd>{formatDocumentNumber(invoice.series, invoice.number) || '—'}</dd></div>
+                )}
                 {group.fields.map(field => {
                   const value = invoice[field.name];
                   let display = value || '—';
