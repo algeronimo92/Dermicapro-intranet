@@ -114,7 +114,7 @@ export function StockCountsPage() {
           ))}
           {status.draft && (
             <span className="count-today__draft">
-              Tienes un conteo en curso: {status.draft.countedCount} producto(s) contado(s), último avance {whenText(status.draft.updatedAt)}.
+              Tienes un conteo en curso: {status.draft.countedCount} producto(s) contado(s), último avance {whenText(status.draft.updatedAt).replace(/\.$/, "")}.
             </span>
           )}
         </div>
