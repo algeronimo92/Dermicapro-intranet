@@ -118,7 +118,9 @@ export const invoicesService = {
     files.forEach(file => form.append('files', file, file.name));
     const response = await api.post<ExtractedInvoice>('/invoices/extract', form, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 120_000, // leer un PDF de varias páginas puede tardar
+      // El servidor espera a Gemini 50 s: el navegador espera un poco más para
+      // que el mensaje de «tardó demasiado» venga siempre del servidor.
+      timeout: 70_000,
     });
     return response.data;
   },

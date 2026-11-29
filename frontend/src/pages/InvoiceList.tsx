@@ -11,6 +11,7 @@ import {
   type InvoiceReport,
 } from '../services/invoices.service';
 import { FormSelect } from '../components/FormSelect';
+import { formatDocumentNumber } from '../utils/invoiceEntry';
 
 const defaultFilters: InvoiceFilters = { currency: 'PEN' };
 const documentTypes = ['Factura', 'Boleta', 'Nota de crédito', 'Nota de débito'];
@@ -164,7 +165,10 @@ export function InvoiceList({ canRegister }: { canRegister: boolean }) {
                 <tbody>
                   {result.list.data.map(invoice => (
                     <tr key={invoice.id}>
-                      <td data-label="Comprobante" className="invoice-cell-doc"><Link to={invoice.id}>{invoice.documentType}</Link></td>
+                      <td data-label="Comprobante" className="invoice-cell-doc">
+                        <Link to={invoice.id}>{invoice.documentType}</Link>
+                        {formatDocumentNumber(invoice.series, invoice.number) && <small>{formatDocumentNumber(invoice.series, invoice.number)}</small>}
+                      </td>
                       <td data-label="Tipo" className="invoice-cell-type"><span className={`invoice-category invoice-category--${invoice.category}`}>{INVOICE_CATEGORY_LABELS[invoice.category]}</span></td>
                       <td data-label="Emisor" className="invoice-cell-issuer">{invoice.issuerName}<small>{invoice.issuerRuc}</small></td>
                       <td data-label="Fecha de emisión" className="invoice-cell-date">{dateFormat.format(new Date(invoice.issueDate))}</td>
