@@ -19,6 +19,9 @@ const PROVIDER = 'gemini';
 const SECRET_FIELD = 'integration_settings.invoice_ai.api_key';
 const MIN_KEY_LENGTH = 20;
 const MAX_KEY_LENGTH = 200;
+const MAX_ERROR_MESSAGE = 500;
+
+export const KEY_UNREADABLE_MESSAGE = 'No se pudo leer la clave de Gemini guardada (cambió la clave de cifrado del servidor): vuelve a escribirla.';
 
 export interface InvoiceAiStatus {
   provider: typeof PROVIDER;
@@ -29,6 +32,18 @@ export interface InvoiceAiStatus {
   /** Últimos 4 caracteres, para reconocer cuál es. La clave nunca vuelve al navegador. */
   keyHint: string | null;
   updatedAt: Date | null;
+  /** Último fallo al leer una factura (o la clave guardada que ya no se puede descifrar). */
+  lastErrorAt: Date | null;
+  lastErrorMessage: string | null;
+  /** Última lectura en la que Gemini respondió bien. */
+  lastSuccessAt: Date | null;
+}
+
+/** La clave guardada ya no se puede descifrar (cambió SETTINGS_ENCRYPTION_KEY o JWT_SECRET). */
+export class StoredKeyUnreadableError extends AppError {
+  constructor() {
+    super(KEY_UNREADABLE_MESSAGE, 503);
+  }
 }
 
 // Las consultas de Prisma son perezosas: salen recién al esperarlas. Por eso se
@@ -42,11 +57,16 @@ function decryptKey(stored: string): string {
   try {
     return decryptSecret(SECRET_FIELD, stored);
   } catch (error) {
-    if (error instanceof SecretCipherError) {
-      // Pasa si cambió SETTINGS_ENCRYPTION_KEY o JWT_SECRET.
-      throw new AppError('No se pudo leer la clave de Gemini guardada: vuelve a escribirla en Configuración → Integraciones.', 503);
-    }
+    if (error instanceof SecretCipherError) throw new StoredKeyUnreadableError();
     throw error;
+  }
+}
+
+function keyReadable(stored: string): string | null {
+  try {
+    return decryptKey(stored);
+  } catch {
+    return null;
   }
 }
 
@@ -68,21 +88,20 @@ export function parseModel(value: unknown): string {
 
 export async function readInvoiceAiStatus(): Promise<InvoiceAiStatus> {
   const row = await getRow();
-  let keyHint: string | null = null;
-  if (row) {
-    try {
-      keyHint = decryptKey(row.apiKeyEnc).slice(-4);
-    } catch {
-      keyHint = null; // la clave guardada ya no se puede descifrar: hay que reescribirla
-    }
-  }
+  const key = row ? keyReadable(row.apiKeyEnc) : null;
+  // Una clave que no se puede descifrar no es un fallo guardado sino un estado
+  // actual: se muestra como el último fallo para que el admin sepa qué hacer.
+  const unreadable = !!row && key === null;
   return {
     provider: PROVIDER,
     configured: !!row,
     enabled: row?.enabled ?? false,
     model: row?.model ?? DEFAULT_GEMINI_MODEL,
-    keyHint,
+    keyHint: key ? key.slice(-4) : null,
     updatedAt: row?.updatedAt ?? null,
+    lastErrorAt: unreadable ? (row.lastErrorAt ?? new Date()) : (row?.lastErrorAt ?? null),
+    lastErrorMessage: unreadable ? KEY_UNREADABLE_MESSAGE : (row?.lastErrorMessage ?? null),
+    lastSuccessAt: row?.lastSuccessAt ?? null,
   };
 }
 
@@ -90,11 +109,14 @@ export async function readInvoiceAiStatus(): Promise<InvoiceAiStatus> {
 export async function saveInvoiceAi(input: { apiKey?: string; model: string; enabled: boolean }, userId: string): Promise<InvoiceAiStatus> {
   const existing = await getRow();
   if (!input.apiKey && !existing) throw new AppError('Escribe la clave de API de Gemini', 400);
+  if (!input.apiKey && existing) decryptKey(existing.apiKeyEnc); // 503 si hay que reescribirla
   const apiKeyEnc = input.apiKey ? encryptSecret(SECRET_FIELD, input.apiKey) : existing!.apiKeyEnc;
+  // Guardar es la respuesta del admin a un fallo: el aviso anterior deja de aplicar.
+  const fields = { apiKeyEnc, model: input.model, enabled: input.enabled, updatedById: userId, lastErrorAt: null, lastErrorMessage: null };
   await asOwner(() => prisma.integrationSetting.upsert({
     where: { key: KEY },
-    create: { key: KEY, provider: PROVIDER, apiKeyEnc, model: input.model, enabled: input.enabled, updatedById: userId },
-    update: { apiKeyEnc, model: input.model, enabled: input.enabled, updatedById: userId },
+    create: { key: KEY, provider: PROVIDER, ...fields },
+    update: fields,
   }));
   return readInvoiceAiStatus();
 }
@@ -109,15 +131,55 @@ export async function storedApiKey(): Promise<string | null> {
   return row ? decryptKey(row.apiKeyEnc) : null;
 }
 
-/** ¿Se puede leer facturas con IA ahora mismo? (hay clave y está activa) */
-export async function invoiceAiAvailable(): Promise<boolean> {
-  const row = await getRow();
-  return !!row?.enabled;
+/** Modelo guardado; null si no hay integración. */
+export async function storedModel(): Promise<string | null> {
+  return (await getRow())?.model ?? null;
 }
 
-/** Clave y modelo para leer una factura; null si la integración no está activa. */
-export async function getInvoiceAiConfig(): Promise<{ apiKey: string; model: string } | null> {
+/**
+ * ¿Se puede leer facturas con IA ahora mismo? Hay clave, está activa y se
+ * puede descifrar: si no, el botón sólo fallaría a todos con el mismo error.
+ */
+export async function invoiceAiAvailable(): Promise<boolean> {
   const row = await getRow();
-  if (!row?.enabled) return null;
+  return !!row?.enabled && keyReadable(row.apiKeyEnc) !== null;
+}
+
+/**
+ * Clave y modelo para leer una factura; null si la integración no está activa
+ * (o, con `ignoreEnabled`, si no hay clave: la prueba del admin funciona aunque
+ * esté en pausa). StoredKeyUnreadableError si la clave ya no se puede descifrar.
+ */
+export async function getInvoiceAiConfig(options: { ignoreEnabled?: boolean } = {}): Promise<{ apiKey: string; model: string } | null> {
+  const row = await getRow();
+  if (!row || (!row.enabled && !options.ignoreEnabled)) return null;
   return { apiKey: decryptKey(row.apiKeyEnc), model: row.model };
+}
+
+/*
+ * Rastro de la última lectura para Configuración -> Integraciones. Se escribe
+ * con SQL directo para no tocar updated_at (que es «última modificación de la
+ * configuración», no de cada lectura) y nunca debe romper la respuesta.
+ */
+
+export async function recordInvoiceAiSuccess(): Promise<void> {
+  try {
+    await asOwner(() => prisma.$executeRaw`
+      UPDATE integration_settings
+         SET last_success_at = now(), last_error_at = NULL, last_error_message = NULL
+       WHERE key = ${KEY}`);
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'invoice_ai_status_write_failed', error: error instanceof Error ? error.message : String(error) }));
+  }
+}
+
+export async function recordInvoiceAiFailure(message: string): Promise<void> {
+  try {
+    await asOwner(() => prisma.$executeRaw`
+      UPDATE integration_settings
+         SET last_error_at = now(), last_error_message = ${message.slice(0, MAX_ERROR_MESSAGE)}
+       WHERE key = ${KEY}`);
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'invoice_ai_status_write_failed', error: error instanceof Error ? error.message : String(error) }));
+  }
 }

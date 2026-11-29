@@ -5,7 +5,8 @@ import { invoiceAiAvailable } from '../../services/integrations/invoiceAi.servic
 
 jest.mock('uuid', () => ({ v4: () => 'test-upload-id' }));
 jest.mock('../../config/database', () => ({ __esModule: true, default: {
-  registeredInvoice: { create: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
+  registeredInvoice: { create: jest.fn(), findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
+  purchase: { findFirst: jest.fn() },
   $transaction: jest.fn(),
 } }));
 jest.mock('../../services/invoice-attachment-storage', () => ({ invoiceAttachmentStorage: { upload: jest.fn(), remove: jest.fn() } }));
