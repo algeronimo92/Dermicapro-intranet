@@ -5,6 +5,7 @@ import {
   getProduct,
   listBrands,
   listMovements,
+  listProductChanges,
   listProducts,
   shoppingList,
   updateProduct,
@@ -25,6 +26,8 @@ router.get('/shopping-list', shoppingList);
 router.put('/products/alerts', requireModule('inventory', 'edit'), updateStockAlerts);
 router.get('/products/:id', getProduct);
 router.get('/products/:id/movements', listMovements);
+// Quién cambió el mínimo, el precio o desactivó el producto.
+router.get('/products/:id/changes', requireModule('inventory', 'changes'), listProductChanges);
 
 router.post('/products', requireModule('inventory', 'create'), createProduct);
 router.put('/products/:id', requireModule('inventory', 'edit'), updateProduct);
