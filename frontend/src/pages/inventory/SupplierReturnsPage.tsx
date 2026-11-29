@@ -35,7 +35,7 @@ export function SupplierReturnsPage() {
 
   useEffect(() => {
     let cancelled = false;
-    inventoryService.getSupplierReturns(page, debouncedSearch, PAGE_SIZE)
+    inventoryService.getSupplierReturns({ page: page, search: debouncedSearch, limit: PAGE_SIZE })
       .then(res => {
         if (cancelled) return;
         setReturns(res.data);

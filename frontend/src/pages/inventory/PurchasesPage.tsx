@@ -35,7 +35,7 @@ export function PurchasesPage() {
 
   useEffect(() => {
     let cancelled = false;
-    inventoryService.getPurchases(page, debouncedSearch, PAGE_SIZE)
+    inventoryService.getPurchases({ page: page, search: debouncedSearch, limit: PAGE_SIZE })
       .then(res => {
         if (cancelled) return;
         setPurchases(res.data);

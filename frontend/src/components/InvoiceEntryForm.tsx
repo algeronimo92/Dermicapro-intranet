@@ -71,7 +71,7 @@ export function InvoiceEntryForm({ initialInvoice, fixedCategory, onSaved, cance
     setError('');
     setReading(true);
     try {
-      const result = await invoicesService.extract(file);
+      const result = await invoicesService.extract([file]);
       setExtracted(result);
       setReadFrom(file.name);
       setReadCount(count => count + 1);

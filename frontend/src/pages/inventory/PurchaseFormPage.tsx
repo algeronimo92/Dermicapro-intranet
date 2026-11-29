@@ -11,6 +11,7 @@ import { Select } from '../../components/Select';
 import {
   apiErrorMessage,
   inventoryService,
+  newClientRequestId,
   todayKey,
   type InvoiceSummary,
   type Product,
@@ -51,6 +52,8 @@ export function PurchaseFormPage() {
   const [readItems, setReadItems] = useState<ReadItem[]>([]);
   const [newProductName, setNewProductName] = useState('');
   const [saving, setSaving] = useState(false);
+  // Un identificador por compra: reintentar tras un corte no la duplica.
+  const [clientRequestId] = useState(newClientRequestId);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -131,6 +134,7 @@ export function PurchaseFormPage() {
     setError(null);
     try {
       const { id } = await inventoryService.createPurchase({
+        clientRequestId,
         purchaseDate,
         invoiceId: invoice?.id ?? null,
         note: note.trim() || undefined,

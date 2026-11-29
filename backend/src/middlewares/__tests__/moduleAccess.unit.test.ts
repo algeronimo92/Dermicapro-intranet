@@ -65,7 +65,12 @@ describe('getModuleAccess', () => {
     const only = new Set(base);
     expect(accessFromGrants((t, p) => only.has(`${t}:${p}`)).inventory).toMatchObject({ purchases: true, purchase: false });
     only.add('products:UPDATE');
+    // También aprende los nombres de productos en las facturas del proveedor.
+    expect(accessFromGrants((t, p) => only.has(`${t}:${p}`)).inventory.purchase).toBe(false);
+    ['product_invoice_aliases:SELECT', 'product_invoice_aliases:INSERT', 'product_invoice_aliases:UPDATE'].forEach(g => only.add(g));
     expect(accessFromGrants((t, p) => only.has(`${t}:${p}`)).inventory.purchase).toBe(true);
+    // Ligar la factura después es aparte: necesita modificar la compra.
+    expect(accessFromGrants((t, p) => only.has(`${t}:${p}`)).inventory.purchaseInvoice).toBe(false);
   });
 
   it('un rol sin rol de base (o desconocido) no ve nada', async () => {

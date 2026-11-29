@@ -7,6 +7,7 @@ import { Select } from '../../components/Select';
 import {
   apiErrorMessage,
   inventoryService,
+  newClientRequestId,
   RETURN_REASON_LABELS,
   todayKey,
   type Product,
@@ -41,6 +42,8 @@ export function SupplierReturnFormPage() {
   const [lines, setLines] = useState<Line[]>([]);
   const [search, setSearch] = useState('');
   const [saving, setSaving] = useState(false);
+  // Un identificador por devolución: reintentar tras un corte no la duplica.
+  const [clientRequestId] = useState(newClientRequestId);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -111,6 +114,7 @@ export function SupplierReturnFormPage() {
     setError(null);
     try {
       const { id } = await inventoryService.createSupplierReturn({
+        clientRequestId,
         returnDate,
         reason,
         supplierName: supplierName.trim() || undefined,

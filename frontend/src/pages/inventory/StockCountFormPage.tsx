@@ -10,6 +10,7 @@ import {
   categoryOptions,
   inventoryService,
   KIND_FILTER_OPTIONS,
+  newClientRequestId,
   type PreviousCount,
   type Product,
   type ProductKind,
@@ -72,6 +73,8 @@ export function StockCountFormPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Un identificador por conteo: reintentar tras un corte no lo duplica.
+  const [clientRequestId] = useState(newClientRequestId);
   const [error, setError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveState>({ status: 'idle' });
 
@@ -241,6 +244,7 @@ export function StockCountFormPage() {
       await inFlight.current;
       finished.current = true;
       const { id } = await inventoryService.createStockCount({
+        clientRequestId,
         note: note.trim() || undefined,
         items: rows.map(r => ({ productId: r.product.id, expectedStock: entries[r.product.id].expected, countedStock: r.countedStock })),
       });

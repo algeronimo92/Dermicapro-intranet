@@ -32,7 +32,7 @@ export function StockCountsPage() {
 
   useEffect(() => {
     let cancelled = false;
-    inventoryService.getStockCounts(page, PAGE_SIZE)
+    inventoryService.getStockCounts({ page: page, limit: PAGE_SIZE })
       .then(res => {
         if (cancelled) return;
         setCounts(res.data);

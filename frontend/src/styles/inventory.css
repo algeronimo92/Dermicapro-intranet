@@ -1015,3 +1015,16 @@
 @media (max-width: 760px) {
   .read-items__list li { grid-template-columns: 1fr; }
 }
+
+/* ---------- Táctil: botones de icono con el alto mínimo para el dedo ---------- */
+@media (pointer: coarse) {
+  .icon-btn-plain,
+  .purchase-invoice__remove,
+  .invoice-attachments__remove {
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}

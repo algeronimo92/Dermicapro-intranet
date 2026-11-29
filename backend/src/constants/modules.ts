@@ -27,11 +27,15 @@ export const MODULES = {
     view: [['products', 'SELECT'], ['inventory_movements', 'SELECT']],
     // Crear la ficha del producto (sin stock: el stock entra por compras o conteos).
     create: [['products', 'INSERT']],
-    // Datos del producto y su alerta de stock (mínimo y objetivo).
-    edit: [['products', 'UPDATE']],
+    // Datos del producto y su alerta de stock (mínimo y objetivo). Cada cambio
+    // queda en el historial de la ficha.
+    edit: [['products', 'UPDATE'], ['product_changes', 'SELECT'], ['product_changes', 'INSERT']],
+    // Ver el historial de cambios de la ficha (quién cambió el mínimo, el precio...).
+    changes: [['product_changes', 'SELECT']],
     // Ver las compras registradas (y de qué compra salió cada entrada).
     purchases: [['purchases', 'SELECT'], ['purchase_items', 'SELECT']],
     // Registrar una compra: suma stock y deja su movimiento ligado a la línea.
+    // También aprende cómo escribe cada proveedor sus productos en la factura.
     purchase: [
       ['purchases', 'SELECT'],
       ['purchases', 'INSERT'],
@@ -39,15 +43,28 @@ export const MODULES = {
       ['purchase_items', 'INSERT'],
       ['products', 'UPDATE'],
       ['inventory_movements', 'INSERT'],
+      ['product_invoice_aliases', 'SELECT'],
+      ['product_invoice_aliases', 'INSERT'],
+      ['product_invoice_aliases', 'UPDATE'],
     ],
-    // Ver las devoluciones al proveedor registradas.
-    returns: [['supplier_returns', 'SELECT'], ['supplier_return_items', 'SELECT']],
+    // Ligar la factura que llegó después a una compra registrada sin ella (un
+    // trigger sólo deja llenar invoice_id: la compra no se edita).
+    purchaseInvoice: [
+      ['purchases', 'SELECT'],
+      ['purchases', 'UPDATE'],
+      ['registered_invoices', 'SELECT'],
+    ],
+    // Ver las devoluciones al proveedor registradas y qué respondió el proveedor.
+    returns: [['supplier_returns', 'SELECT'], ['supplier_return_items', 'SELECT'], ['supplier_return_followups', 'SELECT']],
     // Registrar una devolución: resta stock y deja su salida ligada a la línea.
+    // También anotar qué respondió el proveedor (repuso, nota de crédito...).
     return: [
       ['supplier_returns', 'SELECT'],
       ['supplier_returns', 'INSERT'],
       ['supplier_return_items', 'SELECT'],
       ['supplier_return_items', 'INSERT'],
+      ['supplier_return_followups', 'SELECT'],
+      ['supplier_return_followups', 'INSERT'],
       ['products', 'UPDATE'],
       ['inventory_movements', 'INSERT'],
     ],
