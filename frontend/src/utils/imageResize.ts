@@ -59,7 +59,7 @@ export const formatMegabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFix
 type Kind = 'jpeg' | 'png' | 'pdf' | 'image';
 
 const OTHER_IMAGE_EXTENSIONS = new Set([
-  'heic', 'heif', 'hif', 'webp', 'avif', 'gif', 'bmp', 'dib', 'tif', 'tiff', 'jfif', 'jpe', 'pjpeg', 'pjp', 'ico', 'svg',
+  'heic', 'heif', 'hif', 'webp', 'avif', 'gif', 'bmp', 'dib', 'tif', 'tiff', 'jfif', 'jpe', 'pjpeg', 'pjp', 'ico',
 ]);
 
 const extensionOf = (name: string) => (name.includes('.') ? name.toLowerCase().split('.').pop() ?? '' : '');
@@ -181,6 +181,13 @@ export async function prepareInvoiceFile(
 ): Promise<PreparedInvoiceFile> {
   const kind = invoiceFileKind(file);
   const limit = formatMegabytes(maxBytes);
+  // Reconocido por la extensión (WhatsApp, Drive o Windows lo informan como
+  // application/octet-stream) o con un alias (image/pjpeg): se envía con su tipo
+  // real, porque el servidor solo acepta los tipos canónicos.
+  const canonical = kind === 'pdf' ? 'application/pdf' : kind === 'png' ? 'image/png' : kind === 'jpeg' ? 'image/jpeg' : null;
+  if (canonical && file.type !== canonical) {
+    file = new File([file], file.name, { type: canonical, lastModified: file.lastModified });
+  }
   if (!kind) {
     return { ok: false, error: `«${file.name}» no es una foto ni un PDF. Usa «Tomar foto» o elige una foto o un PDF.` };
   }

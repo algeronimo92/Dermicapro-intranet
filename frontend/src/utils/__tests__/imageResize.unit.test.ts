@@ -151,6 +151,15 @@ describe('prepareInvoiceFile', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('un PDF o una foto que el equipo informa sin tipo real se envía con su tipo canónico', async () => {
+    for (const [name, type, expected] of [['factura.pdf', 'application/octet-stream', 'application/pdf'], ['foto.JPG', '', 'image/jpeg'],
+      ['foto.jpg', 'image/pjpeg', 'image/jpeg'], ['captura.png', 'application/octet-stream', 'image/png']]) {
+      const result = await prepareInvoiceFile(fakeFile(name, type, MB / 2), codec(800, 600, MB).fake);
+      if (!result.ok) throw new Error(`${name} debía aceptarse`);
+      expect([result.file.name, result.file.type]).toEqual([name, expected]);
+    }
+  });
+
   it('rechaza lo que no es foto ni PDF', async () => {
     const result = await prepareInvoiceFile(fakeFile('planilla.xlsx', 'application/vnd.ms-excel', MB), codec(1, 1, 1).fake);
     expect(result).toEqual({ ok: false, error: expect.stringContaining('no es una foto ni un PDF') });
