@@ -132,7 +132,7 @@ async function findDuplicate(key: DocumentKey, excludeId?: string): Promise<Dupl
   });
   if (!existing) return null;
   return new DuplicateInvoiceError(
-    `Ese comprobante ya está registrado: ${existing.documentType} ${existing.series}-${existing.number} de ${existing.issuerName}.`,
+    `Ese comprobante ya está registrado: ${existing.documentType} ${existing.series}-${existing.number} de ${existing.issuerName.replace(/\.+$/, '')}.`,
     existing.id,
   );
 }

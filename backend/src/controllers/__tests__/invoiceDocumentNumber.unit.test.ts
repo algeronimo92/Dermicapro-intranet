@@ -96,7 +96,7 @@ describe('serie y número', () => {
     await createInvoice(request({ series: 'F001', number: '45871' }, [pdf]), res);
     expect(res.status).toHaveBeenCalledWith(409);
     expect(res.json).toHaveBeenCalledWith({
-      error: 'Ese comprobante ya está registrado: Factura F001-00045871 de Distribuidora Dermo S.A.C..',
+      error: 'Ese comprobante ya está registrado: Factura F001-00045871 de Distribuidora Dermo S.A.C.',
       existingId: 'inv-old',
     });
     expect(invoice.findFirst.mock.calls[0][0].where).toEqual({ issuerRuc: '20123456789', documentType: 'Factura', series: 'F001', numberKey: '45871' });

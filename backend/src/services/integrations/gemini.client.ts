@@ -129,7 +129,7 @@ function classify(httpStatus: number, body: GoogleErrorBody, apiKey: string): Ge
   if (httpStatus === 404) {
     return new GeminiError('El modelo de Gemini configurado ya no está disponible: elige otro de la lista.', 400, 'model', details);
   }
-  if (httpStatus === 413 || (httpStatus === 400 && /(too large|exceeds|size limit|payload|request size)/i.test(message))) {
+  if (httpStatus === 413 || (httpStatus === 400 && /(too large|exceeds|size limit|payload size|request size)/i.test(message))) {
     return new GeminiError('Los archivos pesan demasiado para leerlos juntos. Toma las fotos más cerca o sube el PDF.', 400, 'too_large', details);
   }
   if (httpStatus === 400 && googleStatus === 'FAILED_PRECONDITION') {

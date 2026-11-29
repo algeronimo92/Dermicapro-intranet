@@ -127,6 +127,12 @@ describe('generateJsonFromFiles', () => {
     expect(error.message).toMatch(/fotos más cerca o sube el PDF/);
   });
 
+  it('un esquema rechazado no se confunde con un archivo pesado', async () => {
+    fetchMock.mockResolvedValue(googleError(400, 'INVALID_ARGUMENT',
+      'Invalid JSON payload received. Unknown name "nullable" at \'generation_config.response_schema\': Cannot find field.'));
+    await expect(generateJsonFromFiles(params)).rejects.toMatchObject({ reason: 'unsupported' });
+  });
+
   it('clave, permiso, precondición y modelo son fallos de configuración; el resto no', () => {
     expect(['invalid_key', 'permission', 'precondition', 'model'].every(r => isConfigurationFailure(r as never))).toBe(true);
     expect(['quota', 'timeout', 'unsupported', 'unavailable', 'blocked'].some(r => isConfigurationFailure(r as never))).toBe(false);
