@@ -371,6 +371,66 @@ CORS_ORIGIN=https://dermicapro.com
 VITE_API_URL=https://api.dermicapro.com
 ```
 
+### Cómo se despliega de verdad (blue/green)
+
+Producción **no** usa `docker-compose.prod.yml`: cada push a `main` ejecuta
+`scripts/deploy-prod.sh` en el VPS, que levanta el color libre con
+`docker-compose.prod-blue.yml` o `docker-compose.prod-green.yml` y mueve el
+tráfico en Traefik cuando el backend nuevo está sano. Esos dos archivos deben
+pasarle al backend las mismas variables que `docker-compose.prod.yml` (lo
+comprueba `backend/src/__integration__/__tests__/composeEnv.unit.test.ts`): el
+contenedor sólo ve lo que se declara en su bloque `environment`, aunque esté en
+el `.env` del servidor.
+
+`JWT_SECRET` es obligatorio en blue/green: si falta en el `.env` del servidor el
+despliegue se detiene al construir, antes de tocar el tráfico. Si el servidor
+nunca lo tuvo (se venía usando el valor por defecto del compose), hay que poner
+**ese mismo valor** para no cerrar todas las sesiones ni perder los secretos
+guardados en Configuración, y cambiarlo después con calma.
+
+### Lista de salida a producción (Facturas e Inventario)
+
+Hacer en este orden, una vez, antes de usar el inventario en serio:
+
+1. **Respaldo antes de migrar.** El despliegue aplica las migraciones solo y no
+   hace respaldo. Antes del primer despliegue con inventario:
+   `docker exec dermicapro-db-prod pg_dump -U <DB_USER> <DB_NAME> > respaldo-$(date +%Y%m%d).sql`.
+2. **`SETTINGS_ENCRYPTION_KEY` en el `.env` del servidor**, ANTES de guardar la
+   clave de Gemini o configurar el correo (generarla con
+   `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`).
+   Cifra lo que el admin guarda en la base: la clave de Gemini, la contraseña
+   SMTP y el token del correo conectado. Si se deja vacía se deriva de
+   `JWT_SECRET`, y rotar `JWT_SECRET` los deja ilegibles. Si ya había correo
+   configurado antes de fijarla, al fijarla hay que volver a escribir la
+   contraseña SMTP o reconectar la cuenta (y la clave de Gemini, si ya estaba).
+   Guardarla también fuera del servidor: sin ella no se recupera nada de eso.
+3. **`APP_URL`** con la dirección pública (`https://...`): con ella se arma el
+   enlace de «¿Olvidaste tu contraseña?».
+4. **MinIO (`MINIO_ENDPOINT`, `MINIO_BUCKET`, `MINIO_ACCESS_KEY`,
+   `MINIO_SECRET_KEY`).** Sin él no se adjunta la foto ni el PDF de las
+   facturas. Probar registrando una factura de prueba con adjunto y abriéndolo.
+5. **Salida a internet hacia `generativelanguage.googleapis.com` (HTTPS, 443)**
+   desde el contenedor del backend, si el firewall del VPS filtra la salida. La
+   lectura de facturas con IA llama ahí.
+6. **Clave de Gemini en Configuración → Integraciones** (sólo admin). Se valida
+   contra Gemini antes de guardarse y nunca vuelve al navegador (sólo sus
+   últimos 4 caracteres).
+7. **Probar la lectura con una factura real** desde Integraciones o desde una
+   factura nueva: revisar que RUC, fecha, montos y líneas salgan bien. La
+   integración con el servicio real no se había probado antes de esta salida.
+   En los logs, cada lectura deja `invoice_ai_extraction` (ver
+   [OBSERVABILIDAD.md](OBSERVABILIDAD.md#lectura-de-facturas-con-ia)).
+8. **Privilegios en Empleados → Privilegios.** En «Acciones de Facturas e
+   Inventario», revisar cada rol: quién registra compras, devoluciones y
+   conteos, y que ningún rol tenga «Registrar conteo» a medias (el botón no
+   aparece y nada lo explica).
+9. **Carga inicial del inventario**, siguiendo [GUIA_INVENTARIO.md](GUIA_INVENTARIO.md):
+   fichas por estante, compra «Carga inicial» con lo contado y el primer conteo
+   el mismo día. El stock nunca se escribe a mano: entra como compra.
+
+El seed (`npm run prisma:seed`) crea un inventario de demostración sólo fuera de
+producción y sólo si no hay productos; en producción no se corre.
+
 ## Recursos Adicionales
 
 - [Documentación de Docker](https://docs.docker.com/)

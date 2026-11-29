@@ -1,0 +1,112 @@
+/* ==========================================
+   Privilegios por acción (Facturas e Inventario)
+   ========================================== */
+
+.dbpa-module h3 {
+  margin: 0 0 var(--spacing-sm);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-secondary);
+}
+
+.dbpa-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--spacing-xs);
+}
+
+.dbpa-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-primary);
+  background: var(--color-bg-primary);
+}
+
+.dbpa-row.is-on { background: var(--color-bg-secondary); }
+
+.dbpa-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dbpa-row__name { font-weight: 600; }
+
+.dbpa-status {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--color-text-tertiary);
+}
+
+.dbpa-status.is-on { color: var(--color-success-dark); }
+
+.dbpa-status em {
+  font-style: normal;
+  color: var(--color-warning-dark);
+}
+
+.dbpa-missing {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.dbpa-error {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--color-error-dark);
+}
+
+.dbpa-row__btn {
+  flex-shrink: 0;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+.dbpa-confirm {
+  display: grid;
+  gap: var(--spacing-md);
+}
+
+.dbpa-confirm p { margin: 0; }
+
+.dbpa-confirm .alert ul {
+  margin: var(--spacing-xs) 0;
+  padding-left: 1.2em;
+}
+
+.dbpa-changes {
+  list-style: none;
+  margin: 0;
+  padding: var(--spacing-sm);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-secondary);
+  font-size: var(--font-size-sm);
+  display: grid;
+  gap: 2px;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.dbpa-changes .is-add { color: var(--color-success-dark); }
+.dbpa-changes .is-remove { color: var(--color-error-dark); }
+
+.dbpa-confirm .modal-actions button { min-height: 44px; }
+
+@media (max-width: 640px) {
+  .dbpa-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .dbpa-row__btn { width: 100%; }
+}
