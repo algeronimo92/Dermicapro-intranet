@@ -143,3 +143,10 @@
 .notification-panel__task:hover { background: var(--color-bg-hover); }
 .notification-panel__task svg { flex-shrink: 0; margin-top: 2px; color: var(--color-warning-dark); }
 .notification-panel__task span { display: grid; gap: 2px; }
+
+/* Bajas fuera de lo normal (admin): mismo formato que el aviso del conteo, en rojo. */
+.notification-panel__task--review svg { color: var(--color-error-dark); }
+
+/* En pantallas de menos de 356 px el panel de 340 px se salía por el borde. */
+.notification-panel { max-width: calc(100vw - 16px); }
+.notification-panel__task { min-height: 44px; }

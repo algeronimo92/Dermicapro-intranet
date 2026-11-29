@@ -1,10 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { CloudOff, Info } from 'lucide-react';
+import { CloudOff, Info, RefreshCw } from 'lucide-react';
 import { PageDetailLayout } from '../../components/templates';
 import { Select } from '../../components/Select';
 import { Modal } from '../../components/Modal';
+import { CountConfirmModal } from '../../components/inventory/CountConfirmModal';
+import {
+  classifyDraftSaveError,
+  countSaveProblem,
+  fitLossToShortage,
+  progressAction,
+  sanitizeCount,
+  saveBlockedReason,
+  staleEntries,
+  validateLoss,
+  type LossDraft,
+} from '../../components/inventory/CountRules';
+import { useAuth } from '../../contexts/AuthContext';
 import {
   apiErrorMessage,
   categoryOptions,
@@ -16,9 +29,12 @@ import {
   type ProductKind,
   type StockCountConflict,
   type StockCountDraftItems,
+  type StockCountStatus,
 } from '../../services/inventory.service';
 import { notifyInventoryChanged } from '../../services/notifications.service';
+import { matchesProductQuery } from '../../utils/productSearch';
 import { formatDateTime, formatTime } from '../../utils/dateUtils';
+import '../../styles/inventory-counts.css';
 
 const signed = (n: number) => (n > 0 ? `+${n}` : `−${-n}`);
 const time = (value: string | Date) => formatTime(value);
@@ -31,10 +47,18 @@ interface Entry {
 }
 
 type View = 'all' | 'pending' | 'counted' | 'difference' | 'review';
-type SaveState = { status: 'idle' } | { status: 'saving' } | { status: 'saved'; at: Date } | { status: 'error' };
+type SaveState =
+  | { status: 'idle' }
+  | { status: 'saving' }
+  | { status: 'saved'; at: Date }
+  | { status: 'offline' }
+  | { status: 'rejected'; message: string };
 
 const AUTOSAVE_MS = 700;
 const RETRY_MS = 8000;
+// Espera antes de volver a pedir el stock cuando una fila queda con más de lo
+// que dice el sistema: que termine de escribir el número.
+const OVER_CHECK_MS = 800;
 
 const toDraftItems = (entries: Record<string, Entry>): StockCountDraftItems =>
   Object.fromEntries(Object.entries(entries).map(([id, e]) => [id, { counted: Number(e.counted), expected: e.expected }]));
@@ -43,20 +67,29 @@ const toDraftItems = (entries: Record<string, Entry>): StockCountDraftItems =>
  * Conteo de inventario: se cuenta todo el inventario, escribiendo junto a cada
  * producto lo que hay en el estante. El avance se guarda solo en el perfil de
  * la persona (borrador) y se retoma si se cierra la sesión. Al guardar, los
- * productos con menos unidades que el sistema quedan ajustados a lo contado.
+ * productos con menos unidades que el sistema quedan ajustados a lo contado, y
+ * en cada faltante se puede anotar (opcional) qué parte fue una baja con motivo.
  * No se puede contar de más: lo que entra se registra en Compras.
  *
  * Si el stock de un producto cambia después de contarlo (entró una compra),
  * esa fila se marca para volver a contarla: ajustar sobre un número viejo
- * borraría ese movimiento.
+ * borraría ese movimiento. El stock se vuelve a pedir al volver a la pestaña y
+ * cuando una fila queda con más de lo que dice el sistema, antes de decir que
+ * falta registrar una compra que quizá otra persona ya registró.
  */
 export function StockCountFormPage() {
   const navigate = useNavigate();
+  const { modules } = useAuth();
+  const canPurchase = modules.inventory.purchase;
 
   const [products, setProducts] = useState<Product[]>([]);
   const [previous, setPrevious] = useState<PreviousCount | null>(null);
+  const [status, setStatus] = useState<StockCountStatus | null>(null);
   const [entries, setEntries] = useState<Record<string, Entry>>({});
   const [conflicts, setConflicts] = useState<Set<string>>(new Set());
+  // Filas con más de lo que dice el sistema ya comprobadas contra el stock fresco.
+  const [verifiedOver, setVerifiedOver] = useState<Set<string>>(new Set());
+  const [refreshingStock, setRefreshingStock] = useState(false);
   const [resumedAt, setResumedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -70,8 +103,11 @@ export function StockCountFormPage() {
   const [sticky, setSticky] = useState<Set<string>>(new Set());
 
   const [note, setNote] = useState('');
+  const [losses, setLosses] = useState<Record<string, LossDraft>>({});
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
+  const [leaveTo, setLeaveTo] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // Un identificador por conteo: reintentar tras un corte no lo duplica.
   const [clientRequestId] = useState(newClientRequestId);
@@ -114,6 +150,8 @@ export function StockCountFormPage() {
       })
       .catch(err => { if (!cancelled) setLoadError(apiErrorMessage(err, 'No se pudo cargar el inventario')); })
       .finally(() => { if (!cancelled) setLoading(false); });
+    // Quién más está contando hoy: sólo un aviso, si falla se cuenta igual.
+    inventoryService.getStockCountStatus().then(s => { if (!cancelled) setStatus(s); }).catch(() => undefined);
     return () => { cancelled = true; };
   }, []);
 
@@ -123,8 +161,11 @@ export function StockCountFormPage() {
   const retry = useRef<() => void>(() => undefined);
   const dirty = useRef(false);
   const finished = useRef(false); // el conteo ya se registró o se descartó
+  const unmounted = useRef(false);
   const timer = useRef<number | undefined>(undefined);
   const inFlight = useRef<Promise<void> | null>(null);
+  const lastSaveFailed = useRef(false);
+  const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
 
   const saveDraft = useCallback((): Promise<void> => {
     window.clearTimeout(timer.current);
@@ -137,13 +178,26 @@ export function StockCountFormPage() {
       try {
         const { entries: e, note: n } = latest.current;
         await inventoryService.saveStockCountDraft(toDraftItems(e), n.trim() || undefined);
-        if (!finished.current) setSaveState({ status: 'saved', at: new Date() });
-      } catch {
-        dirty.current = true;
+        lastSaveFailed.current = false;
+        const at = new Date();
         if (!finished.current) {
-          setSaveState({ status: 'error' });
-          timer.current = window.setTimeout(() => retry.current(), RETRY_MS);
+          setLastSavedAt(at);
+          setSaveState({ status: 'saved', at });
         }
+      } catch (err) {
+        dirty.current = true;
+        lastSaveFailed.current = true;
+        if (finished.current) return;
+        const failure = classifyDraftSaveError(err, RETRY_MS);
+        if (failure.kind === 'rejected') {
+          // Reintentar no lo arregla: se vuelve a intentar cuando la persona cambie algo.
+          setSaveState({ status: 'rejected', message: failure.message });
+          return;
+        }
+        setSaveState({ status: 'offline' });
+        // Sin señal se sigue intentando aunque se haya salido de la pantalla:
+        // es la única copia del avance. Un rechazo no se reintenta.
+        timer.current = window.setTimeout(() => retry.current(), failure.kind === 'rate' ? failure.retryInMs : RETRY_MS);
       }
     });
     const tracked: Promise<void> = run.finally(() => { if (inFlight.current === tracked) inFlight.current = null; });
@@ -159,15 +213,65 @@ export function StockCountFormPage() {
     timer.current = window.setTimeout(() => { void saveDraft(); }, AUTOSAVE_MS);
   }, [saveDraft]);
 
-  // Al salir de la pantalla o al ocultarse la pestaña, se guarda lo pendiente.
+  // ----- Stock del sistema al día -----
+  const refreshInFlight = useRef<Promise<void> | null>(null);
+  const refreshStock = useCallback((): Promise<void> => {
+    if (refreshInFlight.current) return refreshInFlight.current;
+    setRefreshingStock(true);
+    const run = (async () => {
+      let overIds: string[] = [];
+      try {
+        const fresh = await inventoryService.getAllActiveProducts();
+        if (unmounted.current) return;
+        const freshStock = new Map(fresh.map(p => [p.id, p.stock]));
+        const current = latest.current.entries;
+        // Lo escrito no se toca: sólo se marca para recontar lo que cambió.
+        const stale = staleEntries(current, freshStock);
+        setProducts(fresh);
+        if (stale.length) setConflicts(prev => new Set([...prev, ...stale]));
+        overIds = Object.entries(current)
+          .filter(([id, e]) => freshStock.has(id) && freshStock.get(id) === e.expected && Number(e.counted) > e.expected)
+          .map(([id]) => id);
+      } catch {
+        // Sin el stock fresco se muestra el aviso de siempre (regístrala en Compras).
+        overIds = Object.entries(latest.current.entries).filter(([, e]) => Number(e.counted) > e.expected).map(([id]) => id);
+      } finally {
+        if (!unmounted.current) {
+          setVerifiedOver(new Set(overIds));
+          setRefreshingStock(false);
+        }
+      }
+    })();
+    const tracked = run.finally(() => { refreshInFlight.current = null; });
+    refreshInFlight.current = tracked;
+    return tracked;
+  }, []);
+
+  // Al ocultarse la pestaña se guarda lo pendiente; al volver se pide el stock
+  // (mientras tanto pudo entrar una compra desde otro equipo).
   useEffect(() => {
-    const flush = () => { if (document.visibilityState === 'hidden') void saveDraft(); };
-    document.addEventListener('visibilitychange', flush);
+    // En desarrollo (StrictMode) el efecto se monta dos veces.
+    unmounted.current = false;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') void saveDraft();
+      else if (!finished.current) void refreshStock();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      document.removeEventListener('visibilitychange', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+      unmounted.current = true;
       void saveDraft();
     };
-  }, [saveDraft]);
+  }, [saveDraft, refreshStock]);
+
+  // Avance sin guardar: el navegador pregunta antes de cerrar la pestaña.
+  const unsaved = saveState.status === 'offline' || saveState.status === 'rejected';
+  useEffect(() => {
+    if (!unsaved) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [unsaved]);
 
   // ----- Datos derivados -----
   const byId = useMemo(() => new Map(products.map(p => [p.id, p])), [products]);
@@ -185,27 +289,33 @@ export function StockCountFormPage() {
   const percent = total === 0 ? 0 : Math.round((rows.length / total) * 100);
   const toFix = new Set([...conflicts, ...over]);
 
-  const visible = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return products.filter(p => {
-      if (kind && p.kind !== kind) return false;
-      if (category && p.category !== category) return false;
-      const entry = entries[p.id];
-      const keep = sticky.has(p.id);
-      if (view === 'pending' && entry && !keep) return false;
-      if (view === 'counted' && !entry) return false;
-      if (view === 'difference' && !(entry && Number(entry.counted) < p.stock) && !keep) return false;
-      if (view === 'review' && !conflicts.has(p.id) && !over.has(p.id) && !keep) return false;
-      return !q || [p.name, p.brand, p.presentation, p.barcode].some(v => v?.toLowerCase().includes(q));
-    });
-  }, [products, search, kind, category, view, entries, conflicts, over, sticky]);
+  // Una fila con más de lo que dice el sistema: antes de afirmar que falta la
+  // compra, se vuelve a pedir el stock (quizá otra persona ya la registró).
+  const unverifiedOver = [...over].filter(id => !verifiedOver.has(id) && !conflicts.has(id)).sort().join(',');
+  useEffect(() => {
+    if (!unverifiedOver) return;
+    const t = window.setTimeout(() => { void refreshStock(); }, OVER_CHECK_MS);
+    return () => window.clearTimeout(t);
+  }, [unverifiedOver, refreshStock]);
+
+  const visible = useMemo(() => products.filter(p => {
+    if (kind && p.kind !== kind) return false;
+    if (category && p.category !== category) return false;
+    const entry = entries[p.id];
+    const keep = sticky.has(p.id);
+    if (view === 'pending' && entry && !keep) return false;
+    if (view === 'counted' && !entry) return false;
+    if (view === 'difference' && !(entry && Number(entry.counted) < p.stock) && !keep) return false;
+    if (view === 'review' && !conflicts.has(p.id) && !over.has(p.id) && !keep) return false;
+    return matchesProductQuery(p, search);
+  }), [products, search, kind, category, view, entries, conflicts, over, sticky]);
 
   const changeView = (next: View) => { setView(next); setSticky(new Set()); };
 
   const update = (id: string, value: string) => {
     const product = byId.get(id);
     if (!product) return;
-    const digits = value.replace(/\D/g, '').slice(0, 7);
+    const digits = sanitizeCount(value);
     setError(null);
     setSticky(prev => (prev.has(id) ? prev : new Set(prev).add(id)));
     setEntries(prev => {
@@ -215,7 +325,22 @@ export function StockCountFormPage() {
       else next[id] = { counted: digits, expected: product.stock };
       return next;
     });
+    // La baja anotada sigue al faltante: si ya no hay faltante, se quita.
+    setLosses(prev => {
+      if (!prev[id]) return prev;
+      const fitted = digits === '' ? null : fitLossToShortage(prev[id], product.stock - Number(digits));
+      const next = { ...prev };
+      if (fitted) next[id] = fitted;
+      else delete next[id];
+      return next;
+    });
     setConflicts(prev => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    setVerifiedOver(prev => {
       if (!prev.has(id)) return prev;
       const next = new Set(prev);
       next.delete(id);
@@ -235,9 +360,15 @@ export function StockCountFormPage() {
     if (next) document.querySelector<HTMLInputElement>(`[data-count="${next.id}"]`)?.select();
   };
 
+  const confirmRows = withDifference.map(r => ({
+    productId: r.product.id, name: r.product.name, expected: entries[r.product.id].expected, counted: r.countedStock,
+  }));
+  const lossesInvalid = confirmRows.some(r => losses[r.productId] && validateLoss(losses[r.productId], r.expected - r.counted) !== null);
+
   const save = async () => {
     setSaving(true);
     setError(null);
+    setConfirmError(null);
     try {
       // Que no quede un guardado del borrador a medias: llegaría después de registrar.
       window.clearTimeout(timer.current);
@@ -246,24 +377,46 @@ export function StockCountFormPage() {
       const { id } = await inventoryService.createStockCount({
         clientRequestId,
         note: note.trim() || undefined,
-        items: rows.map(r => ({ productId: r.product.id, expectedStock: entries[r.product.id].expected, countedStock: r.countedStock })),
+        items: rows.map(r => {
+          const loss = losses[r.product.id];
+          return {
+            productId: r.product.id,
+            expectedStock: entries[r.product.id].expected,
+            countedStock: r.countedStock,
+            ...(loss && r.difference < 0
+              ? { lossQuantity: Number(loss.quantity), lossReason: loss.reason || undefined, lossNote: loss.note.trim() || undefined }
+              : {}),
+          };
+        }),
       });
       notifyInventoryChanged();
       navigate(`/inventory/counts/${id}`, { replace: true, state: { registered: true } });
     } catch (err) {
       finished.current = false;
+      const problem = countSaveProblem(err);
+      if (problem === 'unknown-outcome') {
+        // El mismo identificador viaja en el reintento: si ya se guardó, el
+        // servidor devuelve ese conteo en vez de duplicarlo.
+        setConfirmError('No sabemos si el conteo se guardó: se cortó la conexión. Revisa tu señal y vuelve a pulsar «Guardar conteo»; si ya estaba guardado, te llevamos a él sin duplicarlo.');
+        return;
+      }
+      if (problem === 'other') {
+        setConfirmError(apiErrorMessage(err, 'No se pudo registrar el conteo'));
+        return;
+      }
       setConfirmOpen(false);
-      const data = axios.isAxiosError(err) ? err.response?.data : undefined;
-      const changed = data?.conflicts as StockCountConflict[] | undefined;
-      if (changed?.length) {
+      if (problem === 'conflicts') {
+        const data = axios.isAxiosError(err) ? err.response?.data : undefined;
+        const changed = data?.conflicts as StockCountConflict[];
         // Se actualiza el stock del sistema de esas filas para volver a contarlas.
         const stockById = new Map(changed.map(c => [c.productId, c.stock]));
         setProducts(prev => prev.map(p => (stockById.has(p.id) ? { ...p, stock: stockById.get(p.id)! } : p)));
         setConflicts(new Set(changed.map(c => c.productId)));
         changeView('review');
-      } else if (data?.missing) {
-        // Entró un producto nuevo mientras se contaba: se recarga la lista.
-        inventoryService.getAllActiveProducts().then(setProducts).catch(() => undefined);
+      } else {
+        // La lista cambió mientras se contaba (un producto nuevo, uno repetido):
+        // se recarga y se va a lo que falta.
+        void refreshStock();
         changeView('pending');
       }
       setError(apiErrorMessage(err, 'No se pudo registrar el conteo'));
@@ -289,7 +442,26 @@ export function StockCountFormPage() {
     }
   };
 
+  /** Salir: si el avance no está guardado, se pregunta antes. */
+  const leave = (to: string) => {
+    if (unsaved) setLeaveTo(to);
+    else navigate(to);
+  };
+
+  /** Guarda el avance y abre Registrar compra con ese producto; al registrar, vuelve aquí. */
+  const goToPurchase = async (productId: string) => {
+    dirty.current = true;
+    await saveDraft();
+    if (lastSaveFailed.current) {
+      setError('No se pudo guardar tu avance, así que no te llevamos a Compras todavía: revisa la conexión y vuelve a intentarlo.');
+      return;
+    }
+    navigate(`/inventory/purchases/new?products=${encodeURIComponent(productId)}&returnTo=count`);
+  };
+
   const canSave = pending === 0 && toFix.size === 0 && total > 0;
+  const blockedReason = canSave ? null : saveBlockedReason({ total, pending, toFix: toFix.size });
+  const action = progressAction({ toFix: toFix.size, pending, counted: rows.length, canSave });
   const viewOptions = [
     { value: 'all', label: `Todos (${total})` },
     { value: 'pending', label: `Pendientes (${pending})` },
@@ -297,12 +469,14 @@ export function StockCountFormPage() {
     { value: 'difference', label: `Con diferencia (${withDifference.length})` },
     ...(toFix.size > 0 || view === 'review' ? [{ value: 'review', label: `Por corregir (${toFix.size})` }] : []),
   ];
+  const others = status?.othersInProgress ?? [];
+  const openConfirm = () => { setConfirmError(null); setConfirmOpen(true); };
 
   return (
     <PageDetailLayout
       title="Conteo de inventario"
       subtitle="Cuenta todos los productos. El avance se guarda solo y puedes retomarlo después"
-      onBack={() => navigate('/inventory/counts')}
+      onBack={() => leave('/inventory/counts')}
       backLabel="Conteos"
       isLoading={loading}
       error={loadError}
@@ -313,9 +487,22 @@ export function StockCountFormPage() {
             Retomaste tu conteo en curso (último avance: {dayMonth(resumedAt)}, {time(resumedAt)}).
             {conflicts.size > 0 && ` El stock de ${conflicts.size} producto(s) cambió desde que los contaste: vuelve a contarlos.`}
           </span>
-          <button type="button" className="link-btn" onClick={() => setDiscardOpen(true)} disabled={saving}>
-            Descartar y empezar de cero
-          </button>
+        </div>
+      )}
+
+      {(others.length > 0 || (status?.doneToday && status.last && !resumedAt)) && (
+        <div className="alert alert-warning count-others" role="status">
+          {others.map(o => (
+            <span key={`${o.name}-${o.updatedAt}`}>
+              {o.name} también está contando hoy: lleva {o.countedCount} de {total || '…'}, último avance a las {time(o.updatedAt)}.
+            </span>
+          ))}
+          {status?.doneToday && status.last && !resumedAt && (
+            <span>
+              Hoy ya contó {status.last.createdBy.firstName} {status.last.createdBy.lastName} a las {time(status.last.createdAt)}.
+            </span>
+          )}
+          <span className="count-others__hint">Pónganse de acuerdo para no contar todo el inventario dos veces.</span>
         </div>
       )}
 
@@ -323,15 +510,27 @@ export function StockCountFormPage() {
         <div className="count-progress__text">
           <strong>{rows.length} de {total}</strong> contados
           {pending > 0 && <> · faltan {pending}</>}
-          <span className={`count-progress__save${saveState.status === 'error' ? ' is-error' : ''}`}>
+          {toFix.size > 0 && <span className="count-progress__fix"> · {toFix.size} por corregir</span>}
+          <span className={`count-progress__save${unsaved ? ' is-error' : ''}`}>
             {saveState.status === 'saving' && 'Guardando avance…'}
             {saveState.status === 'saved' && `Avance guardado ${time(saveState.at)}`}
-            {saveState.status === 'error' && <><CloudOff size={14} aria-hidden /> Sin conexión: el avance se guardará al volver</>}
+            {saveState.status === 'offline' && <><CloudOff size={14} aria-hidden /> Sin conexión: el avance se guardará al volver</>}
+            {saveState.status === 'rejected' && <>No se pudo guardar el avance: {saveState.message}</>}
           </span>
         </div>
         <div className="count-progress__bar" aria-hidden>
           <span style={{ width: `${percent}%` }} />
         </div>
+        {action && (
+          <button
+            type="button"
+            className={`count-progress__action${action.kind === 'save' ? ' is-save' : ''}`}
+            onClick={() => (action.kind === 'save' ? openConfirm() : changeView(action.kind))}
+            disabled={saving}
+          >
+            {action.label}
+          </button>
+        )}
       </div>
 
       <div className="bulk-toolbar count-toolbar">
@@ -358,6 +557,15 @@ export function StockCountFormPage() {
           aria-label="Categoría"
         />
       </div>
+
+      {view === 'review' && toFix.size > 0 && (
+        <div className="count-review-bar">
+          <span>¿Alguien registró una compra mientras contabas? Trae el stock de ahora sin perder lo escrito.</span>
+          <button type="button" className="action-btn secondary" onClick={() => { void refreshStock(); }} disabled={refreshingStock || saving}>
+            <RefreshCw size={16} aria-hidden /> {refreshingStock ? 'Actualizando…' : 'Actualizar stock del sistema'}
+          </button>
+        </div>
+      )}
 
       {error && <div className="alert alert-error" role="alert">{error}</div>}
 
@@ -388,19 +596,42 @@ export function StockCountFormPage() {
               const diff = value === '' ? null : Number(value) - p.stock;
               const conflict = conflicts.has(p.id);
               const tooMany = !conflict && diff !== null && diff > 0;
+              const checked = verifiedOver.has(p.id);
               const before = previous?.items[p.id];
               const rowClass = conflict || tooMany ? 'is-conflict' : value !== '' ? 'is-changed' : '';
               return (
                 <tr key={p.id} className={rowClass}>
                   <td className="bulk-table__product">
                     <span className="bulk-table__name">{p.name}</span>
-                    <span className="bulk-table__meta">
-                      {conflict
-                        ? `El stock cambió desde que lo contaste (era ${entries[p.id]?.expected}): vuelve a contarlo`
-                        : tooMany
-                          ? `No puede ser más que el sistema (${p.stock}). Si llegó mercadería, regístrala en Compras`
-                          : [p.brand, p.presentation].filter(Boolean).join(' · ')}
-                    </span>
+                    {conflict ? (
+                      <span className="bulk-table__meta count-row-msg">
+                        El stock cambió desde que lo contaste (era {entries[p.id]?.expected}, ahora {p.stock}): vuelve a contarlo.
+                        {Number(value) === p.stock && (
+                          <button type="button" className="link-btn count-row-msg__action" onClick={() => update(p.id, value)} disabled={saving}>
+                            Sí, hay {p.stock}
+                          </button>
+                        )}
+                      </span>
+                    ) : tooMany ? (
+                      <span className="bulk-table__meta count-row-msg">
+                        {!checked ? (
+                          'Comprobando el stock del sistema…'
+                        ) : (
+                          <>
+                            Hay más de lo que dice el sistema ({p.stock}). El conteo no sube stock: si llegó mercadería, regístrala en Compras.
+                            {canPurchase ? (
+                              <button type="button" className="action-btn secondary count-row-msg__action" onClick={() => { void goToPurchase(p.id); }} disabled={saving}>
+                                Registrar la compra de este producto
+                              </button>
+                            ) : (
+                              <span className="count-row-msg__hint"> Avisa a quien registra las compras.</span>
+                            )}
+                          </>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="bulk-table__meta">{[p.brand, p.presentation].filter(Boolean).join(' · ')}</span>
+                    )}
                     {before !== undefined && (
                       <span className="bulk-table__meta count-table__prev-inline">Conteo anterior: {before}</span>
                     )}
@@ -417,7 +648,7 @@ export function StockCountFormPage() {
                       data-count={p.id} inputMode="numeric" value={value} placeholder="—"
                       onChange={(e) => update(p.id, e.target.value)} onKeyDown={(e) => handleKey(e, i)}
                       onFocus={(e) => e.target.select()} className="bulk-cell bulk-cell--qty count-cell"
-                      aria-label={`Contado de ${p.name}`} aria-invalid={tooMany || undefined} disabled={saving}
+                      aria-label={`Contado de ${p.name}`} aria-invalid={tooMany || conflict || undefined} disabled={saving}
                     />
                   </td>
                   <td className={`bulk-table__num count-table__diff count-diff${diff && !conflict && !tooMany ? ' is-shortage' : ''}`}>
@@ -456,57 +687,46 @@ export function StockCountFormPage() {
               {toFix.size === 1 ? 'Ver el que hay que corregir' : `Ver los ${toFix.size} por corregir`}
             </button>
           )}
+          {(rows.length > 0 || resumedAt) && (
+            <button type="button" className="link-btn count-discard" onClick={() => setDiscardOpen(true)} disabled={saving}>
+              Descartar conteo
+            </button>
+          )}
         </span>
         <div className="bulk-footer__actions">
-          <button type="button" className="action-btn secondary" onClick={() => navigate('/inventory/counts')} disabled={saving}>
+          {blockedReason && rows.length > 0 && <span className="count-save-reason">{blockedReason}</span>}
+          <button type="button" className="action-btn secondary" onClick={() => leave('/inventory/counts')} disabled={saving}>
             {rows.length > 0 ? 'Seguir después' : 'Cancelar'}
           </button>
           <button
-            type="button" className="action-btn primary" onClick={() => setConfirmOpen(true)}
+            type="button" className="action-btn primary" onClick={openConfirm}
             disabled={saving || !canSave}
-            title={canSave ? undefined : pending > 0 ? `Faltan ${pending} productos por contar` : 'Hay productos por corregir'}
+            title={blockedReason ?? undefined}
           >
             Revisar y guardar
           </button>
         </div>
       </div>
 
-      <Modal isOpen={confirmOpen} onClose={() => { if (!saving) setConfirmOpen(false); }} title="Guardar conteo" size="medium">
-        <p>
-          Se registran los <strong>{rows.length}</strong> productos contados.{' '}
-          {withDifference.length === 0
-            ? 'Todos cuadran con el sistema: el stock no cambia.'
-            : `${withDifference.length} se ajustarán a lo contado:`}
-        </p>
-        {withDifference.length > 0 && (
-          <ul className="count-confirm">
-            {withDifference.map(r => (
-              <li key={r.product.id}>
-                <span>{r.product.name}</span>
-                <span>
-                  {r.product.stock} → <strong>{r.countedStock}</strong>{' '}
-                  <span className="count-diff is-shortage">({signed(r.difference)})</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <label className="count-confirm__note">
-          <span className="field-label">Nota (opcional)</span>
-          <input
-            type="text" value={note} maxLength={300} onChange={(e) => { setNote(e.target.value); scheduleSave(); }}
-            placeholder="Ej: conteo de cierre" className="filter-select-modern" disabled={saving}
-          />
-        </label>
-        <div className="modal-actions">
-          <button type="button" className="action-btn secondary" onClick={() => setConfirmOpen(false)} disabled={saving}>
-            Volver
-          </button>
-          <button type="button" className="action-btn primary" onClick={save} disabled={saving}>
-            {saving ? 'Guardando...' : 'Guardar conteo'}
-          </button>
-        </div>
-      </Modal>
+      <CountConfirmModal
+        isOpen={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        onConfirm={() => { void save(); }}
+        saving={saving}
+        countedCount={rows.length}
+        shortages={confirmRows}
+        losses={losses}
+        onLossChange={(productId, value) => setLosses(prev => {
+          const next = { ...prev };
+          if (value) next[productId] = value;
+          else delete next[productId];
+          return next;
+        })}
+        lossesInvalid={lossesInvalid}
+        note={note}
+        onNoteChange={(value) => { setNote(value); scheduleSave(); }}
+        error={confirmError}
+      />
 
       <Modal isOpen={discardOpen} onClose={() => { if (!saving) setDiscardOpen(false); }} title="Descartar conteo en curso" size="small">
         <p>Se borra el avance de {rows.length} producto(s) contado(s). El stock no cambia. Esta acción no se puede deshacer.</p>
@@ -516,6 +736,23 @@ export function StockCountFormPage() {
           </button>
           <button type="button" className="action-btn primary" onClick={discard} disabled={saving}>
             {saving ? 'Descartando...' : 'Descartar'}
+          </button>
+        </div>
+      </Modal>
+
+      <Modal isOpen={leaveTo !== null} onClose={() => setLeaveTo(null)} title="Tu avance no está guardado" size="small">
+        <p>
+          {lastSavedAt
+            ? `Lo que contaste desde las ${time(lastSavedAt)} todavía no se guardó.`
+            : 'Lo que contaste todavía no se guardó.'}
+          {' '}Si sales ahora, puedes perderlo.
+        </p>
+        <div className="modal-actions">
+          <button type="button" className="action-btn secondary" onClick={() => { const to = leaveTo; setLeaveTo(null); if (to) navigate(to); }}>
+            Salir igual
+          </button>
+          <button type="button" className="action-btn primary" onClick={() => { setLeaveTo(null); dirty.current = true; void saveDraft(); }}>
+            Quedarme e intentar guardar
           </button>
         </div>
       </Modal>
