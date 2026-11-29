@@ -1,0 +1,261 @@
+/* Resumen de inventario: listas del periodo, calendario de conteos y movimientos.
+   Pensado para celular primero: todo son tarjetas en una columna, sin tablas
+   anchas ni desplazamiento horizontal. */
+
+.report-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.report-period { justify-content: space-between; }
+
+/* Buscador del gráfico dentro de la tarjeta, encima del título. */
+.report-chart { scroll-margin-top: var(--spacing-md); }
+.report-chart__search { max-width: 480px; }
+.report-product-search { display: grid; gap: 4px; min-width: 0; }
+.report-product-search .purchase-search__results { max-height: 320px; overflow-y: auto; }
+
+.report-section { margin-top: var(--spacing-lg); min-width: 0; }
+
+/* Pestañas de las listas: se acomodan en varias filas en vez de desplazarse de lado. */
+.report-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  margin-bottom: var(--spacing-md);
+}
+.report-tab {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-primary);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.report-tab:hover { border-color: var(--color-border-focus); }
+.report-tab.is-active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-alpha-10);
+  color: var(--color-primary-text);
+  font-weight: 600;
+}
+.report-tab:focus-visible, .report-card__main:focus-visible, .report-card__open:focus-visible,
+.report-calendar__day:focus-visible, .report-link-btn:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+.report-panel { min-width: 0; }
+
+.report-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-sm);
+}
+.report-toolbar__downloads { display: inline-flex; flex-wrap: wrap; gap: var(--spacing-sm); margin-left: auto; }
+
+.report-download { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 100%; }
+.report-download__btn { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 8px 14px; }
+.report-download__btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.report-download__error { font-size: var(--font-size-xs); color: var(--color-error-dark); text-align: right; }
+
+.report-hint {
+  margin: 0 0 var(--spacing-sm);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+.report-empty.is-warning {
+  border-color: var(--color-warning-light);
+  background: var(--color-warning-alpha-10);
+  color: var(--color-warning-dark);
+}
+.report-link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-link);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* ---------- Tarjetas de producto ---------- */
+
+.report-cards {
+  display: grid;
+  gap: var(--spacing-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.report-card {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-primary);
+}
+.report-card.is-selected { border-color: var(--color-primary); box-shadow: inset 3px 0 0 var(--color-primary); }
+.report-card__main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  min-height: 56px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.report-card__main:hover { background: var(--color-bg-hover); }
+.report-card__text { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.report-card__name {
+  font-weight: 500;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+a.report-card__name { text-decoration: none; }
+a.report-card__name:hover { text-decoration: underline; }
+.report-card__meta {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  overflow-wrap: anywhere;
+}
+.report-card__meta:empty { display: none; }
+.report-card__value {
+  flex: 0 0 auto;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.report-card__chart-icon { flex: 0 0 auto; color: var(--color-text-tertiary); }
+.report-card__open {
+  display: flex;
+  flex: 0 0 44px;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  border-left: 1px solid var(--color-border-secondary);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  color: var(--color-text-secondary);
+}
+.report-card__open:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.report-more { margin-top: var(--spacing-sm); width: 100%; min-height: 44px; padding: 8px 14px; }
+
+/* ---------- Movimientos ---------- */
+
+.report-movements__filters {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+  gap: var(--spacing-sm);
+  align-items: end;
+  margin-bottom: var(--spacing-sm);
+}
+.report-field { min-width: 0; }
+.report-movement { align-items: center; padding: 8px 12px; gap: var(--spacing-sm); }
+.report-movement .report-card__meta a { color: var(--color-text-link); }
+.report-movement__qty {
+  display: grid;
+  justify-items: end;
+  flex: 0 0 auto;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.report-movement__qty strong { font-size: var(--font-size-base); }
+.report-movement__qty strong.is-in { color: var(--color-success-dark); }
+.report-movement__qty strong.is-out { color: var(--color-error-dark); }
+.report-movement__qty span { font-size: var(--font-size-xs); color: var(--color-text-tertiary); white-space: nowrap; }
+.report-movement-list[aria-busy='true'] { opacity: 0.6; }
+
+/* ---------- Calendario de conteos ---------- */
+
+.report-calendar { max-width: 520px; }
+.report-calendar__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.report-calendar__grid > li { min-width: 0; }
+.report-calendar__weekday {
+  text-align: center;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+.report-calendar__day {
+  display: grid;
+  place-items: center;
+  gap: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 2px 0;
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-primary);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+.report-calendar__day.is-done {
+  border-color: var(--color-success-light);
+  background: var(--color-success-alpha-10);
+  color: var(--color-success-dark);
+  font-weight: 600;
+  cursor: pointer;
+}
+.report-calendar__day.is-selected { border-color: var(--color-success); box-shadow: 0 0 0 1px var(--color-success); }
+.report-calendar__day.is-today { border-color: var(--color-border-focus); }
+.report-calendar__day.is-future { opacity: 0.45; }
+.report-calendar__mark { font-size: 11px; line-height: 1; }
+.report-calendar__detail { margin-top: var(--spacing-md); }
+.report-calendar__detail h4 {
+  margin: 0 0 var(--spacing-xs);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+}
+.report-calendar__detail h4::first-letter { text-transform: uppercase; }
+.report-calendar__detail ul { margin: 0; padding-left: 18px; font-size: var(--font-size-sm); }
+.report-calendar__detail li { padding: 4px 0; }
+.report-calendar__detail a { color: var(--color-text-link); }
+
+@media (max-width: 760px) {
+  .report-movements__filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .report-movements__filters .report-product-search { grid-column: 1 / -1; }
+  .report-chart__search { max-width: none; }
+}
+
+@media (max-width: 480px) {
+  /* Las dos descargas lado a lado: no deben empujar la lista fuera de la pantalla. */
+  .report-toolbar__downloads { margin-left: 0; width: 100%; flex-wrap: nowrap; }
+  .report-toolbar__downloads .report-download { flex: 1 1 0; min-width: 0; align-items: stretch; }
+  .report-download__btn { justify-content: center; padding-left: 8px; padding-right: 8px; font-size: var(--font-size-sm); }
+  .report-tab { flex: 1 1 calc(50% - var(--spacing-xs)); }
+}
+
+@media (pointer: coarse) {
+  .report-tab { min-height: 44px; }
+  .report-download__btn { min-height: 44px; }
+}

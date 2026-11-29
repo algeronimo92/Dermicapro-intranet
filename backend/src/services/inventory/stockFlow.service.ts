@@ -20,7 +20,7 @@ export interface DailyStock {
 }
 
 /** Día 'YYYY-MM-DD' de la clínica -> instante UTC en que empieza. */
-function dayStart(day: string): Date {
+export function dayStart(day: string): Date {
   return new Date(new Date(`${day}T00:00:00.000Z`).getTime() - OFFSET_MS);
 }
 
@@ -36,16 +36,25 @@ function parseDay(value: unknown, field: string): string {
   return value;
 }
 
-/** Rango del gráfico: por defecto, los últimos 30 días hasta hoy. */
-export function parseFlowRange(fromRaw: unknown, toRaw: unknown, now = new Date()): { from: string; to: string } {
+/**
+ * Rango del gráfico: por defecto, los últimos 30 días hasta hoy. Los reportes
+ * reutilizan la misma validación con su propio tope (el calendario de conteos
+ * no pasa de 93 días: más no cabe en un celular).
+ */
+export function parseFlowRange(
+  fromRaw: unknown,
+  toRaw: unknown,
+  now = new Date(),
+  maxDays = MAX_FLOW_DAYS,
+): { from: string; to: string } {
   const today = clinicDay(now);
   const to = toRaw ? parseDay(toRaw, 'La fecha final') : today;
   const from = fromRaw
     ? parseDay(fromRaw, 'La fecha inicial')
-    : clinicDay(new Date(dayStart(to).getTime() - 29 * DAY_MS));
+    : clinicDay(new Date(dayStart(to).getTime() - (Math.min(30, maxDays) - 1) * DAY_MS));
   if (from > to) throw new AppError('La fecha inicial no puede ser posterior a la final', 400);
   const days = Math.round((dayStart(to).getTime() - dayStart(from).getTime()) / DAY_MS) + 1;
-  if (days > MAX_FLOW_DAYS) throw new AppError(`El rango no puede superar ${MAX_FLOW_DAYS} días`, 400);
+  if (days > maxDays) throw new AppError(`El rango no puede superar ${maxDays} días`, 400);
   return { from, to };
 }
 
