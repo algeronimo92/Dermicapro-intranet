@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { config } from '../config/env';
+import { INVOICE_FILE_TYPES, INVOICE_FILE_TYPES_TEXT } from '../constants/invoiceFiles';
 import { createInvoice, deleteInvoice, downloadInvoiceAttachment, exportInvoices, extractInvoiceData, getInvoice, getInvoiceDefaults, invoiceReport, listInvoices, updateInvoice } from '../controllers/invoices.controller';
 import { authenticate, requireModule } from '../middlewares/auth';
 import { AppError } from '../middlewares/errorHandler';
@@ -8,7 +9,6 @@ import { invoiceAiReadLimiter, uploadLimiter } from '../middlewares/rateLimiter'
 import { invoiceReadUpload } from '../services/integrations/invoiceReadUpload';
 
 const router = Router();
-const allowedTypes = new Set(['image/jpeg', 'image/png', 'application/pdf']);
 const uploadAttachments = multer({
   storage: multer.memoryStorage(),
   defParamCharset: 'utf8',
@@ -19,8 +19,8 @@ const uploadAttachments = multer({
     fieldSize: 40000,
   },
   fileFilter: (_req, file, callback) => {
-    if (!allowedTypes.has(file.mimetype)) {
-      return callback(new AppError('Solo se permiten adjuntos JPG, PNG y PDF', 400));
+    if (!INVOICE_FILE_TYPES.has(file.mimetype)) {
+      return callback(new AppError(`Solo se permiten adjuntos: ${INVOICE_FILE_TYPES_TEXT}`, 400));
     }
     callback(null, true);
   },

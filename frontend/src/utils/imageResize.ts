@@ -52,20 +52,50 @@ export function targetSize(width: number, height: number, options: ResizeOptions
 
 export const formatMegabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
-type Kind = 'jpeg' | 'png' | 'pdf';
+/**
+ * jpeg/png/pdf se guardan como llegan (si caben); `image` es cualquier otra foto
+ * (HEIC del iPhone, WebP, AVIF, GIF, BMP, TIFF…), que se convierte a JPEG.
+ */
+type Kind = 'jpeg' | 'png' | 'pdf' | 'image';
 
-/** Tipo del archivo por su MIME o, si el celular no lo informa, por la extensión. */
+const OTHER_IMAGE_EXTENSIONS = new Set([
+  'heic', 'heif', 'hif', 'webp', 'avif', 'gif', 'bmp', 'dib', 'tif', 'tiff', 'jfif', 'jpe', 'pjpeg', 'pjp', 'ico', 'svg',
+]);
+
+const extensionOf = (name: string) => (name.includes('.') ? name.toLowerCase().split('.').pop() ?? '' : '');
+
+/** Tipo del archivo por su MIME o, si el equipo no lo informa, por la extensión. */
 export function invoiceFileKind(file: Pick<File, 'name' | 'type'>): Kind | null {
   const type = file.type.toLowerCase();
   if (type === 'image/jpeg' || type === 'image/jpg' || type === 'image/pjpeg') return 'jpeg';
   if (type === 'image/png') return 'png';
   if (type === 'application/pdf') return 'pdf';
-  if (type) return null;
-  const extension = file.name.toLowerCase().split('.').pop();
+  if (type.startsWith('image/')) return 'image';
+  // Sin tipo, o uno genérico (application/octet-stream): manda la extensión.
+  const extension = extensionOf(file.name);
   if (extension === 'jpg' || extension === 'jpeg') return 'jpeg';
   if (extension === 'png') return 'png';
   if (extension === 'pdf') return 'pdf';
+  if (OTHER_IMAGE_EXTENSIONS.has(extension)) return 'image';
   return null;
+}
+
+/**
+ * Fotos que el servidor y Gemini aceptan tal cual, para cuando este navegador
+ * no puede abrirlas y convertirlas (una HEIC del iPhone en Chrome o Firefox).
+ */
+export function rawImageType(file: Pick<File, 'name' | 'type'>): 'image/heic' | 'image/heif' | 'image/webp' | null {
+  const type = file.type.toLowerCase();
+  const extension = extensionOf(file.name);
+  if (type === 'image/heic' || type === 'image/heic-sequence' || extension === 'heic') return 'image/heic';
+  if (type === 'image/heif' || type === 'image/heif-sequence' || extension === 'heif' || extension === 'hif') return 'image/heif';
+  if (type === 'image/webp' || extension === 'webp') return 'image/webp';
+  return null;
+}
+
+/** Imágenes que el navegador puede mostrar como miniatura (una HEIC en Chrome no). */
+export function canPreview(file: Pick<File, 'type'>): boolean {
+  return ['image/jpeg', 'image/png', 'image/webp'].includes(file.type);
 }
 
 const jpegName = (name: string) => (/\.[^./\\]+$/.test(name) ? name.replace(/\.[^./\\]+$/, '.jpg') : `${name}.jpg`);
@@ -152,13 +182,14 @@ export async function prepareInvoiceFile(
   const kind = invoiceFileKind(file);
   const limit = formatMegabytes(maxBytes);
   if (!kind) {
-    return { ok: false, error: `«${file.name}» no es JPG, PNG ni PDF. Usa «Tomar foto» o elige una foto o un PDF.` };
+    return { ok: false, error: `«${file.name}» no es una foto ni un PDF. Usa «Tomar foto» o elige una foto o un PDF.` };
   }
   if (kind === 'pdf') {
     return file.size <= maxBytes
       ? { ok: true, file, reduced: false }
       : { ok: false, error: `Este PDF («${file.name}») pesa ${formatMegabytes(file.size)}; el máximo es ${limit}. Tómale foto a cada página o pide el PDF más liviano.` };
   }
+  if (kind === 'image') return convertOtherImage(file, codec, options, maxBytes);
 
   const tooHeavy = {
     ok: false as const,
@@ -178,6 +209,43 @@ export async function prepareInvoiceFile(
     return { ok: true, file: reduced, reduced: true };
   } catch {
     return file.size <= maxBytes ? { ok: true, file, reduced: false } : tooHeavy;
+  } finally {
+    image?.release();
+  }
+}
+
+/**
+ * HEIC, WebP, AVIF, GIF, BMP, TIFF…: se convierten siempre a JPEG, que es lo
+ * que todos los equipos pueden ver después. Si este navegador no puede abrirla,
+ * HEIC/HEIF/WebP se mandan tal cual (Gemini y el servidor las aceptan); las
+ * demás se rechazan explicando qué hacer.
+ */
+async function convertOtherImage(
+  file: File,
+  codec: ImageCodec,
+  options: ResizeOptions,
+  maxBytes: number,
+): Promise<PreparedInvoiceFile> {
+  const limit = formatMegabytes(maxBytes);
+  let image: DecodedImage | undefined;
+  try {
+    image = await codec.decode(file);
+    const size = targetSize(image.width, image.height, options);
+    const blob = await codec.encodeJpeg(image, size.width, size.height, options.quality);
+    if (blob.size > maxBytes) {
+      return { ok: false, error: `La foto «${file.name}» pesa ${formatMegabytes(blob.size)} aun convertida a JPG; el máximo es ${limit}. Tómala de nuevo con «Tomar foto».` };
+    }
+    return { ok: true, file: new File([blob], jpegName(file.name), { type: 'image/jpeg', lastModified: file.lastModified }), reduced: true };
+  } catch {
+    const raw = rawImageType(file);
+    if (raw && file.size <= maxBytes) {
+      // Con el tipo explícito: algunos equipos no lo informan y el servidor lo exige.
+      return { ok: true, file: new File([file], file.name, { type: raw, lastModified: file.lastModified }), reduced: false };
+    }
+    if (raw) {
+      return { ok: false, error: `La foto «${file.name}» pesa ${formatMegabytes(file.size)} y este navegador no puede achicarla; el máximo es ${limit}. Ábrela en Safari, expórtala como JPG o tómala de nuevo con «Tomar foto».` };
+    }
+    return { ok: false, error: `Este navegador no puede abrir «${file.name}». Guárdala como JPG o PNG, o tómala de nuevo con «Tomar foto».` };
   } finally {
     image?.release();
   }
