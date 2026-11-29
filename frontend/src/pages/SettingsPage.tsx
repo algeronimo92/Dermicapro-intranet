@@ -5,6 +5,7 @@ import { authService } from '../services/auth.service';
 import { useSystemSettings } from '../contexts/SystemSettingsContext';
 import { ShieldCheck, Save } from 'lucide-react';
 import { MailSettingsSection } from '../components/settings/MailSettingsSection';
+import { IntegrationsSection } from '../components/settings/IntegrationsSection';
 
 const SettingsPage: React.FC = () => {
   const { mode, resolvedTheme, setMode } = useTheme();
@@ -281,6 +282,9 @@ const SettingsPage: React.FC = () => {
 
         {/* ── Correo de envío — solo admin ── */}
         {isAdmin && <MailSettingsSection />}
+
+        {/* ── Integraciones (lectura de facturas con IA para Inventario) — solo admin ── */}
+        {isAdmin && <IntegrationsSection />}
 
       </div>
     </div>

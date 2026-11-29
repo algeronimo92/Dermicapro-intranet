@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageDetailLayout } from '../components/templates';
+import { Modal } from '../components/Modal';
 import {
   dbPrivilegesService,
   ObjectPrivilege,
@@ -11,7 +12,11 @@ import {
   SystemPrivileges,
 } from '../services/dbPrivileges.service';
 import { apiErrorMessage } from '../utils/apiError';
+import { DbPrivilegesActions } from './DbPrivilegesActions';
 import '../styles/db-privileges.css';
+// Estilos del panel de acciones: se importan aquí para que el componente se
+// pueda probar sin CSS (jest no tiene identity-obj-proxy).
+import '../styles/db-privileges-actions.css';
 
 const MODIFYING: ObjectPrivilege[] = ['INSERT', 'UPDATE', 'DELETE'];
 
@@ -38,6 +43,8 @@ export function DbPrivilegesPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Rol al que se quiere cambiar con cambios sin guardar (se confirma en un Modal).
+  const [switchTo, setSwitchTo] = useState<string | null>(null);
 
   useEffect(() => {
     dbPrivilegesService.getMatrix()
@@ -62,8 +69,10 @@ export function DbPrivilegesPage() {
     : [];
   const dirty = statements.length > 0;
 
-  const selectRole = (appRole: string) => {
-    if (dirty && !window.confirm('Hay cambios sin guardar en este rol. ¿Descartarlos?')) return;
+  const selectRole = (appRole: string, force = false) => {
+    if (appRole === selected) return;
+    if (dirty && !force) { setSwitchTo(appRole); return; }
+    setSwitchTo(null);
     const next = matrix?.roles.find(r => r.appRole === appRole);
     setSelected(appRole);
     setDraft(next?.grants ?? {});
@@ -162,6 +171,14 @@ export function DbPrivilegesPage() {
                   </ul>
                 )}
               </section>
+
+              <DbPrivilegesActions
+                matrix={matrix}
+                role={role}
+                draft={draft}
+                disabled={saving}
+                onDraftChange={(grants) => { setNotice(null); setDraft(grants); }}
+              />
 
               <section className="dbp-card">
                 <h2>Privilegios del sistema</h2>
@@ -271,6 +288,20 @@ export function DbPrivilegesPage() {
               </div>
             </>
           )}
+
+          <Modal isOpen={switchTo !== null} onClose={() => setSwitchTo(null)} title="Cambios sin aplicar" size="small">
+            <p>
+              Hay {statements.length} cambio(s) sin aplicar en <strong>{role?.displayName}</strong>. Si cambias de rol se descartan.
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="action-btn secondary" onClick={() => setSwitchTo(null)}>
+                Seguir en este rol
+              </button>
+              <button type="button" className="action-btn primary" onClick={() => switchTo && selectRole(switchTo, true)}>
+                Descartar y cambiar
+              </button>
+            </div>
+          </Modal>
         </div>
       )}
     </PageDetailLayout>

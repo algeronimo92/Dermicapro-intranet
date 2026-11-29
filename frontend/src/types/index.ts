@@ -357,8 +357,8 @@ export interface CreateAppointmentDto {
 export interface ModuleAccess {
   invoices: { view: boolean; create: boolean; edit: boolean; delete: boolean };
   inventory: {
-    view: boolean; create: boolean; edit: boolean;
-    purchases: boolean; purchase: boolean;
+    view: boolean; create: boolean; edit: boolean; changes: boolean;
+    purchases: boolean; purchase: boolean; purchaseInvoice: boolean;
     returns: boolean; return: boolean;
     counts: boolean; count: boolean;
   };
@@ -367,8 +367,8 @@ export interface ModuleAccess {
 export const NO_MODULE_ACCESS: ModuleAccess = {
   invoices: { view: false, create: false, edit: false, delete: false },
   inventory: {
-    view: false, create: false, edit: false,
-    purchases: false, purchase: false,
+    view: false, create: false, edit: false, changes: false,
+    purchases: false, purchase: false, purchaseInvoice: false,
     returns: false, return: false,
     counts: false, count: false,
   },

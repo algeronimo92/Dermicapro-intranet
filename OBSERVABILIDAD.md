@@ -323,6 +323,42 @@ infraestructura y sin que los datos salgan a un tercero. Lo que Sentry daría
 además: agrupación de errores repetidos, alertas por regresión y variables
 locales del stack. Si algún día hace falta ese nivel, ahí encaja.
 
+## Lectura de facturas con IA
+
+Leer una factura con Google Gemini (Inventario → Registrar compra y Facturas)
+deja una línea JSON por intento en los logs del backend. Ninguna lleva la clave
+de Gemini ni el contenido de la factura.
+
+| Evento | Nivel | Cuándo | Campos |
+|---|---|---|---|
+| `invoice_ai_extraction` | info | Gemini respondió y el servidor normalizó la lectura (con `not_invoice: true` si el archivo no era un comprobante) | `request_id`, `user_id`, `source` (`extract` o `test` desde Integraciones), `model`, `duration_ms`, `files`, `input_tokens`, `output_tokens`, `items`, `items_discarded`, `warnings` |
+| `invoice_ai_failed` | warn | La lectura falló. `reason`: `invalid_key`, `permission`, `precondition` (región o facturación de la cuenta), `model`, `unsupported` (Google no admitió el archivo o la petición), `too_large`, `quota`, `timeout`, `blocked`, `truncated`, `bad_response`, `unavailable` o `key_unreadable` (la clave guardada ya no se descifra). La persona ve un mensaje según el motivo y llena a mano | `request_id`, `user_id`, `source`, `model`, `reason`, `duration_ms`, `files`, `google_http_status`, `google_status`, `google_message` (recortado y sin la clave) |
+| `invoice_ai_settings_saved` | info | El admin guardó la integración en Configuración → Integraciones | `request_id`, `user_id`, `model`, `enabled`, `key_replaced` |
+| `invoice_ai_settings_cleared` | info | El admin quitó la integración | `request_id`, `user_id` |
+
+Qué mirar:
+
+- **Una clave que deja de funcionar** se nota primero aquí: varias
+  `invoice_ai_failed` seguidas con `reason` `invalid_key`, `permission` o
+  `key_unreadable`. El admin también lo ve en Integraciones (último fallo). Pasa si la clave se revocó en Google o si
+  cambió `SETTINGS_ENCRYPTION_KEY` / `JWT_SECRET` y la guardada ya no se puede
+  leer (ver DOCKER-README.md, lista de salida a producción). El admin vuelve a
+  escribir la clave en Integraciones.
+- **Gasto en Gemini:** la suma de `input_tokens` y `output_tokens` por día.
+- **Calidad de lectura:** muchas `warnings` por lectura indican fotos malas o un
+  modelo que no rinde; probar otro modelo en Integraciones.
+
+```logql
+# Lecturas por día y modelo
+sum by (model) (count_over_time({container=~"dermicapro-backend.*"} |= "invoice_ai_extraction" | json [1d]))
+
+# Tokens gastados en el día
+sum(sum_over_time({container=~"dermicapro-backend.*"} |= "invoice_ai_extraction" | json | unwrap input_tokens [1d]))
+
+# Clave rechazada o lecturas fallidas
+{container=~"dermicapro-backend.*"} |~ "invoice_ai_(invalid_key|failed)"
+```
+
 ## Métricas del pool de conexiones
 
 [db-metrics.ts](backend/src/middlewares/db-metrics.ts) publica el estado del

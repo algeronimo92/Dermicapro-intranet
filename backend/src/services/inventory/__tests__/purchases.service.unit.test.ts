@@ -65,7 +65,7 @@ describe('registerPurchase', () => {
   let tx: FakeTx;
   beforeEach(() => {
     tx = fakeTx();
-    tx.registeredInvoice.findUnique.mockResolvedValue({ category: 'products', purchase: null });
+    tx.registeredInvoice.findUnique.mockResolvedValue({ category: 'products', documentType: 'Factura', purchase: null });
     tx.product.findMany.mockResolvedValue([{ id: 'p1' }, { id: 'p2' }]);
     tx.purchase.create.mockResolvedValue({ id: 'pur-1' });
     tx.purchaseItem.create.mockImplementation(({ data }) => Promise.resolve({ id: `line-${data.productId}` }));
@@ -94,7 +94,7 @@ describe('registerPurchase', () => {
   it.each([
     ['inexistente (o de Tratamientos para inventario)', null, 404],
     ['de Tratamientos', { category: 'treatments', purchase: null }, 400],
-    ['ya ligada a otra compra', { category: 'products', purchase: { id: 'otra' } }, 409],
+    ['ya ligada a otra compra', { category: 'products', documentType: 'Factura', purchase: { id: 'otra' } }, 409],
   ])('rechaza una factura %s sin tocar el stock', async (_label, invoice, status) => {
     tx.registeredInvoice.findUnique.mockResolvedValue(invoice);
     await expect(registerPurchase(asTx(tx), input, 'user-1')).rejects.toMatchObject({ statusCode: status });

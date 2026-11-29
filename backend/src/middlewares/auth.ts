@@ -123,7 +123,8 @@ export const authorize = (...roleNames: string[]) => {
  * Inventario): lo decide la matriz de Empleados -> Privilegios, no el rol.
  * Va antes de procesar archivos para no subir adjuntos que luego se rechazan.
  */
-export const requireModule = <M extends ModuleKey>(module: M, action: ModuleAction<M>) =>
+/** Exige una acción del módulo; con varias, basta cualquiera de ellas. */
+export const requireModule = <M extends ModuleKey>(module: M, action: ModuleAction<M> | readonly ModuleAction<M>[]) =>
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     if (!req.user) {
       res.status(401).json({ error: 'No autenticado' });
@@ -132,7 +133,8 @@ export const requireModule = <M extends ModuleKey>(module: M, action: ModuleActi
     try {
       const access = req.moduleAccess ?? await getModuleAccess(req.user.id, req.user.roleName);
       req.moduleAccess = access;
-      if (!(access[module] as Record<string, boolean>)[action]) {
+      const actions: readonly string[] = Array.isArray(action) ? action : [action as string];
+      if (!actions.some(a => (access[module] as Record<string, boolean>)[a])) {
         const message = 'Tu rol no tiene privilegios para esta acción. ' +
           'Pide al administrador que los otorgue en Empleados → Privilegios.';
         res.status(403).json({ error: message, message, code: 'MODULE_PRIVILEGE_DENIED' });

@@ -7,7 +7,8 @@ import { queueInvoiceObjectDeletions } from '../../services/invoice-object-clean
 jest.mock('uuid', () => ({ v4: () => 'test-upload-id' }));
 
 jest.mock('../../config/database', () => ({ __esModule: true, default: {
-  registeredInvoice: { findUnique: jest.fn(), update: jest.fn(), delete: jest.fn() },
+  registeredInvoice: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn(), delete: jest.fn() },
+  purchase: { findFirst: jest.fn() },
   $transaction: jest.fn(),
 } }));
 jest.mock('../../services/invoice-attachment-storage', () => ({ invoiceAttachmentStorage: {

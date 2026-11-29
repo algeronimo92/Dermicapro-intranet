@@ -1,6 +1,6 @@
 # DermicaPro - Sistema de Gestión de Clínica
 
-Sistema completo de gestión para DermicaPro, centro de estética avanzada en Trujillo, Perú. Incluye gestión de pacientes, citas, historiales médicos, comisiones y analíticas.
+Sistema completo de gestión para DermicaPro, centro de estética avanzada en Trujillo, Perú. Incluye gestión de pacientes, citas, historiales médicos, comisiones, analíticas, facturas de compra e inventario.
 
 ## Características Principales
 
@@ -11,6 +11,8 @@ Sistema completo de gestión para DermicaPro, centro de estética avanzada en Tr
 - **Sistema de Comisiones**: Cálculo automático para personal de ventas
 - **Roles y Permisos**: Admin, Enfermera y Ventas con permisos específicos
 - **Dashboard Analítico**: Estadísticas y reportes para administradores
+- **Facturas**: Registro de las facturas de compra que recibe la clínica, con adjunto y lectura opcional con IA (Google Gemini)
+- **Inventario**: Control de stock de productos de venta e insumos de clínica: compras, devoluciones al proveedor, conteo diario, alertas de stock y lista de compras. Sólo controla stock (todavía no hay venta de productos). Guía para el personal: [GUIA_INVENTARIO.md](GUIA_INVENTARIO.md); reglas: [REGLAS_DE_NEGOCIO.md](REGLAS_DE_NEGOCIO.md#inventario)
 
 ## Tecnologías Utilizadas
 
@@ -265,7 +267,8 @@ VITE_API_URL="http://localhost:3000/api"
 - [ ] Recordatorios automáticos de citas
 - [ ] Reportes exportables (PDF/Excel)
 - [ ] Dashboard con gráficos interactivos
-- [ ] Sistema de inventario de productos
+- [x] Sistema de inventario (control de stock; ver [GUIA_INVENTARIO.md](GUIA_INVENTARIO.md))
+- [ ] Venta de productos desde el inventario (hoy el inventario sólo controla stock)
 - [ ] Integración con pasarelas de pago
 - [ ] App móvil para pacientes
 - [ ] Sistema de valoraciones/reseñas
