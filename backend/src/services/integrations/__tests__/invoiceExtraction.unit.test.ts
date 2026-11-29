@@ -231,6 +231,27 @@ describe('prepareFilesForReading', () => {
   });
 });
 
+describe('fotos HEIC y WebP (iPhone, Android) que el navegador no pudo convertir', () => {
+  const file = (mimetype: string, head: Buffer) => ({ mimetype, buffer: Buffer.concat([head, Buffer.alloc(64)]), size: head.length + 64 }) as Express.Multer.File;
+  const heic = (brand: string) => Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftyp' + brand, 'latin1')]);
+
+  it('acepta HEIC/HEIF reales y las manda a leer con su tipo', () => {
+    expect(prepareFilesForReading([file('image/heic', heic('heic'))])).toEqual([{ mimeType: 'image/heic', content: expect.any(Buffer) }]);
+    expect(prepareFilesForReading([file('image/heif', heic('mif1'))])).toHaveLength(1);
+  });
+
+  it('acepta WebP real', () => {
+    const webp = Buffer.concat([Buffer.from('RIFF', 'latin1'), Buffer.from([0x10, 0, 0, 0]), Buffer.from('WEBP', 'latin1')]);
+    expect(prepareFilesForReading([file('image/webp', webp)])).toHaveLength(1);
+  });
+
+  it('rechaza lo que dice ser HEIC o WebP y no lo es', () => {
+    expect(() => prepareFilesForReading([file('image/heic', Buffer.from('%PDF-1.7 disfrazado'))])).toThrow(/no coincide/);
+    expect(() => prepareFilesForReading([file('image/heic', heic('isom'))])).toThrow(/no coincide/); // un MP4, no una foto
+    expect(() => prepareFilesForReading([file('image/webp', Buffer.from('RIFF....AVI '))])).toThrow(/no coincide/);
+  });
+});
+
 describe('runInvoiceRead / extractInvoice', () => {
   const files = [{ mimeType: 'application/pdf', content: Buffer.from('%PDF-1.7') }, { mimeType: 'application/pdf', content: Buffer.from('%PDF-1.7') }];
   const ctx = { requestId: 'req-1', userId: 'u1' };

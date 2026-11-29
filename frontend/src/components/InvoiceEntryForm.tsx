@@ -277,7 +277,7 @@ export function InvoiceEntryForm({ initialInvoice, fixedCategory, onSaved, cance
               onPreparingChange={setPreparing}
             />
             <small>
-              Hasta {INVOICE_MAX_FILES} archivos JPG, PNG o PDF de {formatMegabytes(INVOICE_MAX_FILE_BYTES)} cada uno; las fotos se achican solas.
+              Hasta {INVOICE_MAX_FILES} fotos (de cualquier tipo, también HEIC del iPhone) o PDF de {formatMegabytes(INVOICE_MAX_FILE_BYTES)} cada uno; las fotos se achican solas.
               En el celular, «Tomar foto» abre la cámara.
             </small>
           </div>
