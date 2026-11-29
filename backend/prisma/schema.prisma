@@ -577,6 +577,21 @@ model MailSettings {
   @@map("mail_settings")
 }
 
+// Integraciones con servicios externos (Configuración -> Integraciones). Sólo
+// admin y el servidor: sin GRANTs a los roles app_*. La clave va cifrada
+// (utils/secretCipher.ts) y nunca vuelve al navegador.
+model IntegrationSetting {
+  key         String   @id // 'invoice_ai': leer facturas de compras con IA
+  provider    String // 'gemini'
+  apiKeyEnc   String   @map("api_key_enc")
+  model       String
+  enabled     Boolean  @default(true)
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  updatedById String?  @map("updated_by_id")
+
+  @@map("integration_settings")
+}
+
 model SystemSetting {
   key         String   @id
   value       String

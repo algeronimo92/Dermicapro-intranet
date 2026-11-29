@@ -10,6 +10,9 @@ import ExcelJS from 'exceljs';
 import { processInvoiceObjectDeletions, queueInvoiceObjectDeletions } from '../services/invoice-object-cleanup.service';
 import { getInvoiceReport, invoiceCategories, invoiceDate, invoiceDocumentTypes, invoiceWhere, parseInvoiceQuery } from '../services/invoice-report.service';
 import { ROLES } from '../constants/roles';
+import { GeminiError } from '../services/integrations/gemini.client';
+import { invoiceAiAvailable } from '../services/integrations/invoiceAi.service';
+import { extractInvoice } from '../services/integrations/invoiceExtraction.service';
 
 const invoiceCustomer = {
   customerDocument: '20615564819',
@@ -109,8 +112,38 @@ async function removeUploadedObjects(req: Request, objects: UploadedObject[]) {
   }
 }
 
-export function getInvoiceDefaults(req: Request, res: Response): void {
-  res.json({ ...invoiceCustomer, categories: allowedCategories(req) });
+export async function getInvoiceDefaults(req: Request, res: Response): Promise<void> {
+  // aiAvailable: el formulario ofrece «Leer datos de la factura» sólo si el
+  // admin configuró la integración (Configuración -> Integraciones).
+  res.json({ ...invoiceCustomer, categories: allowedCategories(req), aiAvailable: await invoiceAiAvailable() });
+}
+
+/**
+ * Lee con IA la foto o el PDF de un comprobante y devuelve sus datos para
+ * llenar el formulario. No guarda nada: la persona revisa y recién registra.
+ */
+export async function extractInvoiceData(req: Request, res: Response): Promise<void> {
+  const file = req.file;
+  if (!file) throw new AppError('Adjunta la foto o el PDF del comprobante', 400);
+  if (!hasMagicBytes(file.buffer, file.mimetype)) {
+    throw new AppError('El contenido del archivo no coincide con su tipo', 400);
+  }
+  try {
+    const { usage, model, ...result } = await extractInvoice({ mimeType: file.mimetype, content: file.buffer }, invoiceCustomer.customerDocument);
+    console.log(JSON.stringify({
+      event: 'invoice_ai_extraction', request_id: req.id, user_id: req.user?.id, model,
+      input_tokens: usage.inputTokens, output_tokens: usage.outputTokens,
+      items: result.items.length, warnings: result.warnings.length,
+    }));
+    res.json(result);
+  } catch (error) {
+    // Una clave inválida es un problema de configuración, no de quien registra la factura.
+    if (error instanceof GeminiError && error.reason === 'invalid_key') {
+      console.warn(JSON.stringify({ event: 'invoice_ai_invalid_key', request_id: req.id }));
+      throw new AppError('La lectura con IA no está disponible: el administrador debe revisar la clave en Configuración → Integraciones. Llena los datos a mano.', 503);
+    }
+    throw error;
+  }
 }
 
 export async function listInvoices(req: Request, res: Response): Promise<void> {

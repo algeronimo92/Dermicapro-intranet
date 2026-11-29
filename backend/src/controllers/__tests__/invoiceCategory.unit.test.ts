@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import prisma from '../../config/database';
 import { createInvoice, getInvoiceDefaults, updateInvoice } from '../invoices.controller';
+import { invoiceAiAvailable } from '../../services/integrations/invoiceAi.service';
 
 jest.mock('uuid', () => ({ v4: () => 'test-upload-id' }));
 jest.mock('../../config/database', () => ({ __esModule: true, default: {
@@ -11,6 +12,7 @@ jest.mock('../../services/invoice-attachment-storage', () => ({ invoiceAttachmen
 jest.mock('../../services/invoice-object-cleanup.service', () => ({
   queueInvoiceObjectDeletions: jest.fn(), processInvoiceObjectDeletions: jest.fn(),
 }));
+jest.mock('../../services/integrations/invoiceAi.service', () => ({ invoiceAiAvailable: jest.fn() }));
 
 const create = prisma.registeredInvoice.create as jest.Mock;
 const find = prisma.registeredInvoice.findUnique as jest.Mock;
@@ -33,10 +35,19 @@ beforeEach(() => {
   create.mockResolvedValue({ id: 'inv-1' });
 });
 
+describe('lectura con IA', () => {
+  it('el formulario sabe si la integración está activa', async () => {
+    (invoiceAiAvailable as jest.Mock).mockResolvedValue(true);
+    const res = response();
+    await getInvoiceDefaults(request('inventory'), res);
+    expect(res.json.mock.calls[0][0].aiAvailable).toBe(true);
+  });
+});
+
 describe('tipo de factura', () => {
   it('inventario sólo puede usar Productos (y es su valor por defecto)', async () => {
     const res = response();
-    getInvoiceDefaults(request('inventory'), res);
+    await getInvoiceDefaults(request('inventory'), res);
     expect(res.json.mock.calls[0][0].categories).toEqual(['products']);
 
     await createInvoice(request('inventory'), response());
@@ -48,7 +59,7 @@ describe('tipo de factura', () => {
 
   it('el resto elige; sin elegir queda como Tratamientos', async () => {
     const res = response();
-    getInvoiceDefaults(request('accountant'), res);
+    await getInvoiceDefaults(request('accountant'), res);
     expect(res.json.mock.calls[0][0].categories).toEqual(['treatments', 'products']);
 
     await createInvoice(request('accountant'), response());

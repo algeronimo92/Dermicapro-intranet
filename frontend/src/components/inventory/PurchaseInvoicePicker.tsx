@@ -3,7 +3,7 @@ import { FilePlus2, FileSearch, FileText, X } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { Modal } from '../Modal';
 import { InvoiceEntryForm } from '../InvoiceEntryForm';
-import { invoicesService } from '../../services/invoices.service';
+import { invoicesService, type ExtractedInvoiceItem } from '../../services/invoices.service';
 import {
   apiErrorMessage,
   formatDateOnly,
@@ -15,6 +15,8 @@ import {
 interface PurchaseInvoicePickerProps {
   value: InvoiceSummary | null;
   onChange: (invoice: InvoiceSummary | null) => void;
+  /** Líneas leídas con IA de la factura recién registrada: la compra las propone como productos. */
+  onItemsRead?: (items: ExtractedInvoiceItem[]) => void;
   disabled?: boolean;
 }
 
@@ -23,7 +25,7 @@ interface PurchaseInvoicePickerProps {
  * Facturas, fijado como Productos) o se elige una de Productos ya registrada
  * que todavía no tenga compra. Queda visible también en Facturas.
  */
-export function PurchaseInvoicePicker({ value, onChange, disabled }: PurchaseInvoicePickerProps) {
+export function PurchaseInvoicePicker({ value, onChange, onItemsRead, disabled }: PurchaseInvoicePickerProps) {
   const { modules } = useAuth();
   const canRegister = modules.invoices.create;
   const canPick = modules.invoices.view;
@@ -47,8 +49,9 @@ export function PurchaseInvoicePicker({ value, onChange, disabled }: PurchaseInv
     }
   };
 
-  const handleRegistered = async ({ id }: { id: string }) => {
+  const handleRegistered = async ({ id }: { id: string }, extracted?: { items: ExtractedInvoiceItem[] }) => {
     setRegisterOpen(false);
+    if (extracted?.items.length) onItemsRead?.(extracted.items);
     try {
       const detail = await invoicesService.detail(id, new AbortController().signal);
       onChange(detail);

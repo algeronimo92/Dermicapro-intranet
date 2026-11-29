@@ -653,3 +653,24 @@
   .invoice-table--cards .invoice-cell-date { grid-area: date; }
   .invoice-table--cards .invoice-cell-files { grid-area: files; justify-self: end; }
 }
+
+/* ---------- Lectura del comprobante con IA ---------- */
+.invoice-read { margin-bottom: var(--spacing-md); }
+.invoice-read__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-sm);
+}
+.invoice-read__actions .btn { display: inline-flex; align-items: center; gap: 6px; }
+.invoice-read__actions small { color: var(--color-text-secondary); }
+.invoice-read__result {
+  margin-top: var(--spacing-sm);
+  padding: 10px 12px;
+  border-left: 3px solid var(--color-success);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-secondary);
+  font-size: var(--font-size-sm);
+}
+.invoice-read__result ul { margin: 6px 0 0; padding-left: 18px; color: var(--color-warning-dark); }

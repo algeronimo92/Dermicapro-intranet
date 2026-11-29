@@ -996,3 +996,22 @@
 /* ---------- Detalle de una devolución ---------- */
 .return-detail__reason { margin: 0; font-weight: 600; color: var(--color-text-primary); }
 .return-detail__note { margin: 4px 0 0; color: var(--color-text-secondary); white-space: pre-wrap; }
+
+/* ---------- Compra: líneas leídas de la factura con IA ---------- */
+.read-items__list { list-style: none; margin: var(--spacing-sm) 0 0; padding: 0; display: grid; gap: var(--spacing-sm); }
+.read-items__list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-md);
+}
+.read-items__text { min-width: 0; }
+.read-items__warn { color: var(--color-warning-dark); }
+.read-items__actions { display: inline-flex; align-items: center; gap: var(--spacing-xs); }
+
+@media (max-width: 760px) {
+  .read-items__list li { grid-template-columns: 1fr; }
+}

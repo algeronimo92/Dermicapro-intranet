@@ -7,6 +7,7 @@ import { ProductFormModal } from '../../components/ProductFormModal';
 import { LowStockIcon } from '../../components/inventory/LowStockIcon';
 import { PageDetailLayout } from '../../components/templates';
 import { PurchaseInvoicePicker } from '../../components/inventory/PurchaseInvoicePicker';
+import { Select } from '../../components/Select';
 import {
   apiErrorMessage,
   inventoryService,
@@ -15,6 +16,8 @@ import {
   type Product,
 } from '../../services/inventory.service';
 import { notifyInventoryChanged } from '../../services/notifications.service';
+import type { ExtractedInvoiceItem } from '../../services/invoices.service';
+import { bestProductMatch } from '../../utils/productMatch';
 
 interface Line {
   product: Product;
@@ -22,6 +25,12 @@ interface Line {
 }
 
 const MAX_SUGGESTIONS = 8;
+
+/** Una línea leída de la factura y el producto del catálogo que se le parece (si alguno). */
+interface ReadItem extends ExtractedInvoiceItem {
+  key: string;
+  productId: string; // '' = sin producto elegido
+}
 
 export function PurchaseFormPage() {
   const navigate = useNavigate();
@@ -38,6 +47,9 @@ export function PurchaseFormPage() {
   const [invoice, setInvoice] = useState<InvoiceSummary | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [search, setSearch] = useState('');
+  // Lo leído de la factura con IA: se propone, y la persona decide qué agregar.
+  const [readItems, setReadItems] = useState<ReadItem[]>([]);
+  const [newProductName, setNewProductName] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,6 +94,26 @@ export function PurchaseFormPage() {
     const byBarcode = code ? products.find(p => p.barcode === code) : undefined;
     const target = byBarcode ?? (suggestions.length === 1 ? suggestions[0] : undefined);
     if (target) addProduct(target);
+  };
+
+  const handleItemsRead = (items: ExtractedInvoiceItem[]) => {
+    setReadItems(items.map((item, i) => ({ ...item, key: `${i}-${item.description}`, productId: bestProductMatch(item, products)?.id ?? '' })));
+  };
+
+  const dismissReadItem = (key: string) => setReadItems(prev => prev.filter(item => item.key !== key));
+
+  /** Pasa una línea leída a la compra, con su cantidad (se puede corregir en la tabla). */
+  const acceptReadItem = (item: ReadItem) => {
+    const product = products.find(p => p.id === item.productId);
+    if (!product) return;
+    const quantity = Math.max(1, Math.round(item.quantity));
+    flushSync(() => {
+      setError(null);
+      setLines(prev => prev.some(l => l.product.id === product.id)
+        ? prev.map(l => l.product.id === product.id ? { ...l, quantity: String((Number(l.quantity) || 0) + quantity) } : l)
+        : [...prev, { product, quantity: String(quantity) }]);
+      dismissReadItem(item.key);
+    });
   };
 
   const setQuantity = (productId: string, value: string) =>
@@ -145,8 +177,59 @@ export function PurchaseFormPage() {
 
         <section className="purchase-card">
           <h2>Factura</h2>
-          <PurchaseInvoicePicker value={invoice} onChange={setInvoice} disabled={saving} />
+          <PurchaseInvoicePicker value={invoice} onChange={setInvoice} onItemsRead={handleItemsRead} disabled={saving} />
         </section>
+
+        {readItems.length > 0 && (
+          <section className="purchase-card read-items" aria-label="Productos leídos de la factura">
+            <div className="purchase-card__header">
+              <h2>Leído de la factura</h2>
+              <button type="button" className="link-btn" onClick={() => setReadItems([])} disabled={saving}>Descartar todo</button>
+            </div>
+            <p className="purchase-invoice__hint">
+              Revisa cada línea: elige a qué producto corresponde y agrégala. Nada suma stock hasta que registres la compra.
+            </p>
+            <ul className="read-items__list">
+              {readItems.map(item => {
+                const alreadyAdded = item.productId !== '' && inPurchase.has(item.productId);
+                return (
+                  <li key={item.key}>
+                    <div className="read-items__text">
+                      <strong>{item.quantity} × {item.description}</strong>
+                      {(item.code || item.unit) && (
+                        <span className="bulk-table__meta">{[item.code && `Cód. ${item.code}`, item.unit].filter(Boolean).join(' · ')}</span>
+                      )}
+                      {!Number.isInteger(item.quantity) && (
+                        <span className="bulk-table__meta read-items__warn">La cantidad no es entera: revísala al agregar.</span>
+                      )}
+                    </div>
+                    <Select
+                      value={item.productId}
+                      onChange={(e) => setReadItems(prev => prev.map(r => r.key === item.key ? { ...r, productId: e.target.value } : r))}
+                      options={[{ value: '', label: 'Elige el producto…' },
+                        ...products.map(p => ({ value: p.id, label: [p.name, p.presentation].filter(Boolean).join(' · ') }))]}
+                      size="sm"
+                      aria-label={`Producto para ${item.description}`}
+                    />
+                    <div className="read-items__actions">
+                      <button type="button" className="action-btn primary" onClick={() => acceptReadItem(item)} disabled={saving || item.productId === ''}>
+                        {alreadyAdded ? 'Sumar' : 'Agregar'}
+                      </button>
+                      {canCreateProduct && item.productId === '' && (
+                        <button type="button" className="action-btn secondary" onClick={() => { setNewProductName(item.description); setNewProductOpen(true); }} disabled={saving}>
+                          Es nuevo
+                        </button>
+                      )}
+                      <button type="button" className="icon-btn-plain" onClick={() => dismissReadItem(item.key)} aria-label={`Descartar ${item.description}`} disabled={saving}>
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
         <section className="purchase-card">
           <div className="purchase-card__header">
@@ -258,10 +341,16 @@ export function PurchaseFormPage() {
           entra a esta compra con su cantidad. */}
       <ProductFormModal
         isOpen={newProductOpen}
-        onClose={() => setNewProductOpen(false)}
-        initialName={search.trim()}
+        onClose={() => { setNewProductOpen(false); setNewProductName(''); }}
+        initialName={newProductName || search.trim()}
         brands={[...new Set(products.flatMap(p => (p.brand ? [p.brand] : [])))].sort()}
-        onSaved={(product) => { setProducts(prev => [...prev, product]); addProduct(product); }}
+        onSaved={(product) => {
+          setProducts(prev => [...prev, product]);
+          // Creado desde una línea leída: queda elegido en esa línea, con su cantidad por confirmar.
+          const pending = newProductName ? readItems.find(item => item.description === newProductName && item.productId === '') : undefined;
+          if (pending) setReadItems(prev => prev.map(item => item.key === pending.key ? { ...item, productId: product.id } : item));
+          else addProduct(product);
+        }}
       />
     </PageDetailLayout>
   );

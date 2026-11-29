@@ -14,6 +14,40 @@ export interface InvoiceDefaults {
   customerAddress: string;
   /** Tipos que la persona puede ver y registrar (inventario: sólo Productos). */
   categories: InvoiceCategory[];
+  /** El admin configuró la lectura con IA (Configuración → Integraciones). */
+  aiAvailable?: boolean;
+}
+
+/** Datos del comprobante leídos con IA: sólo los que se pudieron leer bien. */
+export interface ExtractedInvoiceFields {
+  documentType?: string;
+  issuerRuc?: string;
+  issuerName?: string;
+  issueDate?: string;
+  issueTime?: string;
+  currency?: string;
+  taxableSubtotal?: string;
+  discount?: string;
+  tax?: string;
+  total?: string;
+  paymentCondition?: string;
+}
+
+/** Una línea del comprobante: sirve para proponer los productos de la compra. */
+export interface ExtractedInvoiceItem {
+  description: string;
+  quantity: number;
+  unit: string | null;
+  code: string | null;
+}
+
+export interface ExtractedInvoice {
+  fields: ExtractedInvoiceFields;
+  /** Serie y número leídos, para confirmar que es el comprobante correcto. */
+  documentNumber: string | null;
+  items: ExtractedInvoiceItem[];
+  /** Lo que hay que revisar a mano. */
+  warnings: string[];
 }
 
 export interface InvoiceSummary {
@@ -64,6 +98,17 @@ export interface InvoiceDetail extends InvoiceSummary {
 }
 
 export const invoicesService = {
+  /** Lee con IA la foto o el PDF del comprobante. No guarda nada. */
+  async extract(file: File) {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    const response = await api.post<ExtractedInvoice>('/invoices/extract', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120_000, // leer un PDF de varias páginas puede tardar
+    });
+    return response.data;
+  },
+
   async defaults(signal: AbortSignal) {
     const response = await api.get<InvoiceDefaults>('/invoices/defaults', { signal });
     return response.data;
