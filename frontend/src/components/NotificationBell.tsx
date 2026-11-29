@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
-import { Bell, ClipboardCheck, PackageX, TriangleAlert } from 'lucide-react';
+import { Bell, ClipboardCheck, PackageX, SearchCheck, TriangleAlert } from 'lucide-react';
 import {
   INVENTORY_CHANGED_EVENT,
   notificationsService,
   type UserNotifications,
 } from '../services/notifications.service';
+import { summarizeNotifications } from './inventory/CountNotices';
 import '../styles/notifications.css';
 
 const REFRESH_MS = 3 * 60 * 1000;
 const PANEL_WIDTH = 340;
+const EDGE = 8;
 
 interface NotificationBellProps {
   /** Al navegar desde el panel (en móvil cierra el menú). */
@@ -18,15 +20,20 @@ interface NotificationBellProps {
 }
 
 /**
- * Campana del menú: avisa de los productos en alerta de stock y, a quien
- * registra conteos, de que falta el conteo de hoy. Sólo aparece para admin e
- * inventario (el backend devuelve null al resto).
+ * Campana del menú. Cada aviso llega por separado y la campana aparece si hay
+ * cualquiera:
+ * - productos en alerta de stock (admin e inventario),
+ * - que falta el conteo de hoy (quien puede registrar conteos, sea cual sea su
+ *   rol: el conteo se puede delegar a una asistente),
+ * - conteos recientes con bajas fuera de lo normal (admin).
+ * A quien sólo recibe el aviso del conteo no se le muestra el bloque de stock:
+ * afirmaría algo que el sistema no le está informando.
  */
 export function NotificationBell({ onNavigate }: NotificationBellProps) {
   const navigate = useNavigate();
   const [data, setData] = useState<UserNotifications | null>(null);
   const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState<{ left: number; bottom: number } | null>(null);
+  const [position, setPosition] = useState<{ left: number; bottom: number; width: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -47,11 +54,13 @@ export function NotificationBell({ onNavigate }: NotificationBellProps) {
   }, [load]);
 
   // El panel se abre hacia arriba desde la campana (está en el pie del menú).
+  // En pantallas angostas se achica para no salirse.
   useLayoutEffect(() => {
     if (!open || !buttonRef.current) return;
     const rect = buttonRef.current.getBoundingClientRect();
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - PANEL_WIDTH - 8));
-    setPosition({ left, bottom: window.innerHeight - rect.top + 8 });
+    const width = Math.min(PANEL_WIDTH, window.innerWidth - EDGE * 2);
+    const left = Math.max(EDGE, Math.min(rect.left, window.innerWidth - width - EDGE));
+    setPosition({ left, bottom: window.innerHeight - rect.top + EDGE, width });
   }, [open]);
 
   useEffect(() => {
@@ -69,18 +78,11 @@ export function NotificationBell({ onNavigate }: NotificationBellProps) {
     };
   }, [open]);
 
-  const lowStock = data?.lowStock;
-  if (!lowStock) return null;
+  const summary = summarizeNotifications(data);
+  if (!summary.visible) return null;
 
-  const count = lowStock.count;
-  const countPending = data?.dailyCount ? !data.dailyCount.doneToday : false;
-  const hasAlerts = count > 0 || countPending;
-  const label = !hasAlerts
-    ? 'Notificaciones: sin avisos'
-    : [
-      count > 0 && `${count} producto${count === 1 ? '' : 's'} en alerta de stock`,
-      countPending && 'falta el conteo de hoy',
-    ].filter(Boolean).join(' y ').replace(/^/, 'Notificaciones: ');
+  const lowStock = data?.lowStock ?? null;
+  const count = lowStock?.count ?? 0;
 
   const go = (to: string) => {
     setOpen(false);
@@ -93,17 +95,15 @@ export function NotificationBell({ onNavigate }: NotificationBellProps) {
       <button
         ref={buttonRef}
         type="button"
-        className={`sidebar-icon-btn notification-bell${hasAlerts ? ' has-alerts' : ''}`}
+        className={`sidebar-icon-btn notification-bell${summary.hasAlerts ? ' has-alerts' : ''}`}
         onClick={() => { setOpen(o => !o); if (!open) load(); }}
-        aria-label={label}
+        aria-label={summary.label}
         aria-expanded={open}
         aria-haspopup="dialog"
         title="Notificaciones"
       >
         <Bell size={19} strokeWidth={1.75} />
-        {hasAlerts && (
-          <span className="notification-bell__badge" aria-hidden>{count > 99 ? '99+' : count > 0 ? count : '!'}</span>
-        )}
+        {summary.badge && <span className="notification-bell__badge" aria-hidden>{summary.badge}</span>}
       </button>
 
       {open && position && createPortal(
@@ -112,25 +112,39 @@ export function NotificationBell({ onNavigate }: NotificationBellProps) {
           className="notification-panel"
           role="dialog"
           aria-label="Notificaciones"
-          style={{ left: position.left, bottom: position.bottom, width: PANEL_WIDTH }}
+          style={{ left: position.left, bottom: position.bottom, width: position.width }}
         >
           <div className="notification-panel__header">
             <h2>Notificaciones</h2>
           </div>
 
-          {countPending && (
+          {summary.countTask && (
             <button type="button" className="notification-panel__task" onClick={() => go('/inventory/counts')}>
               <ClipboardCheck size={16} aria-hidden />
               <span>
-                <strong>Falta el conteo de inventario de hoy</strong>
-                <span className="notification-panel__meta">Toca para ir a Conteos</span>
+                <strong>{summary.countTask.title}</strong>
+                <span className="notification-panel__meta">{summary.countTask.detail} Toca para ir a Conteos.</span>
               </span>
             </button>
           )}
 
-          {count === 0 ? (
+          {summary.unusual && (
+            <button
+              type="button"
+              className="notification-panel__task notification-panel__task--review"
+              onClick={() => go(`/inventory/counts/${summary.unusual!.countId}`)}
+            >
+              <SearchCheck size={16} aria-hidden />
+              <span>
+                <strong>{summary.unusual.title}</strong>
+                <span className="notification-panel__meta">Toca para ver el más reciente y revisarlo.</span>
+              </span>
+            </button>
+          )}
+
+          {lowStock && (count === 0 ? (
             <p className="notification-panel__empty">
-              {countPending ? 'Ningún producto está en alerta de stock.' : 'Todo en orden: ningún producto está en alerta de stock.'}
+              {summary.countTask || summary.unusual ? 'Ningún producto está en alerta de stock.' : 'Todo en orden: ningún producto está en alerta de stock.'}
             </p>
           ) : (
             <>
@@ -162,13 +176,19 @@ export function NotificationBell({ onNavigate }: NotificationBellProps) {
                 <p className="notification-panel__more">y {count - lowStock.items.length} más…</p>
               )}
             </>
+          ))}
+
+          {!lowStock && !summary.countTask && !summary.unusual && (
+            <p className="notification-panel__empty">Todo en orden: el conteo de hoy ya está hecho.</p>
           )}
 
-          <div className="notification-panel__footer">
-            <Link to="/inventory/shopping-list" onClick={() => { setOpen(false); onNavigate?.(); }}>
-              Ver lista de compras
-            </Link>
-          </div>
+          {lowStock && (
+            <div className="notification-panel__footer">
+              <Link to="/inventory/shopping-list" onClick={() => { setOpen(false); onNavigate?.(); }}>
+                Ver lista de compras
+              </Link>
+            </div>
+          )}
         </div>,
         document.body,
       )}

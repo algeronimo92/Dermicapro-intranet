@@ -19,10 +19,15 @@ const byUrgency = (a: ShoppingListRow, b: ShoppingListRow) =>
 
 const number = (n: number) => n.toLocaleString('es-PE', { maximumFractionDigits: 1 });
 
-/** «6 esta semana» o, si esta semana no hubo consumo, el promedio de las últimas 4. */
+/**
+ * Ritmo semanal: el de los últimos 7 días o, si en esa semana no hubo consumo,
+ * el promedio de las últimas 4. Es un ritmo («por semana»), no lo que salió en
+ * 7 días: el faltante de cada conteo se reparte entre los días desde el conteo
+ * anterior de ese producto.
+ */
 function usageText(row: ShoppingListRow): string | null {
-  if (row.usageLast7Days > 0) return `${number(row.usageLast7Days)} en 7 días`;
-  if (row.usageWeeklyAverage > 0) return `~${number(row.usageWeeklyAverage)} por semana`;
+  if (row.usageLast7Days > 0) return `~${number(row.usageLast7Days)} por semana`;
+  if (row.usageWeeklyAverage > 0) return `~${number(row.usageWeeklyAverage)} por semana (promedio del mes)`;
   return null;
 }
 
@@ -57,6 +62,7 @@ export function ShoppingListPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -76,12 +82,14 @@ export function ShoppingListPage() {
   const hasBothKinds = new Set(rows.map(r => r.kind)).size > 1;
 
   const copy = async () => {
+    setCopyFailed(false);
     try {
       await navigator.clipboard.writeText(asText(visible));
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2500);
     } catch {
       setCopied(false);
+      setCopyFailed(true);
     }
   };
 
@@ -123,6 +131,11 @@ export function ShoppingListPage() {
               </button>
             </span>
           </div>
+          {copyFailed && (
+            <p className="alert alert-error" role="alert">
+              No se pudo copiar la lista.{typeof navigator.share === 'function' ? ' Prueba con «Compartir» o «Imprimir».' : ' Prueba con «Imprimir».'}
+            </p>
+          )}
 
           {countsLast7Days === 0 && (
             <p className="shopping-hint" role="note">
@@ -179,8 +192,9 @@ export function ShoppingListPage() {
 
           <p className="shopping-summary">
             {visible.length} producto(s) en alerta{outOfStock > 0 && ` · ${outOfStock} agotado(s)`}.
-            {' '}«Se gastan» es lo que los conteos encontraron de menos en los últimos 7 días
-            (o el promedio semanal del último mes, si esta semana no hubo consumo).
+            {' '}«Se gastan» sale de lo que los conteos encontraron de menos, repartido entre los días desde el
+            conteo anterior de cada producto: es el ritmo de los últimos 7 días (o el promedio del último mes,
+            si esta semana no hubo consumo). Las bajas anotadas con motivo (roto, vencido, regalo…) no cuentan.
           </p>
         </>
       )}

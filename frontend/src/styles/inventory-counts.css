@@ -1,0 +1,162 @@
+/* Conteos: pantalla de conteo, lista, detalle y bajas con motivo.
+   Complementa las reglas .count-* de inventory.css. */
+
+/* ---------- Franja de avance ---------- */
+
+.count-progress__fix { color: var(--color-error-dark); font-weight: 600; }
+
+/* La acción de la franja sólo hace falta en celular: ahí el pie con
+   «Revisar y guardar» queda al final de la lista, no fijo. */
+.count-progress__action {
+  display: none;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+.count-progress__action.is-save {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-text-inverse, #fff);
+}
+.count-progress__action:disabled { opacity: 0.6; cursor: default; }
+
+@media (max-width: 640px) {
+  .count-progress__action { display: block; }
+}
+
+/* ---------- Avisos de la pantalla de conteo ---------- */
+
+.count-others { display: grid; gap: 2px; }
+.count-others__hint { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+
+.count-review-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-sm);
+  padding: 8px var(--spacing-md);
+  border: 1px dashed var(--color-border-primary);
+  border-radius: var(--radius-lg);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+.count-review-bar .action-btn { display: inline-flex; align-items: center; gap: 6px; }
+
+.count-row-msg { display: block; }
+.count-row-msg__action { display: inline-flex; margin: 6px 0 2px; }
+.count-row-msg .link-btn.count-row-msg__action { margin-left: 6px; }
+.count-row-msg__hint { color: var(--color-text-secondary); }
+
+/* ---------- Pie ---------- */
+
+.count-discard { color: var(--color-error-dark); }
+.count-save-reason {
+  align-self: center;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+@media (max-width: 640px) {
+  .count-save-reason { flex-basis: 100%; }
+}
+
+/* ---------- «Guardar conteo»: bajas con motivo ---------- */
+
+.count-confirm__hint { font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+.count-confirm { max-height: min(50vh, 420px); }
+.count-confirm li.count-confirm__item { display: grid; gap: 4px; }
+.count-confirm__item.is-unusual { background: color-mix(in srgb, var(--color-error-light) 15%, transparent); }
+.count-confirm__row { display: flex; justify-content: space-between; gap: var(--spacing-md); }
+.count-confirm__row > span:last-child { white-space: nowrap; }
+.count-confirm__warn { font-size: var(--font-size-xs); color: var(--color-error-dark); }
+.count-confirm__error { margin-top: var(--spacing-sm); }
+.count-confirm__blocked { margin: 4px 0 0; text-align: right; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+
+.count-loss__open { justify-self: start; font-size: var(--font-size-sm); }
+.count-loss {
+  margin: 2px 0 4px;
+  padding: 8px;
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-md, 8px);
+  background: var(--color-bg-secondary);
+  min-width: 0;
+}
+.count-loss__legend { padding: 0 4px; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.count-loss__fields {
+  display: grid;
+  grid-template-columns: 90px minmax(140px, 1fr) minmax(160px, 2fr);
+  gap: var(--spacing-sm);
+  align-items: end;
+}
+.count-loss__field { display: grid; gap: 4px; min-width: 0; }
+.count-loss__field input { width: 100%; min-height: 40px; }
+.count-loss__footer { display: flex; justify-content: space-between; align-items: center; gap: var(--spacing-sm); margin-top: 6px; }
+.count-loss__error { font-size: var(--font-size-xs); color: var(--color-error-dark); }
+
+@media (max-width: 640px) {
+  .count-loss__fields { grid-template-columns: 1fr 2fr; }
+  .count-loss__field--note { grid-column: 1 / -1; }
+}
+
+@media (pointer: coarse) {
+  .count-loss__field input { min-height: 44px; }
+  .count-loss__open,
+  .count-loss__footer .link-btn,
+  .count-discard,
+  .count-detail__toggle { min-height: 44px; }
+}
+
+/* ---------- Lista de conteos ---------- */
+
+.count-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--spacing-sm) var(--spacing-md);
+  margin-bottom: var(--spacing-md);
+}
+.count-filters > * { flex: 0 1 200px; min-width: 0; }
+.count-filters__clear { flex: 0 0 auto; align-self: center; }
+
+@media (max-width: 640px) {
+  .count-filters > * { flex: 1 1 calc(50% - var(--spacing-md)); }
+}
+
+.count-badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+.count-badge--unusual {
+  color: var(--color-error-dark);
+  border: 1px solid var(--color-error-light);
+}
+.counts-table td .count-badge { display: table; }
+
+/* ---------- Detalle del conteo ---------- */
+
+.count-detail__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-sm);
+}
+.count-detail__bar .action-btn { display: inline-flex; align-items: center; gap: 6px; }
+.count-detail__unusual td:first-child { box-shadow: inset 3px 0 0 var(--color-error); }
+.count-detail__loss { color: var(--color-text-primary); }
+.count-detail__toggle { margin-top: var(--spacing-sm); }
