@@ -13,6 +13,8 @@ export interface LowStockItem {
 export interface UserNotifications {
   /** null: la persona no recibe este tipo (sólo admin e inventario lo reciben). */
   lowStock: { count: number; items: LowStockItem[] } | null;
+  /** Conteo de inventario del día. null: la persona no registra conteos. */
+  dailyCount: { doneToday: boolean; lastAt: string | null; lastBy: string | null } | null;
 }
 
 /** Evento para que la campana se actualice al cambiar el stock o las alertas. */

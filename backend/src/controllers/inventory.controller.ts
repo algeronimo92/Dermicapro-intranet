@@ -1,14 +1,20 @@
 import { Request, Response } from 'express';
-import { Prisma, ProductCategory } from '@prisma/client';
+import { Prisma, ProductCategory, ProductKind } from '@prisma/client';
 import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import { purchaseDbError } from '../services/inventory/purchases.service';
 import { getDailyStock, parseFlowRange } from '../services/inventory/stockFlow.service';
+import { daysOfStock, getUsageReport } from '../services/inventory/stockUsage.service';
 
 // El inventario es sólo inventario: el stock cambia por compras, devoluciones
 // al proveedor y conteos, nunca a mano ni por ventas.
 
 const CATEGORIES = Object.values(ProductCategory);
+const KINDS = Object.values(ProductKind);
+// Cada tipo tiene sus categorías; "Otros" sirve para los dos.
+const SUPPLY_CATEGORIES: readonly ProductCategory[] = ['disposable', 'injectable', 'disinfection', 'other'];
+export const categoryFitsKind = (kind: ProductKind, category: ProductCategory) =>
+  kind === 'supply' ? SUPPLY_CATEGORIES.includes(category) : category === 'other' || !SUPPLY_CATEGORIES.includes(category);
 const MAX_ALERT_ROWS = 500;
 
 const userSummary = { select: { id: true, firstName: true, lastName: true } } as const;
@@ -58,7 +64,20 @@ function checkAlertRange(minStock: number, targetStock: number | null) {
   }
 }
 
-function price(value: unknown): number {
+function checkKindCategory(kind: ProductKind, category: ProductCategory) {
+  if (!categoryFitsKind(kind, category)) {
+    throw new AppError(
+      kind === 'supply'
+        ? 'Esa categoría es de productos de venta: elige una de insumos'
+        : 'Esa categoría es de insumos: elige una de productos de venta',
+      400,
+    );
+  }
+}
+
+/** Precio de venta: opcional (los insumos no se venden); vacío = sin precio. */
+function price(value: unknown): number | null {
+  if (value === null || value === '') return null;
   const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
   if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > 99999999) {
     throw new AppError('El precio de venta debe ser un número mayor o igual a 0', 400);
@@ -85,6 +104,11 @@ function parseProductInput(body: Record<string, unknown>, creating: boolean) {
   const barcode = optionalText(body.barcode, 'El código de barras', 64);
   if (barcode !== undefined) data.barcode = barcode;
 
+  if (body.kind !== undefined) {
+    if (!KINDS.includes(body.kind as ProductKind)) throw new AppError('Tipo de producto no válido', 400);
+    data.kind = body.kind as ProductKind;
+  }
+
   if (body.category !== undefined) {
     if (!CATEGORIES.includes(body.category as ProductCategory)) {
       throw new AppError('Categoría no válida', 400);
@@ -93,7 +117,6 @@ function parseProductInput(body: Record<string, unknown>, creating: boolean) {
   }
 
   if (body.salePrice !== undefined) data.salePrice = price(body.salePrice);
-  else if (creating) throw new AppError('El precio de venta es requerido', 400);
 
   if (body.minStock !== undefined) data.minStock = nonNegativeInt(body.minStock, 'El stock mínimo');
   const target = optionalTarget(body.targetStock);
@@ -116,10 +139,11 @@ export const listProducts = async (req: Request, res: Response): Promise<void> =
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 24));
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
-    const { category, brand } = req.query;
+    const { category, brand, kind } = req.query;
 
     const where: Prisma.ProductWhereInput = {};
     if (req.query.includeInactive !== 'true') where.isActive = true;
+    if (typeof kind === 'string' && KINDS.includes(kind as ProductKind)) where.kind = kind as ProductKind;
     if (typeof category === 'string' && CATEGORIES.includes(category as ProductCategory)) {
       where.category = category as ProductCategory;
     }
@@ -179,17 +203,18 @@ export const getProduct = async (req: Request, res: Response): Promise<void> => 
 };
 
 /**
- * Crea la ficha de un producto, siempre con stock 0. Productos es sólo el
- * catálogo: el stock entra por Compras (con su factura) o por un conteo de
- * inventario, nunca al crear la ficha.
+ * Crea la ficha de un producto (de venta o insumo), siempre con stock 0.
+ * Productos es sólo el catálogo: el stock entra por Compras (con su factura),
+ * nunca al crear la ficha ni por un conteo.
  */
 export const createProduct = async (req: Request, res: Response): Promise<void> => {
   try {
     const body = req.body ?? {};
     if (body.initialStock !== undefined || body.stock !== undefined || body.invoiceId !== undefined) {
-      throw new AppError('El producto se crea sin stock: regístralo con una compra o un conteo de inventario', 400);
+      throw new AppError('El producto se crea sin stock: sus unidades las suma la compra donde lo registras', 400);
     }
     const data = parseProductInput(body, true);
+    checkKindCategory((data.kind as ProductKind | undefined) ?? 'retail', (data.category as ProductCategory | undefined) ?? 'other');
     checkAlertRange((data.minStock as number | undefined) ?? 0, (data.targetStock as number | null | undefined) ?? null);
 
     const product = await prisma.product.create({
@@ -208,11 +233,15 @@ export const updateProduct = async (req: Request, res: Response): Promise<void> 
       throw new AppError('El stock no se edita directamente: registra una compra, una devolución o un conteo', 400);
     }
     const existing = await prisma.product.findUnique({
-      where: { id: req.params.id }, select: { id: true, minStock: true, targetStock: true },
+      where: { id: req.params.id }, select: { id: true, minStock: true, targetStock: true, kind: true, category: true },
     });
     if (!existing) throw new AppError('Producto no encontrado', 404);
 
     const data = parseProductInput(req.body ?? {}, false);
+    checkKindCategory(
+      (data.kind as ProductKind | undefined) ?? existing.kind,
+      (data.category as ProductCategory | undefined) ?? existing.category,
+    );
     checkAlertRange(
       (data.minStock as number | undefined) ?? existing.minStock,
       data.targetStock !== undefined ? (data.targetStock as number | null) : existing.targetStock,
@@ -329,5 +358,37 @@ export const dailyStock = async (req: Request, res: Response): Promise<void> => 
     res.json({ data: await getDailyStock(range, productId) });
   } catch (error) {
     handleError(req, res, error, 'Error al obtener el stock diario');
+  }
+};
+
+// ============================================
+// Lista de compras: productos en alerta y qué tan rápido se gastan
+// ============================================
+
+const MAX_SHOPPING_ROWS = 1000;
+
+export const shoppingList = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const [products, usage] = await Promise.all([
+      prisma.product.findMany({
+        where: { isActive: true, stock: { lte: prisma.product.fields.minStock } },
+        select: {
+          id: true, name: true, brand: true, presentation: true, kind: true, category: true,
+          stock: true, minStock: true, targetStock: true,
+        },
+        orderBy: [{ stock: 'asc' }, { name: 'asc' }],
+        take: MAX_SHOPPING_ROWS,
+      }),
+      getUsageReport(),
+    ]);
+
+    const data = products.map(p => {
+      const { last7Days, weeklyAverage } = usage.byProduct[p.id] ?? { last7Days: 0, weeklyAverage: 0 };
+      // El ritmo más reciente manda; si esta semana no hubo consumo, el promedio.
+      return { ...p, usageLast7Days: last7Days, usageWeeklyAverage: weeklyAverage, daysLeft: daysOfStock(p.stock, last7Days || weeklyAverage) };
+    });
+    res.json({ data, countsLast7Days: usage.countsLast7Days });
+  } catch (error) {
+    handleError(req, res, error, 'Error al obtener la lista de compras');
   }
 };

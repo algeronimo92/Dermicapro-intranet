@@ -54,12 +54,17 @@ export const MODULES = {
     // Ver los conteos de inventario registrados.
     counts: [['stock_counts', 'SELECT'], ['stock_count_items', 'SELECT']],
     // Registrar un conteo: fija el stock contado y deja el ajuste ligado a la línea
-    // (SELECT ... FOR UPDATE sobre products también exige UPDATE).
+    // (SELECT ... FOR UPDATE sobre products también exige UPDATE). El avance se
+    // guarda en un borrador de la persona, que se borra al registrar.
     count: [
       ['stock_counts', 'SELECT'],
       ['stock_counts', 'INSERT'],
       ['stock_count_items', 'SELECT'],
       ['stock_count_items', 'INSERT'],
+      ['stock_count_drafts', 'SELECT'],
+      ['stock_count_drafts', 'INSERT'],
+      ['stock_count_drafts', 'UPDATE'],
+      ['stock_count_drafts', 'DELETE'],
       ['products', 'UPDATE'],
       ['inventory_movements', 'INSERT'],
     ],

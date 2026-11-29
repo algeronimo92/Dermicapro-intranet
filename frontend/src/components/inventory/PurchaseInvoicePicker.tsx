@@ -85,7 +85,7 @@ export function PurchaseInvoicePicker({ value, onChange, disabled }: PurchaseInv
               <FileSearch size={16} aria-hidden /> Elegir una ya registrada
             </button>
           )}
-          <span className="purchase-invoice__hint">Opcional. Queda también en Facturas, como «Productos».</span>
+          <span className="purchase-invoice__hint">Opcional. Queda también en Facturas, como «Productos» (aunque la compra sea de insumos).</span>
         </div>
       )}
 

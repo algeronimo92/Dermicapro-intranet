@@ -16,6 +16,17 @@ export function StockCountDetailPage() {
   const [stockCount, setStockCount] = useState<StockCountDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Recién guardado: cuántos productos quedaron en su mínimo (lo que hay que comprar).
+  const [lowStock, setLowStock] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!state?.registered) return;
+    let cancelled = false;
+    inventoryService.getProducts({ lowStock: true, limit: 1 })
+      .then(res => { if (!cancelled) setLowStock(res.lowStockCount); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [state?.registered]);
 
   useEffect(() => {
     let cancelled = false;
@@ -46,6 +57,14 @@ export function StockCountDetailPage() {
           {state?.registered && (
             <div className="alert alert-success" role="status">
               Conteo registrado{stockCount.differenceCount ? ': el stock quedó ajustado a lo contado.' : '. Todo cuadraba con el sistema.'}
+            </div>
+          )}
+          {lowStock !== null && lowStock > 0 && (
+            <div className="alert alert-warning count-low" role="status">
+              <span>
+                Con este conteo, <strong>{lowStock} producto(s)</strong> {lowStock === 1 ? 'está' : 'están'} en su stock mínimo o por debajo.
+              </span>
+              <Link to="/inventory/shopping-list" className="action-btn secondary">Ver lista de compras</Link>
             </div>
           )}
           {stockCount.note && <p className="text-secondary">Nota: {stockCount.note}</p>}

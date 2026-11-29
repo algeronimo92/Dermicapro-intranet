@@ -6,6 +6,7 @@ import {
   listMovements,
   listProducts,
   dailyStock,
+  shoppingList,
   updateProduct,
   updateStockAlerts,
   uploadProductPhoto,
@@ -17,7 +18,16 @@ import {
   listPurchases,
 } from '../controllers/purchases.controller';
 import { createSupplierReturn, listSupplierReturns } from '../controllers/supplierReturns.controller';
-import { createStockCount, getStockCount, listStockCounts } from '../controllers/stockCounts.controller';
+import {
+  createStockCount,
+  discardStockCountDraft,
+  getStockCount,
+  getStockCountDraft,
+  listStockCounts,
+  previousStockCount,
+  saveStockCountDraft,
+  stockCountStatus,
+} from '../controllers/stockCounts.controller';
 import { authenticate, requireModule } from '../middlewares/auth';
 import { productPhotoLimiter } from '../middlewares/rateLimiter';
 import { processUpload, upload } from '../middlewares/upload';
@@ -32,6 +42,7 @@ router.use(authenticate, requireModule('inventory', 'view'));
 router.get('/products', listProducts);
 router.get('/products/brands', listBrands);
 router.get('/daily-stock', dailyStock);
+router.get('/shopping-list', shoppingList);
 router.put('/products/alerts', requireModule('inventory', 'edit'), updateStockAlerts);
 router.get('/products/:id', getProduct);
 router.get('/products/:id/movements', listMovements);
@@ -52,6 +63,11 @@ router.post('/returns', requireModule('inventory', 'return'), createSupplierRetu
 
 // Conteos de inventario
 router.get('/counts', requireModule('inventory', 'counts'), listStockCounts);
+router.get('/counts/status', requireModule('inventory', 'counts'), stockCountStatus);
+router.get('/counts/previous', requireModule('inventory', 'counts'), previousStockCount);
+router.get('/counts/draft', requireModule('inventory', 'count'), getStockCountDraft);
+router.put('/counts/draft', requireModule('inventory', 'count'), saveStockCountDraft);
+router.delete('/counts/draft', requireModule('inventory', 'count'), discardStockCountDraft);
 router.get('/counts/:id', requireModule('inventory', 'counts'), getStockCount);
 router.post('/counts', requireModule('inventory', 'count'), createStockCount);
 

@@ -70,7 +70,7 @@ describe('createProduct', () => {
     ['stock inicial', { initialStock: 4 }],
     ['stock', { stock: 4 }],
     ['factura', { invoiceId: 'inv-1' }],
-  ])('rechaza %s: el stock entra por compras o conteos', async (_label, extra) => {
+  ])('rechaza %s: el stock entra por compras', async (_label, extra) => {
     const res = response();
     await createProduct(request({ ...product, ...extra }, { purchase: true }), res);
     expect(res.status).toHaveBeenCalledWith(400);
@@ -81,6 +81,26 @@ describe('createProduct', () => {
     const res = response();
     await createProduct(request({ ...product, minStock: 5, targetStock: 3 }), res);
     expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  it('un insumo de clínica se crea sin precio de venta', async () => {
+    const res = response();
+    await createProduct(request({ name: 'Guantes de nitrilo', kind: 'supply', category: 'disposable' }), res);
+    expect(res.status).toHaveBeenCalledWith(201);
+    const { data } = db.product.create.mock.calls[0][0];
+    expect(data).toMatchObject({ kind: 'supply', category: 'disposable', stock: 0 });
+    expect(data.salePrice).toBeUndefined();
+  });
+
+  it.each([
+    ['insumo con categoría de venta', { kind: 'supply', category: 'serum' }],
+    ['producto de venta con categoría de insumo', { kind: 'retail', category: 'injectable' }],
+    ['tipo desconocido', { kind: 'otro' }],
+  ])('rechaza %s', async (_label, extra) => {
+    const res = response();
+    await createProduct(request({ ...product, ...extra }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(db.product.create).not.toHaveBeenCalled();
   });
 });
 

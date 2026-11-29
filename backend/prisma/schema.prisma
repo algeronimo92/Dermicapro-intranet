@@ -114,6 +114,7 @@ model User {
   purchasesCreated           Purchase[]            @relation("PurchaseCreatedBy")
   supplierReturnsCreated     SupplierReturn[]      @relation("SupplierReturnCreatedBy")
   stockCountsCreated         StockCount[]          @relation("StockCountCreatedBy")
+  stockCountDraft            StockCountDraft?
   passwordResetTokens        PasswordResetToken[]
 
   @@index([roleId], map: "users_role_id_idx")
@@ -597,6 +598,17 @@ enum ProductCategory {
   moisturizer // Hidratación / reparación
   accessory // Accesorios (mentoneras, fajas...)
   other
+  // Insumos de clínica
+  disposable // Descartables (guantes, jeringas, gasas...)
+  injectable // Inyectables y viales
+  disinfection // Limpieza y desinfección
+}
+
+// De venta al paciente o insumo que la clínica consume en cabina. Los dos se
+// controlan igual (compras, devoluciones, conteos); sólo cambia la categoría.
+enum ProductKind {
+  retail // Producto de venta
+  supply // Insumo de clínica
 }
 
 enum InventoryMovementType {
@@ -635,12 +647,14 @@ model Product {
   id           String          @id @default(uuid())
   name         String
   brand        String?
+  kind         ProductKind     @default(retail)
   category     ProductCategory @default(other)
   presentation String? // ej. "50 ml", "40 g", "Talla M"
-  salePrice    Decimal         @map("sale_price") @db.Decimal(10, 2)
+  // Opcional: el inventario sólo controla stock (los insumos no se venden).
+  salePrice    Decimal?        @map("sale_price") @db.Decimal(10, 2)
   stock        Int             @default(0)
   minStock     Int             @default(0) @map("min_stock") // alerta: stock <= minStock
-  targetStock  Int?            @map("target_stock") // la lista de compras sugiere reponer hasta aquí
+  targetStock  Int?            @map("target_stock") // referencia de hasta cuánto reponer
   photoUrl     String?         @map("photo_url")
   barcode      String?         @unique
   isActive     Boolean         @default(true) @map("is_active")
@@ -775,6 +789,24 @@ model StockCount {
   @@index([createdAt(sort: Desc)])
   @@index([createdById])
   @@map("stock_counts")
+}
+
+// Conteo en curso de una persona (a lo más uno). Guarda el avance para
+// retomarlo si se cierra la sesión o cambia de equipo; al registrar el conteo
+// se borra. No toca el stock.
+model StockCountDraft {
+  id        String   @id @default(uuid())
+  userId    String   @unique @map("user_id")
+  // { [productId]: { counted, expected } }: lo contado y el stock del sistema
+  // que la persona vio al contarlo (si luego cambia, esa fila se recuenta).
+  items     Json     @default("{}")
+  note      String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("stock_count_drafts")
 }
 
 model StockCountItem {

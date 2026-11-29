@@ -5,11 +5,13 @@ import { CameraCaptureModal } from './CameraCaptureModal';
 import { isTouchDevice } from '../utils/device';
 import { Select } from './Select';
 import {
-  CATEGORY_LABELS,
+  KIND_LABELS,
   apiErrorMessage,
+  categoryOptions,
   inventoryService,
   Product,
   ProductCategory,
+  ProductKind,
 } from '../services/inventory.service';
 import { notifyInventoryChanged } from '../services/notifications.service';
 
@@ -23,9 +25,12 @@ interface ProductFormModalProps {
   initialName?: string;
 }
 
+const KIND_OPTIONS = Object.entries(KIND_LABELS).map(([value, label]) => ({ value, label }));
+
 const EMPTY_FORM = {
   name: '',
   brand: '',
+  kind: 'retail' as ProductKind,
   category: 'other' as ProductCategory,
   presentation: '',
   salePrice: '',
@@ -35,7 +40,6 @@ const EMPTY_FORM = {
   isActive: true,
 };
 
-const CATEGORY_OPTIONS = Object.entries(CATEGORY_LABELS).map(([value, label]) => ({ value, label }));
 const PHOTO_TYPES = 'image/jpeg,image/png,image/webp';
 
 
@@ -67,9 +71,10 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     setForm(product ? {
       name: product.name,
       brand: product.brand ?? '',
+      kind: product.kind,
       category: product.category,
       presentation: product.presentation ?? '',
-      salePrice: String(Number(product.salePrice)),
+      salePrice: product.salePrice === null ? '' : String(Number(product.salePrice)),
       minStock: String(product.minStock),
       targetStock: product.targetStock === null ? '' : String(product.targetStock),
       barcode: product.barcode ?? '',
@@ -87,6 +92,16 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const set = (field: keyof typeof EMPTY_FORM) =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
       setForm(f => ({ ...f, [field]: e.target.value }));
+
+  // Al cambiar el tipo, la categoría anterior deja de valer: vuelve a «Otros».
+  const setKind = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const kind = e.target.value as ProductKind;
+    setForm(f => ({
+      ...f,
+      kind,
+      category: categoryOptions(kind).some(o => o.value === f.category) ? f.category : 'other',
+    }));
+  };
 
   const applyPhoto = (file: File) => {
     setPhoto(file);
@@ -108,12 +123,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     e.preventDefault();
     setError(null);
 
-    const salePrice = Number(form.salePrice);
+    const salePrice = form.salePrice.trim() === '' ? null : Number(form.salePrice);
     const minStock = Number(form.minStock);
     const targetStock = form.targetStock.trim() === '' ? null : Number(form.targetStock);
     if (!form.name.trim()) return setError('El nombre es requerido');
-    if (form.salePrice === '' || !Number.isFinite(salePrice) || salePrice < 0) {
-      return setError('Ingresa un precio de venta válido');
+    if (salePrice !== null && (!Number.isFinite(salePrice) || salePrice < 0)) {
+      return setError('Ingresa un precio de venta válido o déjalo vacío');
     }
     if (!Number.isInteger(minStock) || minStock < 0) return setError('El stock mínimo debe ser un entero ≥ 0');
     if (targetStock !== null && (!Number.isInteger(targetStock) || targetStock < minStock)) {
@@ -123,6 +138,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     const payload = {
       name: form.name.trim(),
       brand: form.brand.trim() || null,
+      kind: form.kind,
       category: form.category,
       presentation: form.presentation.trim() || null,
       salePrice,
@@ -226,21 +242,29 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 />
               </div>
             </div>
-            <Select
-              label="Categoría"
-              options={CATEGORY_OPTIONS}
-              value={form.category}
-              onChange={set('category')}
-            />
+            <div className="product-form__row">
+              <Select
+                label="Tipo"
+                options={KIND_OPTIONS}
+                value={form.kind}
+                onChange={setKind}
+              />
+              <Select
+                label="Categoría"
+                options={categoryOptions(form.kind)}
+                value={form.category}
+                onChange={set('category')}
+              />
+            </div>
           </div>
         </div>
 
         <div className="product-form__row product-form__row--3" style={{ marginTop: 'var(--spacing-md)' }}>
           <div>
-            <label className="field-label">Precio de venta (S/) *</label>
+            <label className="field-label">Precio de venta (S/)</label>
             <input
               type="number" min="0" step="0.01" value={form.salePrice} onChange={set('salePrice')}
-              className="filter-select-modern" style={{ width: '100%' }} placeholder="0.00"
+              className="filter-select-modern" style={{ width: '100%' }} placeholder="Opcional"
             />
           </div>
           <div>

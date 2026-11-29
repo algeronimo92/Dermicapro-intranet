@@ -4,8 +4,8 @@ import { useAuth } from '../../contexts/AuthContext';
 import { Button } from '../../components/Button';
 import { Pagination } from '../../components/Pagination';
 import { PageListLayout } from '../../components/templates';
-import { formatDateTime } from '../../utils/dateUtils';
-import { apiErrorMessage, inventoryService, type StockCountSummary } from '../../services/inventory.service';
+import { formatDateTime, formatTime } from '../../utils/dateUtils';
+import { apiErrorMessage, inventoryService, type StockCountStatus, type StockCountSummary } from '../../services/inventory.service';
 
 const PAGE_SIZE = 20;
 
@@ -19,6 +19,16 @@ export function StockCountsPage() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<StockCountStatus | null>(null);
+
+  // El aviso del día es un extra: si falla, la lista se muestra igual.
+  useEffect(() => {
+    let cancelled = false;
+    inventoryService.getStockCountStatus()
+      .then(s => { if (!cancelled) setStatus(s); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,13 +49,29 @@ export function StockCountsPage() {
     <PageListLayout
       title="Conteos de inventario"
       actions={modules.inventory.count && (
-        <Button variant="primary" onClick={() => navigate('/inventory/counts/new')}>+ Nuevo conteo</Button>
+        <Button variant="primary" onClick={() => navigate('/inventory/counts/new')}>
+          {status?.draft ? 'Continuar conteo' : '+ Nuevo conteo'}
+        </Button>
       )}
       total={total}
       totalLabel={total === 1 ? 'conteo' : 'conteos'}
       isLoading={loading}
       error={error}
     >
+      {status && (
+        <div className={`count-today${status.doneToday ? ' is-done' : ''}`} role="status">
+          <span className="count-today__state">
+            {status.doneToday && status.last
+              ? `Conteo de hoy: hecho por ${status.last.createdBy.firstName} ${status.last.createdBy.lastName} a las ${formatTime(status.last.createdAt)}`
+              : 'Conteo de hoy: pendiente'}
+          </span>
+          {status.draft && (
+            <span className="count-today__draft">
+              Tienes un conteo en curso: {status.draft.countedCount} producto(s) contado(s), último avance {formatTime(status.draft.updatedAt)}.
+            </span>
+          )}
+        </div>
+      )}
       {counts.length === 0 ? (
         <div className="inventory-empty">Todavía no hay conteos registrados.</div>
       ) : (

@@ -123,3 +123,23 @@
 }
 .notification-panel__footer a { color: var(--color-text-link); font-weight: 600; text-decoration: none; }
 .notification-panel__footer a:hover { text-decoration: underline; }
+
+/* Tarea del día (ej. falta el conteo de inventario). */
+.notification-panel__task {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--color-border-primary);
+  background: none;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.notification-panel__task:hover { background: var(--color-bg-hover); }
+.notification-panel__task svg { flex-shrink: 0; margin-top: 2px; color: var(--color-warning-dark); }
+.notification-panel__task span { display: grid; gap: 2px; }

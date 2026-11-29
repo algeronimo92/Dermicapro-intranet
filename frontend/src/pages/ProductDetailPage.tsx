@@ -8,6 +8,7 @@ import { ProductFormModal } from '../components/ProductFormModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import {
   CATEGORY_LABELS,
+  KIND_LABELS,
   formatPrice,
   InventoryMovement,
   apiErrorMessage,
@@ -141,6 +142,7 @@ export function ProductDetailPage() {
 
             <div className="product-detail__info">
               <div style={{ display: 'flex', gap: 'var(--spacing-xs)', flexWrap: 'wrap' }}>
+                <span className="badge badge-info">{KIND_LABELS[product.kind]}</span>
                 <span className="badge badge-info">{CATEGORY_LABELS[product.category]}</span>
                 {!product.isActive && <span className="badge badge-error">Inactivo</span>}
               </div>
@@ -158,10 +160,12 @@ export function ProductDetailPage() {
                   <div className="product-stat__label">Objetivo</div>
                   <div className="product-stat__value">{product.targetStock === null ? '—' : `${product.targetStock} und.`}</div>
                 </div>
-                <div className="product-stat">
-                  <div className="product-stat__label">Precio de venta</div>
-                  <div className="product-stat__value">{formatPrice(product.salePrice)}</div>
-                </div>
+                {product.salePrice !== null && (
+                  <div className="product-stat">
+                    <div className="product-stat__label">Precio de venta</div>
+                    <div className="product-stat__value">{formatPrice(product.salePrice)}</div>
+                  </div>
+                )}
               </div>
 
               {product.barcode && (

@@ -1,6 +1,7 @@
 import prisma from '../config/database';
 import { ROLES, RoleName } from '../constants/roles';
 import { getModuleAccess } from './moduleAccess.service';
+import { getDailyCountStatus } from './inventory/stockCounts.service';
 
 /**
  * Notificaciones del sistema (campana del menú).
@@ -24,6 +25,8 @@ export interface LowStockItem {
 export interface UserNotifications {
   /** null: la persona no recibe este tipo. */
   lowStock: { count: number; items: LowStockItem[] } | null;
+  /** Conteo de inventario del día. null: la persona no registra conteos. */
+  dailyCount: { doneToday: boolean; lastAt: Date | null; lastBy: string | null } | null;
 }
 
 /**
@@ -31,13 +34,13 @@ export interface UserNotifications {
  * por eso antes comprueba que su rol pueda ver Inventario.
  */
 export async function getUserNotifications(userId: string, roleName: string | undefined): Promise<UserNotifications> {
-  if (!LOW_STOCK_ROLES.includes(roleName as RoleName)) return { lowStock: null };
+  if (!LOW_STOCK_ROLES.includes(roleName as RoleName)) return { lowStock: null, dailyCount: null };
 
   const access = await getModuleAccess(userId, roleName);
-  if (!access.inventory.view) return { lowStock: null };
+  if (!access.inventory.view) return { lowStock: null, dailyCount: null };
 
   const where = { isActive: true, stock: { lte: prisma.product.fields.minStock } };
-  const [count, items] = await Promise.all([
+  const [count, items, daily] = await Promise.all([
     prisma.product.count({ where }),
     prisma.product.findMany({
       where,
@@ -46,6 +49,15 @@ export async function getUserNotifications(userId: string, roleName: string | un
       orderBy: [{ stock: 'asc' }, { name: 'asc' }],
       take: MAX_LOW_STOCK_ITEMS,
     }),
+    // El aviso del conteo del día es para quien lo registra.
+    access.inventory.count ? getDailyCountStatus() : null,
   ]);
-  return { lowStock: { count, items } };
+  return {
+    lowStock: { count, items },
+    dailyCount: daily && {
+      doneToday: daily.doneToday,
+      lastAt: daily.last?.createdAt ?? null,
+      lastBy: daily.last ? `${daily.last.createdBy.firstName} ${daily.last.createdBy.lastName}` : null,
+    },
+  };
 }

@@ -881,3 +881,114 @@
 @media (max-width: 640px) {
   .purchase-form__row { grid-template-columns: 1fr; }
 }
+
+/* ---------- Conteo: avance, borrador y conteo anterior ---------- */
+
+.count-progress {
+  margin-bottom: var(--spacing-sm);
+  padding: 10px var(--spacing-md);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-primary);
+}
+.count-progress__text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+.count-progress__text strong { color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
+.count-progress__save {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+.count-progress__save.is-error { color: var(--color-error-dark); }
+.count-progress__bar {
+  height: 6px;
+  margin-top: 8px;
+  border-radius: 999px;
+  background: var(--color-bg-secondary);
+  overflow: hidden;
+}
+.count-progress__bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--color-success);
+  transition: width 0.2s ease;
+}
+
+.count-resume,
+.count-low {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+.count-low .action-btn { text-decoration: none; }
+
+/* El conteo anterior va en su columna en PC y bajo el nombre en celular. */
+.count-table__prev { color: var(--color-text-secondary); }
+.count-table__prev-inline { display: none; }
+
+/* Estado del conteo del día (lista de conteos). */
+.count-today {
+  display: grid;
+  gap: 2px;
+  margin-bottom: var(--spacing-md);
+  padding: 10px var(--spacing-md);
+  border: 1px solid var(--color-border-primary);
+  border-left: 3px solid var(--color-warning);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-primary);
+  font-size: var(--font-size-sm);
+}
+.count-today.is-done { border-left-color: var(--color-success); }
+.count-today__state { font-weight: 600; color: var(--color-text-primary); }
+.count-today__draft { color: var(--color-text-secondary); }
+
+@media (max-width: 640px) {
+  .count-table__prev { display: none; }
+  .count-table__prev-inline { display: block; }
+  /* En celular el avance queda a la vista mientras se recorre la lista. El
+     contenedor que se desplaza ya deja libre la barra superior fija. */
+  .count-progress { position: sticky; top: 4px; z-index: 5; }
+  .count-toolbar > * { flex: 1 1 calc(50% - var(--spacing-sm)); min-width: 0; }
+  .count-toolbar .bulk-toolbar__search { flex-basis: 100%; }
+}
+
+/* Con el dedo, la casilla de lo contado necesita el alto mínimo táctil. */
+@media (pointer: coarse) {
+  .count-cell { height: 44px; width: 76px; font-size: var(--font-size-base); }
+}
+
+/* ---------- Lista de compras: ritmo de consumo y compartir ---------- */
+
+.shopping-toolbar { justify-content: space-between; }
+.shopping-toolbar__actions { display: inline-flex; flex-wrap: wrap; gap: var(--spacing-sm); margin-left: auto; }
+.shopping-toolbar__actions .action-btn { display: inline-flex; align-items: center; gap: 6px; }
+.shopping-hint {
+  margin: 0 0 var(--spacing-sm);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+.shopping-usage { color: var(--color-text-secondary); }
+
+@media (max-width: 640px) {
+  .shopping-toolbar__actions .shopping-toolbar__print { display: none; }
+}
+
+/* Al imprimir la lista de compras sólo sale la tabla. */
+@media print {
+  .dashboard-sidebar, .sidebar-mobile-header, .inventory-tabs, .shopping-toolbar, .shopping-hint { display: none !important; }
+  .shopping-sheet { max-height: none; overflow: visible; border: 0; }
+  .shopping-table .shopping-table__extra { display: table-cell !important; }
+  .shopping-table .shopping-table__levels { display: none !important; }
+}

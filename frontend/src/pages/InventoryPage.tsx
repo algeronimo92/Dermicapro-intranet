@@ -9,10 +9,13 @@ import { PageListLayout } from '../components/templates';
 import { StockBadge } from '../components/StockBadge';
 import {
   CATEGORY_LABELS,
+  KIND_FILTER_OPTIONS,
+  categoryOptions,
   formatPrice,
   apiErrorMessage,
   inventoryService,
   Product,
+  ProductKind,
 } from '../services/inventory.service';
 import '../styles/inventory.css';
 
@@ -34,6 +37,7 @@ export function InventoryPage() {
 
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [kind, setKind] = useState<ProductKind | ''>('');
   const [category, setCategory] = useState('');
   const [brand, setBrand] = useState('');
   const [lowStock, setLowStock] = useState(false);
@@ -45,14 +49,14 @@ export function InventoryPage() {
     return () => clearTimeout(t);
   }, [search]);
 
-  useEffect(() => { setPage(1); }, [debouncedSearch, category, brand, lowStock, includeInactive]);
+  useEffect(() => { setPage(1); }, [debouncedSearch, kind, category, brand, lowStock, includeInactive]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const res = await inventoryService.getProducts({
-        page, limit: PAGE_SIZE, search: debouncedSearch, category, brand, lowStock, includeInactive,
+        page, limit: PAGE_SIZE, search: debouncedSearch, kind, category, brand, lowStock, includeInactive,
       });
       setProducts(res.data);
       setTotal(res.total);
@@ -62,7 +66,7 @@ export function InventoryPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedSearch, category, brand, lowStock, includeInactive]);
+  }, [page, debouncedSearch, kind, category, brand, lowStock, includeInactive]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -84,10 +88,15 @@ export function InventoryPage() {
             className="search-input"
           />
           <Select
+            value={kind}
+            onChange={(e) => { setKind(e.target.value as ProductKind | ''); setCategory(''); }}
+            options={KIND_FILTER_OPTIONS}
+            aria-label="Tipo de producto"
+          />
+          <Select
             value={category}
             onChange={(e) => setCategory(e.target.value)}
-            options={[{ value: '', label: 'Todas las categorías' },
-              ...Object.entries(CATEGORY_LABELS).map(([value, label]) => ({ value, label }))]}
+            options={[{ value: '', label: 'Todas las categorías' }, ...categoryOptions(kind)]}
           />
           <Select
             value={brand}
@@ -119,7 +128,7 @@ export function InventoryPage() {
     >
       {products.length === 0 ? (
         <div className="inventory-empty">
-          {debouncedSearch || category || brand || lowStock
+          {debouncedSearch || kind || category || brand || lowStock
             ? 'No hay productos con esos filtros.'
             : `Todavía no hay productos. Se crean al registrar una compra${canPurchase ? ' (pestaña Compras)' : ''}.`}
         </div>
@@ -143,7 +152,7 @@ export function InventoryPage() {
                   {[p.presentation, CATEGORY_LABELS[p.category]].filter(Boolean).join(' · ')}
                   {!p.isActive && ' · Inactivo'}
                 </span>
-                <span className="product-card__price">{formatPrice(p.salePrice)}</span>
+                {p.salePrice !== null && <span className="product-card__price">{formatPrice(p.salePrice)}</span>}
               </div>
             </button>
           ))}

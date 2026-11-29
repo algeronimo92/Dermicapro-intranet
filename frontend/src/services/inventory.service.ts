@@ -1,6 +1,10 @@
 import api from './api';
 
-export type ProductCategory = 'sunscreen' | 'serum' | 'cleanser' | 'moisturizer' | 'accessory' | 'other';
+export type ProductCategory =
+  | 'sunscreen' | 'serum' | 'cleanser' | 'moisturizer' | 'accessory' | 'other'
+  | 'disposable' | 'injectable' | 'disinfection';
+/** De venta al paciente o insumo que la clínica consume. */
+export type ProductKind = 'retail' | 'supply';
 export type MovementType = 'in' | 'out';
 // sale / internal_use / loss quedan sólo en el historial anterior: el inventario
 // ya no registra ventas ni salidas manuales.
@@ -14,7 +18,32 @@ export const CATEGORY_LABELS: Record<ProductCategory, string> = {
   moisturizer: 'Hidratación / reparación',
   accessory: 'Accesorios',
   other: 'Otros',
+  disposable: 'Descartables',
+  injectable: 'Inyectables',
+  disinfection: 'Limpieza y desinfección',
 };
+
+export const KIND_LABELS: Record<ProductKind, string> = {
+  retail: 'Producto de venta',
+  supply: 'Insumo de clínica',
+};
+
+export const KIND_FILTER_OPTIONS = [
+  { value: '', label: 'Venta e insumos' },
+  { value: 'retail', label: 'Productos de venta' },
+  { value: 'supply', label: 'Insumos de clínica' },
+];
+
+// Cada tipo tiene sus categorías; «Otros» sirve para los dos.
+const KIND_CATEGORIES: Record<ProductKind, ProductCategory[]> = {
+  retail: ['sunscreen', 'serum', 'cleanser', 'moisturizer', 'accessory', 'other'],
+  supply: ['disposable', 'injectable', 'disinfection', 'other'],
+};
+
+/** Opciones de categoría de un tipo (o de todos, si no se filtra por tipo). */
+export const categoryOptions = (kind?: ProductKind | '') =>
+  (kind ? KIND_CATEGORIES[kind] : (Object.keys(CATEGORY_LABELS) as ProductCategory[]))
+    .map(value => ({ value, label: CATEGORY_LABELS[value] }));
 
 export const REASON_LABELS: Record<MovementReason, string> = {
   initial: 'Inventario inicial',
@@ -44,9 +73,11 @@ export interface Product {
   id: string;
   name: string;
   brand: string | null;
+  kind: ProductKind;
   category: ProductCategory;
   presentation: string | null;
-  salePrice: string | number;
+  /** Opcional: el inventario sólo controla stock. */
+  salePrice: string | number | null;
   stock: number;
   minStock: number;
   targetStock: number | null;
@@ -101,6 +132,48 @@ export interface StockCountFormData {
   items: { productId: string; expectedStock: number; countedStock: number }[];
 }
 
+/** Avance de un conteo en curso: lo contado y el stock del sistema visto al contarlo. */
+export type StockCountDraftItems = Record<string, { counted: number; expected: number }>;
+
+export interface StockCountDraft {
+  items: StockCountDraftItems;
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Lo que se contó de cada producto la última vez: { [productId]: unidades }. */
+export interface PreviousCount {
+  id: string;
+  createdAt: string;
+  createdBy: UserSummary;
+  items: Record<string, number>;
+}
+
+export interface StockCountStatus {
+  /** ¿Ya hay un conteo registrado hoy (día de la clínica)? */
+  doneToday: boolean;
+  last: { id: string; createdAt: string; createdBy: UserSummary } | null;
+  /** El conteo en curso de la persona, si tiene uno. */
+  draft: { updatedAt: string; countedCount: number } | null;
+}
+
+/** Producto en alerta con su ritmo de consumo (Lista de compras). */
+export interface ShoppingListRow extends Pick<Product, 'id' | 'name' | 'brand' | 'presentation' | 'kind' | 'category' | 'stock' | 'minStock' | 'targetStock'> {
+  /** Unidades gastadas en los últimos 7 días (según los conteos). */
+  usageLast7Days: number;
+  /** Promedio semanal de las últimas 4 semanas. */
+  usageWeeklyAverage: number;
+  /** Días que alcanza el stock a ese ritmo; null si no hay consumo registrado. */
+  daysLeft: number | null;
+}
+
+export interface ShoppingList {
+  data: ShoppingListRow[];
+  /** Conteos de los últimos 7 días: sin conteos no hay dato de consumo. */
+  countsLast7Days: number;
+}
+
 /** Stock de un producto al cierre de cada día (pestaña Resumen). */
 export interface DailyStock {
   productId: string;
@@ -138,9 +211,10 @@ export interface SupplierReturnFormData {
 export interface ProductFormData {
   name: string;
   brand?: string | null;
+  kind: ProductKind;
   category: ProductCategory;
   presentation?: string | null;
-  salePrice: number;
+  salePrice: number | null;
   minStock: number;
   targetStock?: number | null;
   barcode?: string | null;
@@ -196,6 +270,7 @@ export interface ProductFilters {
   page?: number;
   limit?: number;
   search?: string;
+  kind?: string;
   category?: string;
   brand?: string;
   lowStock?: boolean;
@@ -326,6 +401,37 @@ export const inventoryService = {
   async createStockCount(data: StockCountFormData): Promise<{ id: string }> {
     const response = await api.post<{ data: { id: string } }>('/inventory/counts', data);
     return response.data.data;
+  },
+
+  /** El conteo en curso de la persona (su avance guardado), o null. */
+  async getStockCountDraft(): Promise<StockCountDraft | null> {
+    const response = await api.get<{ data: StockCountDraft | null }>('/inventory/counts/draft');
+    return response.data.data;
+  },
+
+  async saveStockCountDraft(items: StockCountDraftItems, note?: string): Promise<{ updatedAt: string }> {
+    const response = await api.put<{ data: { updatedAt: string } }>('/inventory/counts/draft', { items, note });
+    return response.data.data;
+  },
+
+  async discardStockCountDraft(): Promise<void> {
+    await api.delete('/inventory/counts/draft');
+  },
+
+  async getPreviousCount(): Promise<PreviousCount | null> {
+    const response = await api.get<{ data: PreviousCount | null }>('/inventory/counts/previous');
+    return response.data.data;
+  },
+
+  async getStockCountStatus(): Promise<StockCountStatus> {
+    const response = await api.get<{ data: StockCountStatus }>('/inventory/counts/status');
+    return response.data.data;
+  },
+
+  /** Productos en alerta con su ritmo de consumo. */
+  async getShoppingList(): Promise<ShoppingList> {
+    const response = await api.get<ShoppingList>('/inventory/shopping-list');
+    return response.data;
   },
 
   async getPurchases(page = 1, search = '', limit = 20): Promise<Paginated<PurchaseSummary>> {
