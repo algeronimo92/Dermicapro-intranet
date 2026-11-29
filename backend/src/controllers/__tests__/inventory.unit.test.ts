@@ -8,6 +8,7 @@ jest.mock('../../config/database', () => ({ __esModule: true, default: {
   product: { create: jest.fn(), update: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn(), findUniqueOrThrow: jest.fn() },
   inventoryMovement: { create: jest.fn(), findMany: jest.fn(), count: jest.fn() },
   purchase: { findMany: jest.fn(), count: jest.fn() },
+  purchaseItem: { aggregate: jest.fn() },
   $transaction: jest.fn(),
 } }));
 

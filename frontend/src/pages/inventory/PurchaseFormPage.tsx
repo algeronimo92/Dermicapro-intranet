@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { History, Package, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -27,6 +27,7 @@ import {
   apiErrorMessage,
   inventoryService,
   newClientRequestId,
+  replayMismatchId,
   todayKey,
   type InvoiceSummary,
   type Product,
@@ -110,6 +111,8 @@ export function PurchaseFormPage() {
   const [aliases, setAliases] = useState<{ description: string; productId: string }[]>([]);
   // Un identificador por compra: reintentar tras un corte no la duplica.
   const [clientRequestId, setClientRequestId] = useState(newClientRequestId);
+  // La compra que quedó registrada cuando un reintento traía otra cosa.
+  const [registeredBefore, setRegisteredBefore] = useState<string | null>(null);
 
   const [newProduct, setNewProduct] = useState<NewProductRequest | null>(null);
   const [similar, setSimilar] = useState<(NewProductRequest & { list: Product[] }) | null>(null);
@@ -407,6 +410,14 @@ export function PurchaseFormPage() {
       if (returnToCount) navigate('/inventory/counts/new', { replace: true, state: { purchaseRegistered: id } });
       else navigate(`/inventory/purchases/${id}`, { replace: true, state: { registered: true } });
     } catch (err) {
+      const existing = replayMismatchId(err);
+      if (existing) {
+        // Esa compra ya quedó registrada con lo de antes. Lo que está ahora en
+        // pantalla, si se vuelve a registrar, es una compra nueva.
+        setClientRequestId(newClientRequestId());
+        setRegisteredBefore(existing);
+        setReviewOpen(false);
+      }
       setError(saveErrorMessage(err));
     } finally {
       setSaving(false);
@@ -602,7 +613,12 @@ export function PurchaseFormPage() {
             )}
           </section>
 
-          {error && !reviewOpen && <div className="alert alert-error" role="alert">{error}</div>}
+          {error && !reviewOpen && (
+            <div className="alert alert-error" role="alert">
+              {error}
+              {registeredBefore && <> <Link to={`/inventory/purchases/${registeredBefore}`}>Ver la compra registrada</Link></>}
+            </div>
+          )}
 
           <div className="bulk-footer">
             <span className="bulk-footer__summary">

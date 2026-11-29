@@ -1,4 +1,3 @@
-/* global describe, it, expect */
 import { findSimilarProducts, productSimilarity } from '../ProductSimilarity';
 import { countMoment, lastCountText, productCountedText } from '../ProductLastCount';
 import { formatChangeValue, isSensitiveChange } from '../ProductChangeValue';

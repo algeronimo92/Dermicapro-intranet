@@ -29,4 +29,9 @@ export default [
       ],
     },
   },
+  // Pruebas: describe/it/expect de jest son globales.
+  {
+    files: ['**/__tests__/**/*.{ts,tsx}', '**/*.test.{ts,tsx}'],
+    languageOptions: { globals: { ...globals.browser, ...globals.jest } },
+  },
 ]

@@ -738,6 +738,7 @@ model InventoryMovement {
   stockCountItem     StockCountItem?     @relation(fields: [stockCountItemId], references: [id])
 
   @@index([productId, createdAt(sort: Desc)], map: "inventory_movements_product_created_at_idx")
+  @@index([createdAt(sort: Desc), id(sort: Desc)], map: "inventory_movements_created_at_idx")
   @@index([createdById], map: "inventory_movements_created_by_id_idx")
   @@index([purchaseItemId])
   @@index([supplierReturnItemId])

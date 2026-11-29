@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Package, Trash2 } from 'lucide-react';
 import { PageDetailLayout } from '../../components/templates';
 import { Select } from '../../components/Select';
@@ -16,6 +16,7 @@ import {
   apiErrorMessage,
   inventoryService,
   newClientRequestId,
+  replayMismatchId,
   RETURN_REASON_LABELS,
   todayKey,
   type Product,
@@ -54,7 +55,9 @@ export function SupplierReturnFormPage() {
   const [search, setSearch] = useState('');
   const [saving, setSaving] = useState(false);
   // Un identificador por devolución: reintentar tras un corte no la duplica.
-  const [clientRequestId] = useState(newClientRequestId);
+  const [clientRequestId, setClientRequestId] = useState(newClientRequestId);
+  // La devolución que quedó registrada cuando un reintento traía otra cosa.
+  const [registeredBefore, setRegisteredBefore] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -154,6 +157,14 @@ export function SupplierReturnFormPage() {
       notifyInventoryChanged();
       navigate(`/inventory/returns/${returnId}`, { replace: true, state: { registered: true } });
     } catch (err) {
+      const existing = replayMismatchId(err);
+      if (existing) {
+        setClientRequestId(newClientRequestId());
+        setRegisteredBefore(existing);
+        setReviewOpen(false);
+        setError(apiErrorMessage(err, 'Esta devolución ya estaba registrada'));
+        return;
+      }
       setReviewError(isLostResponse(err) ? LOST_RESPONSE : apiErrorMessage(err, 'No se pudo registrar la devolución'));
     } finally {
       setSaving(false);
@@ -324,7 +335,12 @@ export function SupplierReturnFormPage() {
           <span className="bulk-footer__summary">
             {lines.length === 0 ? 'Sin productos todavía.' : `${lines.length} producto(s) · ${totalUnits} unidad(es) a devolver`}
           </span>
-          {error && <div className="alert alert-error return-form__error" role="alert">{error}</div>}
+          {error && (
+            <div className="alert alert-error return-form__error" role="alert">
+              {error}
+              {registeredBefore && <> <Link to={`/inventory/returns/${registeredBefore}`}>Ver la devolución registrada</Link></>}
+            </div>
+          )}
           <div className="bulk-footer__actions">
             <button type="button" className="action-btn secondary" onClick={() => navigate('/inventory/returns')} disabled={saving}>
               Cancelar

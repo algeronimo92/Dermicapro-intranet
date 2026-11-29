@@ -96,7 +96,7 @@ export function PurchaseInvoicePicker({ value, onChange, onItemsRead, disabled, 
         <div className="purchase-invoice__selected">
           <FileText size={20} aria-hidden />
           <div>
-            <strong>{value.documentType} · {value.issuerName}</strong>
+            <strong>{value.documentType}{(value).series && (value).number ? ` ${(value).series}-${(value).number}` : ''} · {value.issuerName}</strong>
             <span>
               {[value.issuerRuc && `RUC ${value.issuerRuc}`, formatDateOnly(value.issueDate), formatInvoiceAmount(value)]
                 .filter(Boolean).join(' · ')}
@@ -153,7 +153,7 @@ export function PurchaseInvoicePicker({ value, onChange, onItemsRead, disabled, 
             {available.map(invoice => (
               <li key={invoice.id}>
                 <button type="button" onClick={() => { setNotPurchaseType(null); onChange(invoice); setPickOpen(false); }}>
-                  <strong>{invoice.documentType} · {invoice.issuerName}</strong>
+                  <strong>{invoice.documentType}{(invoice).series && (invoice).number ? ` ${(invoice).series}-${(invoice).number}` : ''} · {invoice.issuerName}</strong>
                   <span>RUC {invoice.issuerRuc} · {formatDateOnly(invoice.issueDate)} · {formatInvoiceAmount(invoice)}</span>
                 </button>
               </li>

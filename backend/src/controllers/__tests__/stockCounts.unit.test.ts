@@ -36,6 +36,8 @@ const unusual = findUnusualLines as jest.Mock;
 
 const REQUEST_ID = '123e4567-e89b-12d3-a456-426614174000';
 const items = [{ productId: 'p1', expectedStock: 4, countedStock: 3 }];
+/** El conteo guardado con ese identificador, tal como lo devuelve findReplay. */
+const saved = (id: string, lines = [{ productId: 'p1', countedStock: 3, lossQuantity: null, lossReason: null }]) => ({ id, items: lines });
 
 function request(body: unknown = {}, extra: Partial<Request> = {}) {
   return {
@@ -61,7 +63,7 @@ beforeEach(() => {
 
 describe('createStockCount: reintentos (idempotencia)', () => {
   it('si ese envío ya se registró, devuelve el mismo conteo sin volver a contar', async () => {
-    db.stockCount.findUnique.mockResolvedValue({ id: 'c1' });
+    db.stockCount.findUnique.mockResolvedValue(saved('c1'));
     const res = response();
     await createStockCount(request({ clientRequestId: REQUEST_ID, items }), res);
     expect(res.status).toHaveBeenCalledWith(200);
@@ -71,6 +73,22 @@ describe('createStockCount: reintentos (idempotencia)', () => {
     }));
     // Ni siquiera se comparan stocks: el conteo guardado ya los movió.
     expect(register).not.toHaveBeenCalled();
+  });
+
+  it('un «reintento» con otras cantidades no se da por registrado: 409 con el conteo que sí quedó', async () => {
+    db.stockCount.findUnique.mockResolvedValue(saved('c1', [{ productId: 'p1', countedStock: 2, lossQuantity: null, lossReason: null }]));
+    const res = response();
+    await createStockCount(request({ clientRequestId: REQUEST_ID, items }), res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ existingId: 'c1', replayMismatch: true }));
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  it('una baja anotada después también cuenta como cambio', async () => {
+    db.stockCount.findUnique.mockResolvedValue(saved('c1'));
+    const res = response();
+    await createStockCount(request({ clientRequestId: REQUEST_ID, items: [{ ...items[0], lossQuantity: 1, lossReason: 'damaged' }] }), res);
+    expect(res.status).toHaveBeenCalledWith(409);
   });
 
   it('la primera vez registra el conteo con su identificador', async () => {
@@ -83,7 +101,7 @@ describe('createStockCount: reintentos (idempotencia)', () => {
   });
 
   it('dos envíos a la vez: el que choca con la clave única responde con el que ganó', async () => {
-    db.stockCount.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'c3' });
+    db.stockCount.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(saved('c3'));
     register.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('Unique constraint', { code: 'P2002', clientVersion: 'x' }));
     const res = response();
     await createStockCount(request({ clientRequestId: REQUEST_ID, items }), res);
@@ -92,7 +110,7 @@ describe('createStockCount: reintentos (idempotencia)', () => {
   });
 
   it('un reintento que esperó al primero y ve el stock ya ajustado (409) responde con el conteo guardado', async () => {
-    db.stockCount.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'c5' });
+    db.stockCount.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(saved('c5'));
     register.mockRejectedValue(new StockCountConflictError([{ productId: 'p1', name: 'Sérum', stock: 3 }]));
     const res = response();
     await createStockCount(request({ clientRequestId: REQUEST_ID, items }), res);

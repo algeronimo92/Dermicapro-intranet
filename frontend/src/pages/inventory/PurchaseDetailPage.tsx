@@ -81,7 +81,7 @@ export function PurchaseDetailPage() {
               <Link to={`/invoices/${purchase.invoice.id}`} className="purchase-invoice__selected purchase-invoice__link">
                 <FileText size={20} aria-hidden />
                 <div>
-                  <strong>{purchase.invoice.documentType} · {purchase.invoice.issuerName}</strong>
+                  <strong>{purchase.invoice.documentType}{(purchase.invoice).series && (purchase.invoice).number ? ` ${(purchase.invoice).series}-${(purchase.invoice).number}` : ''} · {purchase.invoice.issuerName}</strong>
                   <span>
                     RUC {purchase.invoice.issuerRuc} · {formatDateOnly(purchase.invoice.issueDate)} · {formatInvoiceAmount(purchase.invoice)}
                   </span>

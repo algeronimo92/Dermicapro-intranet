@@ -135,6 +135,7 @@ export function findReturnByClientRequest(
 ) {
   return db.supplierReturn.findUnique({
     where: { createdById_clientRequestId: { createdById: userId, clientRequestId } },
+    include: { items: { select: { productId: true, quantity: true, reason: true } } },
   });
 }
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { CloudOff, Info, RefreshCw } from 'lucide-react';
 import { PageDetailLayout } from '../../components/templates';
@@ -24,6 +24,7 @@ import {
   inventoryService,
   KIND_FILTER_OPTIONS,
   newClientRequestId,
+  replayMismatchId,
   type PreviousCount,
   type Product,
   type ProductKind,
@@ -60,8 +61,13 @@ const RETRY_MS = 8000;
 // que dice el sistema: que termine de escribir el número.
 const OVER_CHECK_MS = 800;
 
-const toDraftItems = (entries: Record<string, Entry>): StockCountDraftItems =>
-  Object.fromEntries(Object.entries(entries).map(([id, e]) => [id, { counted: Number(e.counted), expected: e.expected }]));
+const toDraftItems = (entries: Record<string, Entry>, losses: Record<string, LossDraft>): StockCountDraftItems =>
+  Object.fromEntries(Object.entries(entries).map(([id, e]) => [id, {
+    counted: Number(e.counted),
+    expected: e.expected,
+    // Las bajas anotadas también viajan en el borrador: no se pierden al recargar.
+    ...(losses[id] && { loss: { ...losses[id] } }),
+  }]));
 
 /**
  * Conteo de inventario: se cuenta todo el inventario, escribiendo junto a cada
@@ -110,7 +116,9 @@ export function StockCountFormPage() {
   const [leaveTo, setLeaveTo] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // Un identificador por conteo: reintentar tras un corte no lo duplica.
-  const [clientRequestId] = useState(newClientRequestId);
+  const [clientRequestId, setClientRequestId] = useState(newClientRequestId);
+  // El conteo que quedó registrado cuando un reintento traía otras cantidades.
+  const [registeredBefore, setRegisteredBefore] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveState>({ status: 'idle' });
 
@@ -130,13 +138,20 @@ export function StockCountFormPage() {
         if (!draft) return;
         const byId = new Map(list.map(p => [p.id, p]));
         const restored: Record<string, Entry> = {};
+        const restoredLosses: Record<string, LossDraft> = {};
         const changed = new Set<string>();
         for (const [id, item] of Object.entries(draft.items)) {
           const product = byId.get(id);
           if (!product) continue; // se desactivó o ya no existe
           restored[id] = { counted: String(item.counted), expected: item.expected };
           if (product.stock !== item.expected) changed.add(id);
+          // La baja vale sólo si el faltante sigue igual que cuando se anotó.
+          else if (item.loss && item.counted < item.expected) {
+            const fitted = fitLossToShortage({ ...item.loss, reason: item.loss.reason as LossDraft['reason'] }, item.expected - item.counted);
+            if (fitted) restoredLosses[id] = fitted;
+          }
         }
+        setLosses(restoredLosses);
         // Si quedó algo por corregir (stock que cambió o contado de más), se
         // retoma por ahí; si no, por lo que falta contar.
         const needsFix = changed.size > 0 || Object.entries(restored).some(([id, e]) => Number(e.counted) > byId.get(id)!.stock);
@@ -156,8 +171,8 @@ export function StockCountFormPage() {
   }, []);
 
   // ----- Guardado automático del avance -----
-  const latest = useRef({ entries, note });
-  useEffect(() => { latest.current = { entries, note }; }, [entries, note]);
+  const latest = useRef({ entries, note, losses });
+  useEffect(() => { latest.current = { entries, note, losses }; }, [entries, note, losses]);
   const retry = useRef<() => void>(() => undefined);
   const dirty = useRef(false);
   const finished = useRef(false); // el conteo ya se registró o se descartó
@@ -176,8 +191,8 @@ export function StockCountFormPage() {
       dirty.current = false;
       setSaveState({ status: 'saving' });
       try {
-        const { entries: e, note: n } = latest.current;
-        await inventoryService.saveStockCountDraft(toDraftItems(e), n.trim() || undefined);
+        const { entries: e, note: n, losses: l } = latest.current;
+        await inventoryService.saveStockCountDraft(toDraftItems(e, l), n.trim() || undefined);
         lastSaveFailed.current = false;
         const at = new Date();
         if (!finished.current) {
@@ -393,6 +408,17 @@ export function StockCountFormPage() {
       navigate(`/inventory/counts/${id}`, { replace: true, state: { registered: true } });
     } catch (err) {
       finished.current = false;
+      const existing = replayMismatchId(err);
+      if (existing) {
+        // Ese conteo ya se registró (y ajustó el stock) con lo de antes: lo de
+        // ahora sería otro conteo, contra el stock nuevo.
+        setClientRequestId(newClientRequestId());
+        setRegisteredBefore(existing);
+        setConfirmOpen(false);
+        setError(apiErrorMessage(err, 'Este conteo ya estaba registrado'));
+        void refreshStock();
+        return;
+      }
       const problem = countSaveProblem(err);
       if (problem === 'unknown-outcome') {
         // El mismo identificador viaja en el reintento: si ya se guardó, el
@@ -567,7 +593,12 @@ export function StockCountFormPage() {
         </div>
       )}
 
-      {error && <div className="alert alert-error" role="alert">{error}</div>}
+      {error && (
+        <div className="alert alert-error" role="alert">
+          {error}
+          {registeredBefore && <> <Link to={`/inventory/counts/${registeredBefore}`}>Ver el conteo registrado</Link></>}
+        </div>
+      )}
 
       <div className="bulk-sheet">
         <table className="bulk-table count-table">
@@ -716,12 +747,15 @@ export function StockCountFormPage() {
         countedCount={rows.length}
         shortages={confirmRows}
         losses={losses}
-        onLossChange={(productId, value) => setLosses(prev => {
-          const next = { ...prev };
-          if (value) next[productId] = value;
-          else delete next[productId];
-          return next;
-        })}
+        onLossChange={(productId, value) => {
+          setLosses(prev => {
+            const next = { ...prev };
+            if (value) next[productId] = value;
+            else delete next[productId];
+            return next;
+          });
+          scheduleSave();
+        }}
         lossesInvalid={lossesInvalid}
         note={note}
         onNoteChange={(value) => { setNote(value); scheduleSave(); }}

@@ -2,17 +2,19 @@
  * Compras contra un PostgreSQL real: el formato de los errores (P2002 y RAISE
  * de los triggers) depende del adaptador de Prisma, y los mocks no lo prueban.
  *
- * Sólo corre con PURCHASES_IT=1 y DATABASE_URL apuntando a una base de prueba
- * ya migrada (borra lo que crea, pero no la uses con datos reales):
+ * Corre en CI (la base de prueba ya está migrada) o con PURCHASES_IT=1 y
+ * DATABASE_URL apuntando a una base de prueba (borra lo que crea, pero no la
+ * uses con datos reales):
  *   PURCHASES_IT=1 DATABASE_URL=postgresql://.../dermicapro_test JWT_SECRET=test \
  *     npx jest src/services/inventory/__tests__/purchases.integration.test.ts
  */
 import { randomUUID } from 'crypto';
 import { Request, Response } from 'express';
-import prisma from '../../../config/database';
+import prisma, { pgPool } from '../../../config/database';
 import { attachPurchaseInvoice, createPurchase } from '../../../controllers/purchases.controller';
 
-const run = process.env.PURCHASES_IT === '1' ? describe : describe.skip;
+// En CI corre siempre: es la única prueba de los errores reales de la base en compras.
+const run = process.env.PURCHASES_IT === '1' || process.env.CI ? describe : describe.skip;
 
 run('compras (PostgreSQL real)', () => {
   const tag = randomUUID().slice(0, 8);
@@ -61,6 +63,8 @@ run('compras (PostgreSQL real)', () => {
     await prisma.product.deleteMany({ where: { createdById: userId } });
     await prisma.user.delete({ where: { id: userId } });
     await prisma.$disconnect();
+    // El pool de pg es de la app: sin cerrarlo jest no termina solo.
+    await pgPool.end();
   });
 
   it('un reintento con la misma clave devuelve la misma compra y no suma dos veces', async () => {

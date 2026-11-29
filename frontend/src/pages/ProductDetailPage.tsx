@@ -70,9 +70,8 @@ export function ProductDetailPage() {
     inventoryService.getProduct(id)
       .then(loaded => {
         if (cancelled) return;
-        const withCount = loaded as Product & { lastCount?: LastCount | null };
-        setProduct(withCount);
-        setLastCount(withCount.lastCount ?? null);
+        setProduct(loaded);
+        setLastCount(loaded.lastCount ?? null);
         setError(null);
       })
       .catch(err => { if (!cancelled) setError(apiErrorMessage(err, 'No se pudo cargar el producto')); })

@@ -53,6 +53,8 @@ function response() {
 
 const CLIENT_ID = '0b6f3c1e-5d0a-4c55-9f1f-6a3b1a2f9d10';
 const body = { clientRequestId: CLIENT_ID, items: [{ productId: 'p1', quantity: 3 }], purchaseDate: '2026-11-20' };
+/** La compra guardada con esa clave, tal como la busca el reintento. */
+const savedPurchase = (invoiceId: string | null = null, lines = [{ productId: 'p1', quantity: 3 }]) => ({ id: 'pur-1', invoiceId, items: lines });
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -62,17 +64,17 @@ beforeEach(() => {
 
 describe('createPurchase: reintentos', () => {
   it('si la compra de esta clave ya existe responde 200 con ella y no vuelve a sumar stock', async () => {
-    db.purchase.findFirst.mockResolvedValue({ id: 'pur-1' });
+    db.purchase.findFirst.mockResolvedValue(savedPurchase());
     const res = response();
     await createPurchase(request({ body }), res);
-    expect(db.purchase.findFirst).toHaveBeenCalledWith({ where: { createdById: 'user-1', clientRequestId: CLIENT_ID } });
+    expect(db.purchase.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { createdById: 'user-1', clientRequestId: CLIENT_ID } }));
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { id: 'pur-1' }, replayed: true }));
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { id: 'pur-1', invoiceId: null }, replayed: true }));
     expect(register).not.toHaveBeenCalled();
   });
 
   it('dos envíos a la vez: el que choca con el unique devuelve la compra del otro', async () => {
-    db.purchase.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'pur-1' });
+    db.purchase.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(savedPurchase());
     register.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
       code: 'P2002', clientVersion: 'test', meta: { target: ['created_by_id', 'client_request_id'] },
     }));
@@ -83,13 +85,29 @@ describe('createPurchase: reintentos', () => {
   });
 
   it('el reintento con factura que choca con «ya está ligada» también es un éxito', async () => {
-    db.purchase.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'pur-1' });
+    db.purchase.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(savedPurchase('inv-1'));
     register.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
       code: 'P2002', clientVersion: 'test', meta: { target: ['invoice_id'] },
     }));
     const res = response();
     await createPurchase(request({ body: { ...body, invoiceId: 'inv-1' } }), res);
     expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  it('un «reintento» con más productos (p. ej. retomó el borrador y agregó) responde 409: lo agregado no se pierde en silencio', async () => {
+    db.purchase.findFirst.mockResolvedValue(savedPurchase());
+    const res = response();
+    await createPurchase(request({ body: { ...body, items: [{ productId: 'p1', quantity: 3 }, { productId: 'p2', quantity: 5 }] } }), res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ existingId: 'pur-1', replayMismatch: true }));
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  it('cambiar la factura entre intentos también es otra compra', async () => {
+    db.purchase.findFirst.mockResolvedValue(savedPurchase(null));
+    const res = response();
+    await createPurchase(request({ body: { ...body, invoiceId: 'inv-9' } }), res);
+    expect(res.status).toHaveBeenCalledWith(409);
   });
 
   it('si no hay compra con esa clave, el error se traduce como siempre', async () => {

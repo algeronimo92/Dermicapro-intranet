@@ -93,6 +93,16 @@ export const newClientRequestId = (): string =>
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
+/**
+ * El servidor ya tenía registrado este formulario (mismo clientRequestId) pero
+ * con otros productos o cantidades: lo cambiado después no se guardó. Devuelve
+ * el id del registro que sí quedó, o null si el error es otro.
+ */
+export function replayMismatchId(err: unknown): string | null {
+  const response = (err as { response?: { status?: number; data?: { replayMismatch?: boolean; existingId?: string } } } | null)?.response;
+  return response?.status === 409 && response.data?.replayMismatch && response.data.existingId ? response.data.existingId : null;
+}
+
 interface UserSummary {
   id: string;
   firstName: string;
@@ -192,7 +202,12 @@ export interface StockCountListFilters {
 }
 
 /** Avance de un conteo en curso: lo contado y el stock del sistema visto al contarlo. */
-export type StockCountDraftItems = Record<string, { counted: number; expected: number }>;
+export type StockCountDraftItems = Record<string, {
+  counted: number;
+  expected: number;
+  /** Baja anotada a medias en «Revisar y guardar» (se valida al registrar). */
+  loss?: { quantity: string; reason: string; note: string };
+}>;
 
 export interface StockCountDraft {
   items: StockCountDraftItems;
@@ -361,6 +376,11 @@ export interface LastCount {
   createdBy: UserSummary;
 }
 
+/** Ficha de un producto: incluye el último conteo en que entró. */
+export interface ProductDetail extends Product {
+  lastCount?: LastCount | null;
+}
+
 export interface StockAlertRow {
   productId: string;
   minStock: number;
@@ -370,6 +390,8 @@ export interface StockAlertRow {
 export interface InvoiceSummary {
   id: string;
   documentType: string;
+  series?: string | null;
+  number?: string | null;
   issuerRuc: string;
   issuerName: string;
   issueDate: string;
@@ -461,12 +483,24 @@ export interface RotationRow {
   stockoutDays: number;
   /** Último movimiento de cualquier tipo (null: nunca se movió). */
   lastMovementAt: string | null;
+  /** Stock al empezar el periodo. */
+  stockAtStart?: number;
+  firstMovementAt?: string | null;
+  /** Bajas con motivo por motivo (sólo si se pueden ver los conteos). */
+  lossByReason?: Partial<Record<StockLossReason, number>>;
+  /** Sin salida en el periodo y con stock. */
+  idle?: boolean;
+  /** Se agotó varias veces o varios días. */
+  frequentStockout?: boolean;
 }
 
 export interface RotationReport {
   from: string;
   to: string;
   rows: RotationRow[];
+  /** Conteos registrados en el periodo: sin conteos no se sabe qué salió. */
+  countsInPeriod?: number;
+  lastCountAt?: string | null;
 }
 
 /** Un día del calendario de conteos. */
@@ -570,8 +604,8 @@ export const inventoryService = {
     return response.data.data;
   },
 
-  async getProduct(id: string): Promise<Product> {
-    const response = await api.get<{ data: Product }>(`/inventory/products/${id}`);
+  async getProduct(id: string): Promise<ProductDetail> {
+    const response = await api.get<{ data: ProductDetail }>(`/inventory/products/${id}`);
     return response.data.data;
   },
 

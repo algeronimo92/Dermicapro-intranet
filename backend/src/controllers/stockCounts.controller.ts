@@ -16,6 +16,7 @@ import {
   StockCountConflictError,
   StockCountIncompleteError,
 } from '../services/inventory/stockCounts.service';
+import { replayMismatch, sameLines } from '../utils/requestReplay';
 
 const userSummary = { select: { id: true, firstName: true, lastName: true } } as const;
 
@@ -173,8 +174,34 @@ export const getStockCount = async (req: Request, res: Response): Promise<void> 
 const findReplay = (userId: string, clientRequestId: string) =>
   prisma.stockCount.findUnique({
     where: { createdById_clientRequestId: { createdById: userId, clientRequestId } },
-    select: { id: true, note: true, createdAt: true, createdById: true },
+    select: {
+      id: true, note: true, createdAt: true, createdById: true,
+      items: { select: { productId: true, countedStock: true, lossQuantity: true, lossReason: true } },
+    },
   });
+
+/**
+ * Responde al reintento: el conteo ya registrado si trae lo mismo (lo contado
+ * y las bajas), o 409 si cambió algo (utils/requestReplay.ts).
+ */
+function answerReplay(
+  res: Response,
+  existing: NonNullable<Awaited<ReturnType<typeof findReplay>>>,
+  incoming: { productId: string; countedStock: number; lossQuantity?: number | null; lossReason?: string | null }[],
+) {
+  const key = (i: { countedStock: number; lossQuantity?: number | null; lossReason?: string | null }) =>
+    `${i.countedStock}:${i.lossQuantity ?? ''}:${i.lossReason ?? ''}`;
+  const same = sameLines(
+    existing.items.map(i => ({ productId: i.productId, value: key(i) })),
+    incoming.map(i => ({ productId: i.productId, value: key(i) })),
+  );
+  if (!same) {
+    res.status(409).json(replayMismatch('conteo', existing.id));
+    return;
+  }
+  const { items: _items, ...data } = existing;
+  res.status(200).json({ data, message: 'Este conteo ya estaba registrado', replayed: true });
+}
 
 export const createStockCount = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -182,18 +209,19 @@ export const createStockCount = async (req: Request, res: Response): Promise<voi
     const userId = req.user!.id;
     const clientRequestId = parseClientRequestId(body.clientRequestId);
 
+    const items = parseCountItems(body.items);
+
     // Reintento de un envío que sí se guardó (la respuesta se perdió). Va antes
-    // de todo lo demás: el conteo guardado ya movió el stock, y comparar contra
-    // él devolvería un 409 «el stock cambió» que no es cierto.
+    // de registrar: el conteo guardado ya movió el stock, y comparar contra él
+    // devolvería un 409 «el stock cambió» que no es cierto.
     if (clientRequestId) {
       const existing = await findReplay(userId, clientRequestId);
       if (existing) {
-        res.status(200).json({ data: existing, message: 'Este conteo ya estaba registrado', replayed: true });
+        answerReplay(res, existing, items);
         return;
       }
     }
 
-    const items = parseCountItems(body.items);
     const note = parseNote(body.note);
 
     try {
@@ -213,7 +241,7 @@ export const createStockCount = async (req: Request, res: Response): Promise<voi
         // Si la búsqueda también falla, se informa el error original.
         const existing = await findReplay(userId, clientRequestId).catch(() => null);
         if (existing) {
-          res.status(200).json({ data: existing, message: 'Este conteo ya estaba registrado', replayed: true });
+          answerReplay(res, existing, items);
           return;
         }
       }

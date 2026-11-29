@@ -38,6 +38,8 @@ function response() {
 
 const KEY = '0b6a1c4e-5f7d-4c38-9a1e-2f3b4c5d6e7f';
 const body = { clientRequestId: KEY, reason: 'expired', returnDate: '2026-11-20', items: [{ productId: 'p1', quantity: 2 }] };
+/** La devolución guardada con ese identificador (motivo general 'expired'). */
+const savedReturn = (lines = [{ productId: 'p1', quantity: 2, reason: null as string | null }]) => ({ id: 'r1', reason: 'expired', items: lines });
 const p2002 = () => new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
   code: 'P2002', clientVersion: 'test', meta: { target: ['created_by_id', 'client_request_id'] },
 });
@@ -54,29 +56,43 @@ describe('createSupplierReturn: reintentos', () => {
     const res = response();
     await createSupplierReturn(request(body), res);
     expect(res.status).toHaveBeenCalledWith(201);
-    expect(db.supplierReturn.findUnique).toHaveBeenCalledWith({
+    expect(db.supplierReturn.findUnique).toHaveBeenCalledWith(expect.objectContaining({
       where: { createdById_clientRequestId: { createdById: 'user-1', clientRequestId: KEY } },
-    });
+    }));
     expect(register).toHaveBeenCalledWith(prisma, expect.objectContaining({ clientRequestId: KEY }), 'user-1');
   });
 
   it('un reintento devuelve la ya registrada sin restar stock otra vez', async () => {
-    db.supplierReturn.findUnique.mockResolvedValue({ id: 'r1' });
+    db.supplierReturn.findUnique.mockResolvedValue(savedReturn());
     const res = response();
     await createSupplierReturn(request(body), res);
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { id: 'r1' }, replayed: true }));
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ id: 'r1' }), replayed: true }));
     expect(register).not.toHaveBeenCalled();
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
+  it('un «reintento» con otra cantidad o motivo responde 409 con la devolución que sí quedó', async () => {
+    db.supplierReturn.findUnique.mockResolvedValue(savedReturn([{ productId: 'p1', quantity: 1, reason: null }]));
+    const res = response();
+    await createSupplierReturn(request(body), res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ existingId: 'r1', replayMismatch: true }));
+
+    db.supplierReturn.findUnique.mockResolvedValue(savedReturn([{ productId: 'p1', quantity: 2, reason: 'damaged' }]));
+    const res2 = response();
+    await createSupplierReturn(request(body), res2);
+    expect(res2.status).toHaveBeenCalledWith(409);
+    expect(register).not.toHaveBeenCalled();
+  });
+
   it('dos envíos a la vez: el que choca con el índice único responde con el primero', async () => {
-    db.supplierReturn.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'r1' });
+    db.supplierReturn.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(savedReturn());
     register.mockRejectedValue(p2002());
     const res = response();
     await createSupplierReturn(request(body), res);
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { id: 'r1' }, replayed: true }));
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ id: 'r1' }), replayed: true }));
   });
 
   it('un P2002 que no es de esta persona y clave no se disfraza de reintento', async () => {
@@ -132,7 +148,7 @@ describe('estado y seguimiento', () => {
   });
 
   it('anota la respuesta del proveedor sin tocar la devolución', async () => {
-    db.supplierReturn.findUnique.mockResolvedValue({ id: 'r1' });
+    db.supplierReturn.findUnique.mockResolvedValue(savedReturn());
     db.supplierReturnFollowup.create.mockResolvedValue({ id: 'f1', outcome: 'replaced' });
     const res = response();
     await addSupplierReturnFollowup(request({ outcome: 'replaced', followupDate: '2026-11-20', note: 'llegó' }, { id: 'r1' }), res);

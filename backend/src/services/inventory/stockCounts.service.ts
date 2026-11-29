@@ -73,7 +73,13 @@ export class DuplicateCountItemError extends AppError {
 }
 
 /** Avance de un conteo en curso: lo contado y el stock del sistema visto al contarlo. */
-export type StockCountDraftItems = Record<string, { counted: number; expected: number }>;
+export type StockCountDraftItems = Record<string, {
+  counted: number;
+  expected: number;
+  // Baja anotada a medias (en «Revisar y guardar»): se guarda tal cual para no
+  // perderla al recargar; se valida de verdad al registrar el conteo.
+  loss?: { quantity: string; reason: string; note: string };
+}>;
 
 function count(value: unknown, field: string): number {
   const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
@@ -174,6 +180,11 @@ export function parseDraftItems(value: unknown): StockCountDraftItems {
       counted: count(row.counted, 'Lo contado'),
       expected: count(row.expected, 'El stock del sistema'),
     };
+    const loss = row.loss as Record<string, unknown> | undefined;
+    if (loss && typeof loss === 'object' && !Array.isArray(loss)) {
+      const text = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : '');
+      items[productId].loss = { quantity: text(loss.quantity, 7), reason: text(loss.reason, 20), note: text(loss.note, 200) };
+    }
   }
   return items;
 }

@@ -12,11 +12,12 @@ import {
   purchaseDbError,
   registerPurchase,
 } from '../services/inventory/purchases.service';
+import { replayMismatch, sameLines } from '../utils/requestReplay';
 
 const userSummary = { select: { id: true, firstName: true, lastName: true } } as const;
 
 const invoiceSummary = {
-  select: { id: true, documentType: true, issuerRuc: true, issuerName: true, issueDate: true, currency: true, total: true },
+  select: { id: true, documentType: true, series: true, number: true, issuerRuc: true, issuerName: true, issueDate: true, currency: true, total: true },
 } as const;
 
 function handleError(req: Request, res: Response, error: unknown, fallback: string) {
@@ -113,14 +114,36 @@ export const getPurchase = async (req: Request, res: Response): Promise<void> =>
 
 /** La compra que ya registró este mismo formulario (reintento tras un corte), o null. */
 const findReplayed = (userId: string, clientRequestId: string) =>
-  prisma.purchase.findFirst({ where: { createdById: userId, clientRequestId } });
+  prisma.purchase.findFirst({
+    where: { createdById: userId, clientRequestId },
+    include: { items: { select: { productId: true, quantity: true } } },
+  });
 
-const replayed = (res: Response, purchase: unknown) =>
+/**
+ * Responde al reintento: la compra ya registrada si trae lo mismo (productos,
+ * cantidades y factura), o 409 si cambió algo (ver utils/requestReplay.ts).
+ */
+function answerReplay(
+  res: Response,
+  existing: NonNullable<Awaited<ReturnType<typeof findReplayed>>>,
+  incoming: { items: { productId: string; quantity: number }[]; invoiceId: string | null },
+) {
+  const same = existing.invoiceId === incoming.invoiceId && sameLines(
+    existing.items.map(i => ({ productId: i.productId, value: String(i.quantity) })),
+    incoming.items.map(i => ({ productId: i.productId, value: String(i.quantity) })),
+  );
+  if (!same) {
+    res.status(409).json(replayMismatch('compra', existing.id));
+    return;
+  }
+  const { items: _items, clientRequestId: _clientRequestId, ...purchase } = existing;
   res.status(200).json({ data: purchase, message: 'Esta compra ya estaba registrada', replayed: true });
+}
 
 export const createPurchase = async (req: Request, res: Response): Promise<void> => {
   const userId = req.user!.id;
   let clientRequestId: string | null = null;
+  let incoming: Parameters<typeof answerReplay>[2] | null = null;
   try {
     const body = req.body ?? {};
     clientRequestId = parseClientRequestId(body.clientRequestId);
@@ -132,13 +155,14 @@ export const createPurchase = async (req: Request, res: Response): Promise<void>
       throw new AppError('La nota debe ser texto', 400);
     }
     const note = typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 300) : null;
+    incoming = { items, invoiceId };
 
     // Si la respuesta anterior se perdió (corte de señal) y la pantalla
     // reintenta, se devuelve la compra ya registrada sin volver a sumar stock.
     if (clientRequestId) {
       const existing = await findReplayed(userId, clientRequestId);
       if (existing) {
-        replayed(res, existing);
+        answerReplay(res, existing, incoming);
         return;
       }
     }
@@ -162,11 +186,11 @@ export const createPurchase = async (req: Request, res: Response): Promise<void>
     // Dos envíos simultáneos del mismo formulario: el segundo choca con el
     // unique de la clave, con el de la factura o con el aviso «ya está
     // ligada». Si la compra de esta clave ya existe, el reintento es un éxito.
-    if (clientRequestId && (isClientRequestConflict(error) || purchaseDbError(error) || error instanceof AppError)) {
+    if (clientRequestId && incoming && (isClientRequestConflict(error) || purchaseDbError(error) || error instanceof AppError)) {
       try {
         const existing = await findReplayed(userId, clientRequestId);
         if (existing) {
-          replayed(res, existing);
+          answerReplay(res, existing, incoming);
           return;
         }
       } catch (lookupError) {

@@ -14,6 +14,7 @@ import {
   returnListWhere,
   returnStatus,
 } from '../services/inventory/supplierReturns.service';
+import { replayMismatch, sameLines } from '../utils/requestReplay';
 
 const userSummary = { select: { id: true, firstName: true, lastName: true } } as const;
 
@@ -97,17 +98,37 @@ export const getSupplierReturn = async (req: Request, res: Response): Promise<vo
   }
 };
 
-const replayed = (res: Response, data: unknown) =>
+/**
+ * Responde al reintento: la devolución ya registrada si trae lo mismo
+ * (productos, cantidades y motivos), o 409 si cambió algo (utils/requestReplay.ts).
+ */
+function answerReplay(
+  res: Response,
+  existing: NonNullable<Awaited<ReturnType<typeof findReturnByClientRequest>>>,
+  incoming: { reason: string; items: { productId: string; quantity: number; reason?: string }[] },
+) {
+  const same = sameLines(
+    existing.items.map(i => ({ productId: i.productId, value: `${i.quantity}:${i.reason ?? existing.reason}` })),
+    incoming.items.map(i => ({ productId: i.productId, value: `${i.quantity}:${i.reason ?? incoming.reason}` })),
+  );
+  if (!same) {
+    res.status(409).json(replayMismatch('devolución', existing.id));
+    return;
+  }
+  const { items: _items, clientRequestId: _clientRequestId, ...data } = existing;
   res.status(200).json({ data, message: 'Esta devolución ya estaba registrada', replayed: true });
+}
 
 export const createSupplierReturn = async (req: Request, res: Response): Promise<void> => {
   const userId = req.user!.id;
   let clientRequestId: string | null = null;
+  let incoming: Parameters<typeof answerReplay>[2] | null = null;
   try {
     const body = req.body ?? {};
     clientRequestId = parseClientRequestId(body.clientRequestId);
     const items = parseReturnItems(body.items);
     const reason = parseReturnReason(body.reason);
+    incoming = { reason, items };
     const returnDate = parsePurchaseDate(body.returnDate, 'devolución');
     const supplierName = optionalText(body.supplierName, 'El proveedor', 150);
     const note = optionalText(body.note, 'La nota', 300);
@@ -117,7 +138,7 @@ export const createSupplierReturn = async (req: Request, res: Response): Promise
     if (clientRequestId) {
       const existing = await findReturnByClientRequest(prisma, userId, clientRequestId);
       if (existing) {
-        replayed(res, existing);
+        answerReplay(res, existing, incoming);
         return;
       }
     }
@@ -131,11 +152,11 @@ export const createSupplierReturn = async (req: Request, res: Response): Promise
   } catch (error) {
     // Dos envíos a la vez con el mismo identificador: el segundo choca con el
     // índice único (la transacción ya se deshizo) y responde con el primero.
-    if (clientRequestId && isUniqueViolation(error)) {
+    if (clientRequestId && incoming && isUniqueViolation(error)) {
       try {
         const existing = await findReturnByClientRequest(prisma, userId, clientRequestId);
         if (existing) {
-          replayed(res, existing);
+          answerReplay(res, existing, incoming);
           return;
         }
       } catch (lookupError) {
