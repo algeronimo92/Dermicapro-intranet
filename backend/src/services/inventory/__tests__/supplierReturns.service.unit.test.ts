@@ -38,6 +38,17 @@ describe('parseReturnItems', () => {
   it('normaliza las cantidades', () => {
     expect(parseReturnItems([{ productId: 'p1', quantity: '2' }])).toEqual([{ productId: 'p1', quantity: 2 }]);
   });
+
+  it('cada producto puede llevar su propio motivo', () => {
+    expect(parseReturnItems([
+      { productId: 'p1', quantity: 2, reason: 'expired' },
+      { productId: 'p2', quantity: 1 },
+    ])).toEqual([{ productId: 'p1', quantity: 2, reason: 'expired' }, { productId: 'p2', quantity: 1 }]);
+  });
+
+  it('rechaza un motivo de producto desconocido', () => {
+    expect(() => parseReturnItems([{ productId: 'p1', quantity: 2, reason: 'sale' }])).toThrow(expect.objectContaining({ statusCode: 400 }));
+  });
 });
 
 describe('registerSupplierReturn', () => {
@@ -80,5 +91,19 @@ describe('registerSupplierReturn', () => {
   it('rechaza productos que ya no existen', async () => {
     tx.product.findMany.mockResolvedValue([]);
     await expect(registerSupplierReturn(asTx(tx), base, 'user-1')).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('guarda el motivo de cada producto: el suyo o, si no indica, el general', async () => {
+    tx.product.findMany.mockResolvedValue([{ id: 'p1', name: 'Sérum' }, { id: 'p2', name: 'Crema' }]);
+    const items = [{ productId: 'p1', quantity: 1 }, { productId: 'p2', quantity: 1, reason: 'damaged' as const }];
+    await registerSupplierReturn(asTx(tx), { ...base, items }, 'user-1');
+    expect(tx.supplierReturnItem.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ productId: 'p1', reason: 'expired' }) }));
+    expect(tx.supplierReturnItem.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ productId: 'p2', reason: 'damaged' }) }));
+  });
+
+  it('si algún producto se devuelve por «Otro», la nota es obligatoria', async () => {
+    const items = [{ productId: 'p1', quantity: 1, reason: 'other' as const }];
+    await expect(registerSupplierReturn(asTx(tx), { ...base, items }, 'user-1')).rejects.toMatchObject({ statusCode: 400 });
+    expect(tx.supplierReturn.create).not.toHaveBeenCalled();
   });
 });

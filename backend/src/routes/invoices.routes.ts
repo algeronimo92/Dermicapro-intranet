@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { config } from '../config/env';
-import { createInvoice, deleteInvoice, downloadInvoiceAttachment, exportInvoices, getInvoice, getInvoiceDefaults, invoiceReport, listInvoices, updateInvoice } from '../controllers/invoices.controller';
+import { createInvoice, deleteInvoice, downloadInvoiceAttachment, exportInvoices, extractInvoiceData, getInvoice, getInvoiceDefaults, invoiceReport, listInvoices, updateInvoice } from '../controllers/invoices.controller';
 import { authenticate, requireModule } from '../middlewares/auth';
 import { AppError } from '../middlewares/errorHandler';
-import { uploadLimiter } from '../middlewares/rateLimiter';
+import { invoiceAiReadLimiter, uploadLimiter } from '../middlewares/rateLimiter';
+import { invoiceReadUpload } from '../services/integrations/invoiceReadUpload';
 
 const router = Router();
 const allowedTypes = new Set(['image/jpeg', 'image/png', 'application/pdf']);
@@ -14,7 +15,7 @@ const uploadAttachments = multer({
   limits: {
     fileSize: Math.min(config.upload.maxFileSize, 5 * 1024 * 1024),
     files: 5,
-    fields: 19,
+    fields: 21, // los datos del comprobante, con serie y número
     fieldSize: 40000,
   },
   fileFilter: (_req, file, callback) => {
@@ -35,7 +36,11 @@ router.get('/', listInvoices);
 router.get('/report', invoiceReport);
 router.get('/export', exportInvoices);
 router.post('/', requireModule('invoices', 'create'), uploadLimiter, uploadAttachments, createInvoice);
-router.get('/defaults', requireModule('invoices', 'create'), getInvoiceDefaults);
+// Leer con IA los datos del comprobante (no guarda nada): hasta 5 fotos o PDF
+// del mismo comprobante. Límite propio para no gastar el de guardar facturas.
+router.post('/extract', requireModule('invoices', 'create'), invoiceAiReadLimiter, invoiceReadUpload(0), extractInvoiceData);
+// El formulario lo pide al registrar y al editar.
+router.get('/defaults', requireModule('invoices', ['create', 'edit']), getInvoiceDefaults);
 router.get('/:id', getInvoice);
 router.put('/:id', requireModule('invoices', 'edit'), uploadLimiter, uploadAttachments, updateInvoice);
 router.delete('/:id', requireModule('invoices', 'delete'), deleteInvoice);

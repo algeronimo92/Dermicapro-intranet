@@ -15,6 +15,7 @@ import rolesRoutes from './roles.routes';
 import settingsRoutes from './settings.routes';
 import mailSettingsRoutes from './mailSettings.routes';
 import integrationsRoutes from './integrations.routes';
+import integrationSettingsRoutes from './integrationSettings.routes';
 import publicRoutes from './public.routes';
 import inventoryRoutes from './inventory.routes';
 import dbPrivilegesRoutes from './dbPrivileges.routes';
@@ -43,6 +44,7 @@ router.use('/analytics', analyticsRoutes);
 router.use('/roles', rolesRoutes);
 // Antes de /settings: si no, su authenticate correría también para /settings/email.
 router.use('/settings/email', mailSettingsRoutes);
+router.use('/settings/integrations', integrationSettingsRoutes);
 router.use('/settings', settingsRoutes);
 router.use('/integrations', integrationsRoutes);
 router.use('/inventory', inventoryRoutes);

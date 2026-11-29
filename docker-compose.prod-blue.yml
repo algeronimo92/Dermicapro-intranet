@@ -16,7 +16,12 @@ services:
       NODE_ENV: production
       PORT: 5000
       DATABASE_URL: ${DATABASE_URL}
-      JWT_SECRET: ${JWT_SECRET:-your-super-secret-jwt-key-change-in-production}
+      # Obligatorio: sin él el despliegue se detiene aquí (antes de mover el
+      # tráfico) en vez de firmar sesiones con una cadena pública. Si el .env del
+      # servidor nunca lo tuvo, poner el valor que se venía usando: cambiarlo
+      # cierra todas las sesiones y, sin SETTINGS_ENCRYPTION_KEY, deja ilegibles
+      # la clave de Gemini y la del correo guardadas (ver DOCKER-README.md).
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET en el .env del servidor}
       CORS_ORIGIN: ${CORS_ORIGIN:-https://dermicapro.app}
       # Protege GET /metrics; el mismo valor lo lee Prometheus.
       METRICS_TOKEN: ${METRICS_TOKEN:-}
@@ -32,6 +37,34 @@ services:
       METRICS_AGED_COMMISSION_DAYS: ${METRICS_AGED_COMMISSION_DAYS:-7}
       METRICS_OVER_PACKAGE_WINDOW_HOURS: ${METRICS_OVER_PACKAGE_WINDOW_HOURS:-24}
       METRICS_BUSINESS_INTERVAL_MS: ${METRICS_BUSINESS_INTERVAL_MS:-60000}
+      # Lo de abajo tiene que ser igual que en docker-compose.prod.yml: producción
+      # se despliega con este archivo, y el contenedor sólo ve lo que se declara
+      # aquí. Antes faltaba, así que el correo usaba los valores por defecto y la
+      # clave de cifrado no llegaba nunca (lo comprueba composeEnv.test.ts).
+      # Correos (recuperar contraseña) con la cuenta de Hostinger. Sin SMTP_HOST
+      # el enlace no se envía (queda el error en los logs).
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURE: ${SMTP_SECURE:-true}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-DermicaPro <no-reply@dermicapro.com>}
+      # Dirección pública del frontend: con ella se arma el enlace de
+      # «¿Olvidaste tu contraseña?». Vacía, el enlace apunta a localhost.
+      APP_URL: ${APP_URL:-}
+      # Cifra lo que el admin guarda en la base: la clave de Gemini (lectura de
+      # facturas), la contraseña SMTP y el token del correo conectado. Vacía, se
+      # deriva de JWT_SECRET. Fijarla ANTES de guardar esos secretos: si cambia
+      # después, hay que volver a escribirlos en Configuración.
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
+      # "Conectar con Google / Microsoft / Zoho" (opcional).
+      MAIL_OAUTH_REDIRECT_URI: ${MAIL_OAUTH_REDIRECT_URI:-}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      MICROSOFT_OAUTH_CLIENT_ID: ${MICROSOFT_OAUTH_CLIENT_ID:-}
+      MICROSOFT_OAUTH_CLIENT_SECRET: ${MICROSOFT_OAUTH_CLIENT_SECRET:-}
+      ZOHO_OAUTH_CLIENT_ID: ${ZOHO_OAUTH_CLIENT_ID:-}
+      ZOHO_OAUTH_CLIENT_SECRET: ${ZOHO_OAUTH_CLIENT_SECRET:-}
     volumes:
       - backend_uploads:/app/uploads
     healthcheck:

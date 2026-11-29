@@ -89,31 +89,35 @@ model User {
   updatedAt          DateTime  @updatedAt @map("updated_at")
 
   // Relations
-  role                       Role?                 @relation(fields: [roleId], references: [id])
-  patientsCreated            Patient[]             @relation("PatientCreatedBy")
-  patientPasswordsSet        Patient[]             @relation("PatientPasswordSetByStaff")
-  ordersCreated              ServiceInstance[]     @relation("OrderCreatedBy")
-  ordersConcluded            ServiceInstance[]     @relation("OrderConcludedBy")
-  appointmentsCreated        Appointment[]         @relation("AppointmentCreatedBy")
-  appointmentsAttended       Appointment[]         @relation("AppointmentAttendedBy")
+  role                       Role?                    @relation(fields: [roleId], references: [id])
+  patientsCreated            Patient[]                @relation("PatientCreatedBy")
+  patientPasswordsSet        Patient[]                @relation("PatientPasswordSetByStaff")
+  ordersCreated              ServiceInstance[]        @relation("OrderCreatedBy")
+  ordersConcluded            ServiceInstance[]        @relation("OrderConcludedBy")
+  appointmentsCreated        Appointment[]            @relation("AppointmentCreatedBy")
+  appointmentsAttended       Appointment[]            @relation("AppointmentAttendedBy")
   patientRecords             PatientRecord[]
-  commissions                Commission[]          @relation("SalesPersonCommissions")
-  commissionsApproved        Commission[]          @relation("CommissionApprovals")
-  commissionsPaid            Commission[]          @relation("CommissionPayments")
+  commissions                Commission[]             @relation("SalesPersonCommissions")
+  commissionsApproved        Commission[]             @relation("CommissionApprovals")
+  commissionsPaid            Commission[]             @relation("CommissionPayments")
   invoicesRegistered         RegisteredInvoice[]
-  paymentOrdersCreated       PaymentOrder[]        @relation("PaymentOrderCreatedBy")
-  paymentOrdersCancelled     PaymentOrder[]        @relation("PaymentOrderCancelledBy")
-  paymentsCreated            Payment[]             @relation("PaymentCreatedBy")
-  paymentsVoided             Payment[]             @relation("PaymentVoidedBy")
-  appointmentServicesDeleted Session[]             @relation("AppointmentSessionDeletedBy")
-  appointmentNotesCreated    AppointmentNote[]     @relation("AppointmentNoteCreatedBy")
-  appointmentAttendeesAs     AppointmentAttendee[] @relation("AttendeeUser")
-  appointmentAttendeesAdded  AppointmentAttendee[] @relation("AttendeeAddedBy")
-  productsCreated            Product[]             @relation("ProductCreatedBy")
-  inventoryMovements         InventoryMovement[]   @relation("InventoryMovementCreatedBy")
-  purchasesCreated           Purchase[]            @relation("PurchaseCreatedBy")
-  supplierReturnsCreated     SupplierReturn[]      @relation("SupplierReturnCreatedBy")
-  stockCountsCreated         StockCount[]          @relation("StockCountCreatedBy")
+  paymentOrdersCreated       PaymentOrder[]           @relation("PaymentOrderCreatedBy")
+  paymentOrdersCancelled     PaymentOrder[]           @relation("PaymentOrderCancelledBy")
+  paymentsCreated            Payment[]                @relation("PaymentCreatedBy")
+  paymentsVoided             Payment[]                @relation("PaymentVoidedBy")
+  appointmentServicesDeleted Session[]                @relation("AppointmentSessionDeletedBy")
+  appointmentNotesCreated    AppointmentNote[]        @relation("AppointmentNoteCreatedBy")
+  appointmentAttendeesAs     AppointmentAttendee[]    @relation("AttendeeUser")
+  appointmentAttendeesAdded  AppointmentAttendee[]    @relation("AttendeeAddedBy")
+  productsCreated            Product[]                @relation("ProductCreatedBy")
+  inventoryMovements         InventoryMovement[]      @relation("InventoryMovementCreatedBy")
+  purchasesCreated           Purchase[]               @relation("PurchaseCreatedBy")
+  supplierReturnsCreated     SupplierReturn[]         @relation("SupplierReturnCreatedBy")
+  stockCountsCreated         StockCount[]             @relation("StockCountCreatedBy")
+  stockCountDraft            StockCountDraft?
+  productChanges             ProductChange[]          @relation("ProductChangeBy")
+  supplierReturnFollowups    SupplierReturnFollowup[] @relation("SupplierReturnFollowupBy")
+  productInvoiceAliases      ProductInvoiceAlias[]    @relation("ProductInvoiceAliasBy")
   passwordResetTokens        PasswordResetToken[]
 
   @@index([roleId], map: "users_role_id_idx")
@@ -576,6 +580,25 @@ model MailSettings {
   @@map("mail_settings")
 }
 
+// Integraciones con servicios externos (Configuración -> Integraciones). Sólo
+// admin y el servidor: sin GRANTs a los roles app_*. La clave va cifrada
+// (utils/secretCipher.ts) y nunca vuelve al navegador.
+model IntegrationSetting {
+  key              String    @id // 'invoice_ai': leer facturas de compras con IA
+  provider         String // 'gemini'
+  apiKeyEnc        String    @map("api_key_enc")
+  model            String
+  enabled          Boolean   @default(true)
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  updatedById      String?   @map("updated_by_id")
+  // Último fallo al leer una factura (para que el admin lo vea en Integraciones).
+  lastErrorAt      DateTime? @map("last_error_at")
+  lastErrorMessage String?   @map("last_error_message")
+  lastSuccessAt    DateTime? @map("last_success_at")
+
+  @@map("integration_settings")
+}
+
 model SystemSetting {
   key         String   @id
   value       String
@@ -597,6 +620,17 @@ enum ProductCategory {
   moisturizer // Hidratación / reparación
   accessory // Accesorios (mentoneras, fajas...)
   other
+  // Insumos de clínica
+  disposable // Descartables (guantes, jeringas, gasas...)
+  injectable // Inyectables y viales
+  disinfection // Limpieza y desinfección
+}
+
+// De venta al paciente o insumo que la clínica consume en cabina. Los dos se
+// controlan igual (compras, devoluciones, conteos); sólo cambia la categoría.
+enum ProductKind {
+  retail // Producto de venta
+  supply // Insumo de clínica
 }
 
 enum InventoryMovementType {
@@ -619,6 +653,22 @@ enum InventoryMovementReason {
   supplier_return // Devolución al proveedor
 }
 
+// Por qué una parte del faltante de un conteo fue una baja y no uso normal.
+enum StockLossReason {
+  damaged // Roto o dañado
+  expired // Vencido (sin devolución al proveedor)
+  gift // Regalo o muestra
+  purchase_error // Error al registrar una compra (entró de más)
+  other // Otro (la nota explica)
+}
+
+// Respuesta del proveedor a una devolución.
+enum SupplierReturnOutcome {
+  replaced // Repuso la mercadería
+  credit_note // Dio nota de crédito
+  rejected // No la reconoció / sin respuesta
+}
+
 // Por qué se devuelve un producto al proveedor.
 enum SupplierReturnReason {
   expired // Vencido o por vencer
@@ -635,12 +685,14 @@ model Product {
   id           String          @id @default(uuid())
   name         String
   brand        String?
+  kind         ProductKind     @default(retail)
   category     ProductCategory @default(other)
   presentation String? // ej. "50 ml", "40 g", "Talla M"
-  salePrice    Decimal         @map("sale_price") @db.Decimal(10, 2)
+  // Opcional: el inventario sólo controla stock (los insumos no se venden).
+  salePrice    Decimal?        @map("sale_price") @db.Decimal(10, 2)
   stock        Int             @default(0)
   minStock     Int             @default(0) @map("min_stock") // alerta: stock <= minStock
-  targetStock  Int?            @map("target_stock") // la lista de compras sugiere reponer hasta aquí
+  targetStock  Int?            @map("target_stock") // referencia de hasta cuánto reponer
   photoUrl     String?         @map("photo_url")
   barcode      String?         @unique
   isActive     Boolean         @default(true) @map("is_active")
@@ -648,11 +700,13 @@ model Product {
   createdAt    DateTime        @default(now()) @map("created_at")
   updatedAt    DateTime        @updatedAt @map("updated_at")
 
-  createdBy           User                 @relation("ProductCreatedBy", fields: [createdById], references: [id])
+  createdBy           User                  @relation("ProductCreatedBy", fields: [createdById], references: [id])
   movements           InventoryMovement[]
   purchaseItems       PurchaseItem[]
   supplierReturnItems SupplierReturnItem[]
   stockCountItems     StockCountItem[]
+  changes             ProductChange[]
+  invoiceAliases      ProductInvoiceAlias[]
 
   @@index([isActive, name], map: "products_active_name_idx")
   @@index([createdById], map: "products_created_by_id_idx")
@@ -684,6 +738,7 @@ model InventoryMovement {
   stockCountItem     StockCountItem?     @relation(fields: [stockCountItemId], references: [id])
 
   @@index([productId, createdAt(sort: Desc)], map: "inventory_movements_product_created_at_idx")
+  @@index([createdAt(sort: Desc), id(sort: Desc)], map: "inventory_movements_created_at_idx")
   @@index([createdById], map: "inventory_movements_created_by_id_idx")
   @@index([purchaseItemId])
   @@index([supplierReturnItemId])
@@ -702,10 +757,15 @@ model Purchase {
   createdById  String   @map("created_by_id")
   createdAt    DateTime @default(now()) @map("created_at")
 
+  // Identificador que manda la pantalla al registrar: un reintento (se cortó la
+  // señal justo al guardar) devuelve la misma compra en vez de duplicarla.
+  clientRequestId String? @map("client_request_id")
+
   invoice   RegisteredInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   createdBy User               @relation("PurchaseCreatedBy", fields: [createdById], references: [id])
   items     PurchaseItem[]
 
+  @@unique([createdById, clientRequestId], map: "purchases_client_request_key")
   @@index([purchaseDate(sort: Desc), createdAt(sort: Desc)])
   @@index([createdById])
   @@map("purchases")
@@ -737,19 +797,26 @@ model SupplierReturn {
   createdById  String               @map("created_by_id")
   createdAt    DateTime             @default(now()) @map("created_at")
 
-  createdBy User                 @relation("SupplierReturnCreatedBy", fields: [createdById], references: [id])
-  items     SupplierReturnItem[]
+  clientRequestId String? @map("client_request_id")
 
+  createdBy User                     @relation("SupplierReturnCreatedBy", fields: [createdById], references: [id])
+  items     SupplierReturnItem[]
+  followups SupplierReturnFollowup[]
+
+  @@unique([createdById, clientRequestId], map: "supplier_returns_client_request_key")
   @@index([returnDate(sort: Desc), createdAt(sort: Desc)])
   @@index([createdById])
   @@map("supplier_returns")
 }
 
 model SupplierReturnItem {
-  id        String @id @default(uuid())
-  returnId  String @map("return_id")
-  productId String @map("product_id")
+  id        String                @id @default(uuid())
+  returnId  String                @map("return_id")
+  productId String                @map("product_id")
   quantity  Int
+  // Por qué se devuelve este producto. Vacío en devoluciones antiguas: vale
+  // el motivo general de la devolución.
+  reason    SupplierReturnReason?
 
   supplierReturn SupplierReturn      @relation(fields: [returnId], references: [id], onDelete: Cascade)
   product        Product             @relation(fields: [productId], references: [id])
@@ -769,20 +836,47 @@ model StockCount {
   createdById String   @map("created_by_id")
   createdAt   DateTime @default(now()) @map("created_at")
 
+  clientRequestId String? @map("client_request_id")
+
   createdBy User             @relation("StockCountCreatedBy", fields: [createdById], references: [id])
   items     StockCountItem[]
 
+  @@unique([createdById, clientRequestId], map: "stock_counts_client_request_key")
   @@index([createdAt(sort: Desc)])
   @@index([createdById])
   @@map("stock_counts")
 }
 
+// Conteo en curso de una persona (a lo más uno). Guarda el avance para
+// retomarlo si se cierra la sesión o cambia de equipo; al registrar el conteo
+// se borra. No toca el stock.
+model StockCountDraft {
+  id        String   @id @default(uuid())
+  userId    String   @unique @map("user_id")
+  // { [productId]: { counted, expected } }: lo contado y el stock del sistema
+  // que la persona vio al contarlo (si luego cambia, esa fila se recuenta).
+  items     Json     @default("{}")
+  note      String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("stock_count_drafts")
+}
+
 model StockCountItem {
-  id            String @id @default(uuid())
-  countId       String @map("count_id")
-  productId     String @map("product_id")
-  expectedStock Int    @map("expected_stock") // lo que decía el sistema al contar
-  countedStock  Int    @map("counted_stock") // lo que se contó
+  id            String           @id @default(uuid())
+  countId       String           @map("count_id")
+  productId     String           @map("product_id")
+  expectedStock Int              @map("expected_stock") // lo que decía el sistema al contar
+  countedStock  Int              @map("counted_stock") // lo que se contó
+  // Parte del faltante que fue una baja con motivo (roto, vencido, regalo...).
+  // Opcional: sin esto, todo faltante es uso normal. No mueve stock aparte: el
+  // ajuste del conteo ya bajó todo el faltante; esto sólo explica una parte.
+  lossQuantity  Int?             @map("loss_quantity")
+  lossReason    StockLossReason? @map("loss_reason")
+  lossNote      String?          @map("loss_note")
 
   stockCount StockCount          @relation(fields: [countId], references: [id], onDelete: Cascade)
   product    Product             @relation(fields: [productId], references: [id])
@@ -795,3 +889,59 @@ model StockCountItem {
 
 // ==========================================
 // SISTEMA DE SUSCRIPCIONES (Stripe)
+
+// Historial de cambios de la ficha de un producto (mínimo, objetivo, precio,
+// activo, nombre...). Sólo se inserta; el stock no está aquí (tiene su propio
+// historial de movimientos).
+model ProductChange {
+  id          String   @id @default(uuid())
+  productId   String   @map("product_id")
+  field       String
+  oldValue    String?  @map("old_value")
+  newValue    String?  @map("new_value")
+  changedById String   @map("changed_by_id")
+  changedAt   DateTime @default(now()) @map("changed_at")
+
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  changedBy User    @relation("ProductChangeBy", fields: [changedById], references: [id])
+
+  @@index([productId, changedAt(sort: Desc)])
+  @@map("product_changes")
+}
+
+// Qué respondió el proveedor a una devolución. Sólo se inserta; la última
+// manda. Sin registros, la devolución está pendiente.
+model SupplierReturnFollowup {
+  id           String                @id @default(uuid())
+  returnId     String                @map("return_id")
+  outcome      SupplierReturnOutcome
+  followupDate DateTime              @map("followup_date") @db.Date
+  note         String?
+  createdById  String                @map("created_by_id")
+  createdAt    DateTime              @default(now()) @map("created_at")
+
+  supplierReturn SupplierReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  createdBy      User           @relation("SupplierReturnFollowupBy", fields: [createdById], references: [id])
+
+  @@index([returnId, createdAt(sort: Desc)])
+  @@map("supplier_return_followups")
+}
+
+// Cómo escribe un proveedor un producto en su factura ("PROT SOL FPS50 50ML")
+// y a qué producto del catálogo corresponde. Se aprende al registrar una
+// compra con líneas leídas de la factura; la próxima vez se propone solo.
+model ProductInvoiceAlias {
+  id             String   @id @default(uuid())
+  issuerRuc      String   @map("issuer_ruc")
+  descriptionKey String   @map("description_key")
+  productId      String   @map("product_id")
+  updatedById    String   @map("updated_by_id")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  updatedBy User    @relation("ProductInvoiceAliasBy", fields: [updatedById], references: [id])
+
+  @@unique([issuerRuc, descriptionKey])
+  @@index([productId])
+  @@map("product_invoice_aliases")
+}

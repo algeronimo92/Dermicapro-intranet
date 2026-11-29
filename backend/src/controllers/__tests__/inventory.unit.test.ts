@@ -8,6 +8,7 @@ jest.mock('../../config/database', () => ({ __esModule: true, default: {
   product: { create: jest.fn(), update: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn(), findUniqueOrThrow: jest.fn() },
   inventoryMovement: { create: jest.fn(), findMany: jest.fn(), count: jest.fn() },
   purchase: { findMany: jest.fn(), count: jest.fn() },
+  purchaseItem: { aggregate: jest.fn() },
   $transaction: jest.fn(),
 } }));
 
@@ -70,7 +71,7 @@ describe('createProduct', () => {
     ['stock inicial', { initialStock: 4 }],
     ['stock', { stock: 4 }],
     ['factura', { invoiceId: 'inv-1' }],
-  ])('rechaza %s: el stock entra por compras o conteos', async (_label, extra) => {
+  ])('rechaza %s: el stock entra por compras', async (_label, extra) => {
     const res = response();
     await createProduct(request({ ...product, ...extra }, { purchase: true }), res);
     expect(res.status).toHaveBeenCalledWith(400);
@@ -82,9 +83,39 @@ describe('createProduct', () => {
     await createProduct(request({ ...product, minStock: 5, targetStock: 3 }), res);
     expect(res.status).toHaveBeenCalledWith(400);
   });
+
+  it('un insumo de clínica se crea sin precio de venta', async () => {
+    const res = response();
+    await createProduct(request({ name: 'Guantes de nitrilo', kind: 'supply', category: 'disposable' }), res);
+    expect(res.status).toHaveBeenCalledWith(201);
+    const { data } = db.product.create.mock.calls[0][0];
+    expect(data).toMatchObject({ kind: 'supply', category: 'disposable', stock: 0 });
+    expect(data.salePrice).toBeUndefined();
+  });
+
+  it.each([
+    ['insumo con categoría de venta', { kind: 'supply', category: 'serum' }],
+    ['producto de venta con categoría de insumo', { kind: 'retail', category: 'injectable' }],
+    ['tipo desconocido', { kind: 'otro' }],
+  ])('rechaza %s', async (_label, extra) => {
+    const res = response();
+    await createProduct(request({ ...product, ...extra }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(db.product.create).not.toHaveBeenCalled();
+  });
 });
 
+// updateProduct y updateStockAlerts bloquean la fila y dejan el historial de
+// cambios dentro de la transacción.
+function mockProductChanges() {
+  const client = prisma as unknown as Record<string, unknown> & { product: Record<string, unknown> };
+  client.$queryRaw = jest.fn().mockResolvedValue([]);
+  client.product.findMany = jest.fn().mockResolvedValue([]);
+  client.productChange = { createMany: jest.fn().mockResolvedValue({ count: 0 }) };
+}
+
 describe('updateProduct', () => {
+  beforeEach(mockProductChanges);
   it('no permite editar el stock a mano', async () => {
     const res = response();
     await updateProduct(request({ stock: 10 }, {}, { id: 'p1' }), res);
@@ -101,8 +132,13 @@ describe('updateProduct', () => {
 });
 
 describe('updateStockAlerts', () => {
+  beforeEach(mockProductChanges);
   it('guarda mínimo y objetivo de varios productos en una transacción', async () => {
     db.product.updateMany.mockResolvedValue({ count: 1 });
+    db.product.findMany.mockResolvedValue([
+      { id: 'p1', minStock: 1, targetStock: null },
+      { id: 'p2', minStock: 1, targetStock: 5 },
+    ]);
     const res = response();
     await updateStockAlerts(request({ rows: [
       { productId: 'p1', minStock: 2, targetStock: 10 },

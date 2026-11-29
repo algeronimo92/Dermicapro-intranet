@@ -12,6 +12,7 @@ import {
   type StockAlertRow,
 } from '../../services/inventory.service';
 import { notifyInventoryChanged } from '../../services/notifications.service';
+import { matchesProductQuery } from '../../utils/productSearch';
 
 type Col = 'min' | 'target';
 interface Draft { min: string; target: string }
@@ -58,14 +59,12 @@ export function StockAlertsPage() {
   const errorCount = changes.filter(c => c.error).length;
   const lowCount = products.filter(isLowStock).length;
 
-  const visible = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return products.filter(p => {
-      if (category && p.category !== category) return false;
-      if (onlyLow && !isLowStock(p)) return false;
-      return !q || [p.name, p.brand, p.presentation, p.barcode].some(v => v?.toLowerCase().includes(q));
-    });
-  }, [products, search, category, onlyLow]);
+  // Sin tildes y con varias palabras: «crema avene» encuentra «Crema … · Avène».
+  const visible = useMemo(() => products.filter(p => {
+    if (category && p.category !== category) return false;
+    if (onlyLow && !isLowStock(p)) return false;
+    return matchesProductQuery(p, search);
+  }), [products, search, category, onlyLow]);
 
   const draftOf = (p: Product): Draft => drafts[p.id] ?? {
     min: String(p.minStock),
@@ -117,7 +116,7 @@ export function StockAlertsPage() {
     >
       <div className="bulk-toolbar">
         <input
-          type="text" value={search} onChange={(e) => setSearch(e.target.value)}
+          type="search" value={search} onChange={(e) => setSearch(e.target.value)}
           placeholder="Buscar producto…" className="filter-select-modern bulk-toolbar__search" aria-label="Buscar producto"
         />
         <Select

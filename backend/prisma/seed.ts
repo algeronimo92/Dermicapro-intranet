@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, ProductCategory, ProductKind } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import bcrypt from "bcrypt";
 
@@ -1220,7 +1220,139 @@ async function main() {
     `${groupedServices.length} services created (${rawServiceTemplates.length} packages)`
   );
 
+  await seedInventoryDemo();
+
   console.log("Seed completed!");
+}
+
+// ── Inventario de demostración ──────────────────────────────────────────────
+// Productos de venta e insumos con su mínimo y su objetivo, para que quien
+// levanta un entorno de prueba o capacita al personal no vea el inventario
+// vacío. Se cargan como se cargará el real (GUIA_INVENTARIO.md): fichas en
+// stock 0, una compra «Carga inicial» con lo que hay y el primer conteo el mismo
+// día, con algunas diferencias para que la Lista de compras tenga qué mostrar.
+//
+// Compras y conteos no se editan ni se borran, así que esto sólo corre:
+//   - fuera de producción (NODE_ENV distinto de production),
+//   - si no hay ningún producto (una base con productos reales nunca se toca),
+//   - y si no se pidió lo contrario con SEED_INVENTORY_DEMO=0.
+// Los productos llevan código DEMO-xxx para reconocerlos.
+
+interface DemoProduct {
+  code: string;
+  name: string;
+  brand: string | null;
+  kind: ProductKind;
+  category: ProductCategory;
+  presentation: string;
+  salePrice: number | null;
+  minStock: number;
+  targetStock: number | null;
+  /** Lo que «había en el estante» al cargar. */
+  loaded: number;
+  /** Lo que se encontró en el primer conteo (menor o igual a lo cargado). */
+  counted: number;
+}
+
+const DEMO_PRODUCTS: DemoProduct[] = [
+  // Productos de venta
+  { code: "DEMO-001", name: "Protector solar FPS 50+ toque seco", brand: "ISDIN", kind: "retail", category: "sunscreen", presentation: "50 ml", salePrice: 89, minStock: 4, targetStock: 12, loaded: 10, counted: 9 },
+  { code: "DEMO-002", name: "Protector solar con color", brand: "La Roche-Posay", kind: "retail", category: "sunscreen", presentation: "50 ml", salePrice: 95, minStock: 3, targetStock: 8, loaded: 4, counted: 3 },
+  { code: "DEMO-003", name: "Fusion Water Magic FPS 50", brand: "ISDIN", kind: "retail", category: "sunscreen", presentation: "40 ml", salePrice: 99, minStock: 3, targetStock: 10, loaded: 7, counted: 7 },
+  { code: "DEMO-004", name: "Sérum ácido hialurónico", brand: "The Ordinary", kind: "retail", category: "serum", presentation: "30 ml", salePrice: 65, minStock: 2, targetStock: 6, loaded: 5, counted: 5 },
+  { code: "DEMO-005", name: "Sérum vitamina C 15%", brand: "SkinCeuticals", kind: "retail", category: "serum", presentation: "30 ml", salePrice: 420, minStock: 1, targetStock: 3, loaded: 2, counted: 1 },
+  { code: "DEMO-006", name: "Niacinamida 10% + zinc", brand: "The Ordinary", kind: "retail", category: "serum", presentation: "30 ml", salePrice: 55, minStock: 2, targetStock: 6, loaded: 6, counted: 6 },
+  { code: "DEMO-007", name: "Gel limpiador espumoso", brand: "CeraVe", kind: "retail", category: "cleanser", presentation: "236 ml", salePrice: 72, minStock: 3, targetStock: 8, loaded: 6, counted: 6 },
+  { code: "DEMO-008", name: "Agua micelar", brand: "Bioderma", kind: "retail", category: "cleanser", presentation: "250 ml", salePrice: 68, minStock: 2, targetStock: 6, loaded: 2, counted: 2 },
+  { code: "DEMO-009", name: "Crema hidratante", brand: "CeraVe", kind: "retail", category: "moisturizer", presentation: "340 g", salePrice: 85, minStock: 2, targetStock: 6, loaded: 5, counted: 4 },
+  { code: "DEMO-010", name: "Cicaplast Baume B5", brand: "La Roche-Posay", kind: "retail", category: "moisturizer", presentation: "40 ml", salePrice: 59, minStock: 3, targetStock: 8, loaded: 8, counted: 8 },
+  { code: "DEMO-011", name: "Mentonera post lipo papada", brand: null, kind: "retail", category: "accessory", presentation: "Talla única", salePrice: 45, minStock: 2, targetStock: 5, loaded: 3, counted: 3 },
+  { code: "DEMO-012", name: "Faja post operatoria", brand: null, kind: "retail", category: "accessory", presentation: "Talla M", salePrice: 180, minStock: 1, targetStock: 3, loaded: 2, counted: 2 },
+  // Insumos de clínica
+  { code: "DEMO-101", name: "Guantes de nitrilo talla M", brand: null, kind: "supply", category: "disposable", presentation: "Caja x100", salePrice: null, minStock: 3, targetStock: 10, loaded: 8, counted: 6 },
+  { code: "DEMO-102", name: "Guantes de nitrilo talla S", brand: null, kind: "supply", category: "disposable", presentation: "Caja x100", salePrice: null, minStock: 2, targetStock: 6, loaded: 4, counted: 4 },
+  { code: "DEMO-103", name: "Jeringa 1 ml con aguja 30G", brand: null, kind: "supply", category: "disposable", presentation: "Unidad", salePrice: null, minStock: 50, targetStock: 200, loaded: 120, counted: 96 },
+  { code: "DEMO-104", name: "Gasas estériles 10x10", brand: null, kind: "supply", category: "disposable", presentation: "Paquete x10", salePrice: null, minStock: 10, targetStock: 40, loaded: 18, counted: 11 },
+  { code: "DEMO-105", name: "Algodón", brand: null, kind: "supply", category: "disposable", presentation: "Rollo 500 g", salePrice: null, minStock: 2, targetStock: 5, loaded: 3, counted: 3 },
+  { code: "DEMO-106", name: "Mascarillas descartables", brand: null, kind: "supply", category: "disposable", presentation: "Caja x50", salePrice: null, minStock: 2, targetStock: 6, loaded: 5, counted: 4 },
+  { code: "DEMO-201", name: "Ácido hialurónico 1 ml", brand: "Juvederm", kind: "supply", category: "injectable", presentation: "Jeringa 1 ml", salePrice: null, minStock: 2, targetStock: 6, loaded: 4, counted: 4 },
+  { code: "DEMO-202", name: "Toxina botulínica 100 U", brand: "Botox", kind: "supply", category: "injectable", presentation: "Vial", salePrice: null, minStock: 1, targetStock: 4, loaded: 2, counted: 2 },
+  { code: "DEMO-203", name: "Lidocaína 2%", brand: null, kind: "supply", category: "injectable", presentation: "Frasco 20 ml", salePrice: null, minStock: 2, targetStock: 6, loaded: 3, counted: 2 },
+  { code: "DEMO-301", name: "Alcohol 70°", brand: null, kind: "supply", category: "disinfection", presentation: "1 litro", salePrice: null, minStock: 2, targetStock: 6, loaded: 4, counted: 4 },
+  { code: "DEMO-302", name: "Clorhexidina 2%", brand: null, kind: "supply", category: "disinfection", presentation: "500 ml", salePrice: null, minStock: 1, targetStock: 4, loaded: 3, counted: 3 },
+  { code: "DEMO-303", name: "Toallitas desinfectantes", brand: null, kind: "supply", category: "disinfection", presentation: "Paquete x80", salePrice: null, minStock: 2, targetStock: 6, loaded: 2, counted: 1 },
+];
+
+async function seedInventoryDemo() {
+  if (process.env.NODE_ENV === "production") {
+    console.log("Inventario de demostración: omitido (NODE_ENV=production)");
+    return;
+  }
+  if (process.env.SEED_INVENTORY_DEMO === "0") {
+    console.log("Inventario de demostración: omitido (SEED_INVENTORY_DEMO=0)");
+    return;
+  }
+  const existing = await prisma.product.count();
+  if (existing > 0) {
+    console.log(`Inventario de demostración: omitido (ya hay ${existing} producto(s))`);
+    return;
+  }
+  // El stock de demostración entra por los mismos servicios que usa la app: una
+  // compra y un conteo. Así cada unidad tiene su movimiento, como exige el
+  // inventario (Product.stock nunca se escribe a mano). Se importan aquí, después
+  // de las guardas, para que un problema con ellos no tumbe el resto del seed.
+  const { registerPurchase } = await import("../src/services/inventory/purchases.service");
+  const { registerStockCount } = await import("../src/services/inventory/stockCounts.service");
+  const { clinicDay } = await import("../src/services/inventory/stockFlow.service");
+
+  const user = await prisma.user.findUnique({ where: { email: "inventario@dermicapro.com" }, select: { id: true } });
+  if (!user) throw new Error("Falta el usuario de inventario para el inventario de demostración");
+
+  for (const p of DEMO_PRODUCTS) {
+    if (p.counted > p.loaded) throw new Error(`${p.code}: un conteo no puede encontrar más de lo cargado`);
+  }
+
+  const today = clinicDay(new Date());
+  // Todo o nada: si algo falla no quedan fichas sin su carga inicial.
+  await prisma.$transaction(async (tx) => {
+    const created = [];
+    for (const p of DEMO_PRODUCTS) {
+      created.push(await tx.product.create({
+        data: {
+          name: p.name,
+          brand: p.brand,
+          kind: p.kind,
+          category: p.category,
+          presentation: p.presentation,
+          salePrice: p.salePrice,
+          minStock: p.minStock,
+          targetStock: p.targetStock,
+          barcode: p.code,
+          createdById: user.id,
+        },
+        select: { id: true },
+      }));
+    }
+
+    await registerPurchase(tx, {
+      purchaseDate: new Date(`${today}T00:00:00.000Z`),
+      invoiceId: null,
+      note: "Carga inicial (datos de demostración)",
+      items: created.map((product, i) => ({ productId: product.id, quantity: DEMO_PRODUCTS[i].loaded })),
+    }, user.id);
+
+    await registerStockCount(tx, {
+      note: "Primer conteo (datos de demostración)",
+      items: created.map((product, i) => ({
+        productId: product.id,
+        expectedStock: DEMO_PRODUCTS[i].loaded,
+        countedStock: DEMO_PRODUCTS[i].counted,
+      })),
+    }, user.id);
+  }, { timeout: 30_000 });
+
+  const alerts = DEMO_PRODUCTS.filter(p => p.counted <= p.minStock).length;
+  console.log(`Inventario de demostración: ${DEMO_PRODUCTS.length} productos, compra «Carga inicial» y primer conteo (${alerts} en alerta de stock)`);
 }
 
 main()

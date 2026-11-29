@@ -24,6 +24,9 @@
 12. [Autenticación y Autorización](#12-autenticación-y-autorización)
 13. [Flujos de Trabajo Completos](#13-flujos-de-trabajo-completos)
 14. [Validaciones y Restricciones](#14-validaciones-y-restricciones)
+15. [Análisis de Inconsistencias y Áreas de Mejora](#15-análisis-de-inconsistencias-y-áreas-de-mejora)
+16. [Resumen Ejecutivo](#16-resumen-ejecutivo)
+17. [Inventario](#inventario)
 
 ---
 
@@ -1420,6 +1423,138 @@ enum PaymentType {
 4. Cálculo de saldos
 5. Reportes de ventas
 6. Notificaciones y recordatorios
+
+---
+
+## Inventario
+
+**Última actualización:** 29 de noviembre de 2026. Fuentes: decisiones de la
+dueña, `backend/src/services/inventory/`, `backend/src/constants/modules.ts` y
+`backend/prisma/schema.prisma`. Guía para el personal: [GUIA_INVENTARIO.md](GUIA_INVENTARIO.md).
+
+### Decisiones de la dueña
+
+1. **Sólo control de stock.** No hay venta de productos (vendrá después). Los
+   productos tienen precio de venta opcional sólo como referencia.
+2. **Sin lote ni fecha de vencimiento** por producto.
+3. **Devoluciones sólo al proveedor**, con motivo (por producto).
+4. **Productos de venta e insumos de clínica**, cada tipo con sus categorías. La
+   factura de una compra es siempre de categoría «Productos» (también cuando lo
+   que llegó son insumos).
+5. **Conteo de todo:** cada conteo incluye todos los productos activos; el avance
+   es un borrador de cada persona; **no se puede contar más** de lo que dice el
+   sistema (lo que entra va por Compras); al contar se ve el conteo anterior.
+6. **Lista de compras sin cantidad sugerida:** muestra el ritmo de gasto semanal,
+   que sale de la diferencia entre conteos.
+7. **El stock nunca se edita a mano:** sólo cambia con compras, devoluciones al
+   proveedor y conteos. Compras, devoluciones y conteos **no se editan ni se
+   borran**. Cada pestaña mantiene su trabajo (la lista de compras no registra
+   compras, el conteo no registra entradas).
+8. **Lectura de facturas con IA (Google Gemini):** la clave la guarda el admin en
+   Configuración → Integraciones; se envía la foto o el PDF con instrucciones y
+   un esquema de respuesta; el servidor normaliza lo leído; la persona revisa
+   antes de guardar; en Registrar compra las líneas leídas se proponen y la
+   persona confirma cada una.
+9. **Personal no técnico, muchas veces en celular:** botones grandes, textos sin
+   jerga, nada que dependa de saber SQL.
+10. **Sin «ya lo pedí» en la lista de compras. Sin costo por producto.** Sí listas
+    en Resumen (más salida, parados, se agotan seguido). Sí bajas con motivo
+    dentro del conteo, **opcionales**: por defecto todo faltante es uso normal.
+
+### Productos
+
+- Una ficha se crea sólo desde Registrar compra («Producto nuevo»), siempre con
+  stock 0: sus unidades entran con esa misma compra. La API rechaza
+  `initialStock`, `stock` e `invoiceId` al crear.
+- Cada ficha tiene tipo (`retail` de venta / `supply` insumo), categoría acorde
+  al tipo, presentación, foto, mínimo (`minStock`) y objetivo opcional
+  (`targetStock`).
+- **Alerta de stock:** `stock <= minStock`. El objetivo es sólo una referencia
+  de hasta cuánto reponer; nada calcula una cantidad a partir de él.
+- Cada cambio de la ficha (también mínimo, objetivo, foto y activo/inactivo)
+  queda en su historial de cambios con quién y cuándo.
+- Una ficha inactiva no entra en el conteo; su historial queda.
+
+### Movimientos
+
+- Todo cambio de stock deja un movimiento inmutable con tipo (entrada/salida),
+  motivo, cantidad y el stock que quedó. `Product.stock` sólo cambia junto con su
+  movimiento, en la misma transacción.
+- Motivos que se generan hoy: `purchase` (compra), `supplier_return`
+  (devolución al proveedor) y `adjustment` (ajuste por conteo). `initial`,
+  `sale`, `internal_use` y `loss` existen sólo por datos antiguos.
+
+### Compras
+
+- Una compra suma stock y deja una entrada ligada a cada línea. Máximo 200
+  líneas; cantidades enteras de 1 a 100 000, en **unidades** (si llegó una caja
+  de 100, se registran las unidades que se van a contar).
+- Puede ligar una factura de categoría Productos, de tipo Factura o Boleta, que
+  no esté ligada a otra compra. Una nota de crédito o débito no suma stock: si se
+  devolvió mercadería, va en Devoluciones.
+- Si la factura llega después, se liga una vez a la compra registrada sin ella;
+  un trigger de la base sólo deja llenar ese dato (`PURCHASE_IMMUTABLE`,
+  `PURCHASE_INVOICE_ALREADY_LINKED`). Una factura ligada no cambia de categoría
+  ni se elimina.
+- Reintentar el mismo envío (se cortó la señal al guardar) devuelve la compra ya
+  registrada en vez de duplicarla (`clientRequestId`). Igual en devoluciones y
+  conteos.
+
+### Devoluciones al proveedor
+
+- Motivo general obligatorio (vencido, dañado, producto equivocado, defectuoso,
+  otro; «otro» exige nota) y motivo por línea (el general si no se indica otro).
+- Resta stock sólo si alcanza. Se anota después qué respondió el proveedor
+  (repuso, nota de crédito, rechazó): la devolución queda «pendiente» hasta
+  entonces.
+
+### Conteos
+
+- Siempre de todos los productos activos; si falta alguno no se guarda.
+- Cada línea guarda lo que mostraba el sistema (`expectedStock`) y lo contado.
+  Contado mayor que el sistema se rechaza. Contado menor fija el stock en lo
+  contado con una salida de ajuste por la diferencia.
+- Si el stock de algún producto cambió mientras se contaba (entró una compra),
+  no se guarda nada: esas filas se vuelven a contar.
+- **Bajas con motivo, opcionales:** de lo que faltó, la persona puede indicar
+  cuántas unidades fueron baja (dañado, vencido, regalo, error de compra, otro;
+  «otro» con nota, hasta 200 caracteres). No mueve stock aparte: explica parte
+  del faltante y no cuenta como gasto.
+- **Baja inusual:** faltante sin contar la baja con motivo de 3 o más unidades
+  y (la mitad o más de lo esperado, o más del doble del promedio semanal cuando
+  lo hay). El admin recibe aviso de los conteos de los últimos 3 días con alguna.
+- El borrador es de cada persona (seguridad por fila en la base): lo autoguarda
+  la pantalla y se borra al registrar. Otras personas ven sólo un resumen de los
+  conteos en curso de hoy (nombre, cuántos lleva, hora).
+
+### Lista de compras y ritmo de gasto
+
+- Muestra los productos en alerta con stock, mínimo, objetivo y cuánto se gasta
+  por semana; nunca una cantidad sugerida.
+- El gasto de cada línea de conteo es su faltante menos la baja con motivo,
+  repartido por igual entre los días desde la línea anterior de ese producto (o
+  desde su primera compra). Se informa lo de los últimos 7 días y el promedio
+  semanal de las últimas 4 semanas. Sin conteos no hay ritmo que mostrar.
+
+### Quién puede qué
+
+- Inventario y Facturas no dependen del rol sino de los privilegios de
+  PostgreSQL que el admin da en Empleados → Privilegios. Cada acción (Ver
+  inventario, Crear producto, Editar producto y alertas, Ver historial de
+  cambios, Ver compras, Registrar compra, Ligar factura después, Ver
+  devoluciones, Registrar devolución, Ver conteos, Registrar conteo; y en
+  Facturas: ver, registrar, editar, eliminar) exige los pares tabla/privilegio
+  de `constants/modules.ts`, más los de ver el módulo.
+- Por defecto: el rol inventario maneja el stock, ventas y asistentes consultan,
+  contabilidad sólo lee facturas. El admin tiene todo.
+- Consecuencia conocida: editar producto, registrar compra, devolución y conteo
+  comparten el permiso de modificar productos.
+
+### Pendiente de decidir
+
+- **Hay más unidades en el estante y no llegó mercadería** (por ejemplo, un
+  conteo anterior se hizo de menos): hoy no se puede registrar el conteo con esa
+  fila y no hay procedimiento acordado. Lo define la dueña.
 
 ---
 

@@ -125,6 +125,28 @@ export const productPhotoLimiter = rateLimit({
   }
 });
 
+// Lecturas de facturas con IA (Gemini) — contador propio por usuario.
+// Leer no gasta el cupo de 30 subidas/hora: si lo gastara, una tarde de
+// facturas atrasadas dejaría a la persona sin poder guardar ni a mano.
+export const invoiceAiReadLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 60,
+  skip: () => process.env.NODE_ENV !== 'production',
+  keyGenerator: getUserKey,
+  validate: { keyGeneratorIpFallback: false },
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    const resetTime = (req as Request & { rateLimit?: { resetTime?: Date } }).rateLimit?.resetTime;
+    const minutes = resetTime ? Math.max(1, Math.ceil((resetTime.getTime() - Date.now()) / 60_000)) : 60;
+    res.status(429).json({
+      error: `Llegaste al límite de lecturas con IA por ahora: llena los datos a mano o vuelve a leer en unos ${minutes} minutos.`,
+      message: `Podrás volver a leer facturas con IA en unos ${minutes} minutos.`,
+      retryAfter: `${minutes} minutos`
+    });
+  }
+});
+
 // "¿Olvidaste tu contraseña?" — por IP. Cuenta también las peticiones que
 // responden 200 (que son todas), así nadie puede usarlo para mandar correos en masa.
 export const passwordResetLimiter = rateLimit({

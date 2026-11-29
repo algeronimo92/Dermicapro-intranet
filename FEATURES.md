@@ -213,6 +213,24 @@ Complete feature list for the DermicaPro clinic management system, organized by 
 
 ---
 
+## Inventory (stock control)
+
+Implemented. The module only controls stock: there are no product sales yet.
+Business rules: [REGLAS_DE_NEGOCIO.md](REGLAS_DE_NEGOCIO.md#inventario); staff
+guide (Spanish): [GUIA_INVENTARIO.md](GUIA_INVENTARIO.md).
+
+- ✅ Products for sale (dermocosmetics) and clinic supplies, each with its own categories
+- ✅ Product photo, minimum stock (alert) and target stock (restock reference)
+- ✅ Purchases from suppliers, optionally linked to a "Productos" invoice; the invoice can be linked later
+- ✅ Reading the invoice photo/PDF with Google Gemini (admin sets the key); the person always reviews before saving
+- ✅ Returns to the supplier with a reason per product, and the supplier's answer
+- ✅ Daily stock count of every active product, autosaved per person; a count can only confirm or lower stock, with optional write-off reasons
+- ✅ Immutable stock history: stock only changes through purchases, returns and counts
+- ✅ Stock alerts, shopping list with weekly usage (no suggested quantity), daily stock chart and summary lists
+- ✅ Access per action decided by database privileges (Empleados → Privilegios)
+
+---
+
 ## File Management
 
 ### Upload System
@@ -328,7 +346,8 @@ Complete feature list for the DermicaPro clinic management system, organized by 
 - 🔜 SMS reminders
 - 🔜 Export functionality (PDF/Excel)
 - 🔜 Advanced search
-- 🔜 Inventory management
+- ✅ Inventory (stock control) — see [Inventory](#inventory-stock-control)
+- 🔜 Product sales from inventory (inventory only tracks stock today)
 - 🔜 Payment gateway integration
 
 ### Low Priority
