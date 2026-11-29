@@ -323,6 +323,42 @@ infraestructura y sin que los datos salgan a un tercero. Lo que Sentry daría
 además: agrupación de errores repetidos, alertas por regresión y variables
 locales del stack. Si algún día hace falta ese nivel, ahí encaja.
 
+## Lectura de facturas con IA
+
+Leer una factura con Google Gemini (Inventario → Registrar compra y Facturas)
+deja una línea JSON por intento en los logs del backend. Ninguna lleva la clave
+de Gemini ni el contenido de la factura.
+
+| Evento | Nivel | Cuándo | Campos |
+|---|---|---|---|
+| `invoice_ai_extraction` | info | Gemini respondió y el servidor normalizó la lectura | `request_id`, `user_id`, `model`, `input_tokens`, `output_tokens`, `items` (líneas leídas), `warnings` (avisos que vio la persona) |
+| `invoice_ai_invalid_key` | warn | Gemini rechazó la clave guardada (401/403 o `API_KEY_INVALID`). La persona ve «el administrador debe revisar la clave» y llena a mano | `request_id` |
+| `invoice_ai_failed` | warn | La lectura falló por otro motivo (cuota, modelo, contenido bloqueado, servicio caído, tiempo de espera). Lo agrega la mejora de facturas; si en la versión desplegada no aparece, esos fallos sólo se ven como respuestas 4xx/5xx de `POST /api/invoices/extract` | `request_id`, `user_id` y el motivo del fallo |
+| `invoice_ai_settings_saved` | info | El admin guardó la integración en Configuración → Integraciones | `request_id`, `user_id`, `model`, `enabled`, `key_replaced` |
+| `invoice_ai_settings_cleared` | info | El admin quitó la integración | `request_id`, `user_id` |
+
+Qué mirar:
+
+- **Una clave que deja de funcionar** se nota primero aquí: varias
+  `invoice_ai_invalid_key` seguidas. Pasa si la clave se revocó en Google o si
+  cambió `SETTINGS_ENCRYPTION_KEY` / `JWT_SECRET` y la guardada ya no se puede
+  leer (ver DOCKER-README.md, lista de salida a producción). El admin vuelve a
+  escribir la clave en Integraciones.
+- **Gasto en Gemini:** la suma de `input_tokens` y `output_tokens` por día.
+- **Calidad de lectura:** muchas `warnings` por lectura indican fotos malas o un
+  modelo que no rinde; probar otro modelo en Integraciones.
+
+```logql
+# Lecturas por día y modelo
+sum by (model) (count_over_time({container=~"dermicapro-backend.*"} |= "invoice_ai_extraction" | json [1d]))
+
+# Tokens gastados en el día
+sum(sum_over_time({container=~"dermicapro-backend.*"} |= "invoice_ai_extraction" | json | unwrap input_tokens [1d]))
+
+# Clave rechazada o lecturas fallidas
+{container=~"dermicapro-backend.*"} |~ "invoice_ai_(invalid_key|failed)"
+```
+
 ## Métricas del pool de conexiones
 
 [db-metrics.ts](backend/src/middlewares/db-metrics.ts) publica el estado del

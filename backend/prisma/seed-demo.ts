@@ -12,6 +12,9 @@
  *   npm run seed:demo -- --clean → solo borra la demo
  *
  * Requiere el seed base (usuarios, roles y servicios con paquetes).
+ * El inventario de demostración (productos, compra «Carga inicial» y primer
+ * conteo) lo crea el seed base, no éste: compras y conteos no se borran, así
+ * que no puede regenerarse en cada corrida como el resto de la demo.
  * Es determinista: la misma ejecución produce los mismos datos.
  */
 import { randomUUID } from "crypto";
