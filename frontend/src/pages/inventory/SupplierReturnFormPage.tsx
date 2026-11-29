@@ -17,13 +17,14 @@ import { notifyInventoryChanged } from '../../services/notifications.service';
 interface Line {
   product: Product;
   quantity: string;
+  /** Motivo propio de este producto; vacío = el motivo general. */
+  reason: SupplierReturnReason | '';
 }
 
 const MAX_SUGGESTIONS = 8;
-const REASON_OPTIONS = [
-  { value: '', label: 'Elige el motivo' },
-  ...Object.entries(RETURN_REASON_LABELS).map(([value, label]) => ({ value, label })),
-];
+const REASON_ENTRIES = Object.entries(RETURN_REASON_LABELS).map(([value, label]) => ({ value, label }));
+const REASON_OPTIONS = [{ value: '', label: 'Elige el motivo' }, ...REASON_ENTRIES];
+const LINE_REASON_OPTIONS = [{ value: '', label: 'El motivo general' }, ...REASON_ENTRIES];
 
 /** Registrar una devolución al proveedor: resta stock y guarda por qué. */
 export function SupplierReturnFormPage() {
@@ -66,7 +67,7 @@ export function SupplierReturnFormPage() {
   const addProduct = (product: Product) => {
     flushSync(() => {
       setError(null);
-      setLines(prev => [...prev, { product, quantity: '1' }]);
+      setLines(prev => [...prev, { product, quantity: '1', reason: '' }]);
       setSearch('');
     });
     document.querySelector<HTMLInputElement>(`[data-qty="${product.id}"]`)?.select();
@@ -84,7 +85,13 @@ export function SupplierReturnFormPage() {
   const setQuantity = (productId: string, value: string) =>
     setLines(prev => prev.map(l => l.product.id === productId ? { ...l, quantity: value.replace(/\D/g, '') } : l));
 
+  const setLineReason = (productId: string, value: string) =>
+    setLines(prev => prev.map(l => l.product.id === productId ? { ...l, reason: value as SupplierReturnReason | '' } : l));
+
   const removeLine = (productId: string) => setLines(prev => prev.filter(l => l.product.id !== productId));
+
+  // «Otro» (general o de algún producto) pide explicar en la nota.
+  const needsNote = reason === 'other' || lines.some(l => l.reason === 'other');
 
   const lineError = (l: Line) => {
     const qty = Number(l.quantity);
@@ -96,22 +103,22 @@ export function SupplierReturnFormPage() {
 
   const save = async () => {
     if (!reason) return setError('Elige el motivo de la devolución');
-    if (reason === 'other' && !note.trim()) return setError('Con el motivo «Otro», explica en la nota por qué se devuelve');
+    if (needsNote && !note.trim()) return setError('Con el motivo «Otro», explica en la nota por qué se devuelve');
     if (lines.length === 0) return setError('Agrega al menos un producto a devolver');
     const invalid = lines.find(lineError);
     if (invalid) return setError(`«${invalid.product.name}»: ${lineError(invalid)}`);
     setSaving(true);
     setError(null);
     try {
-      await inventoryService.createSupplierReturn({
+      const { id } = await inventoryService.createSupplierReturn({
         returnDate,
         reason,
         supplierName: supplierName.trim() || undefined,
         note: note.trim() || undefined,
-        items: lines.map(l => ({ productId: l.product.id, quantity: Number(l.quantity) })),
+        items: lines.map(l => ({ productId: l.product.id, quantity: Number(l.quantity), ...(l.reason && { reason: l.reason }) })),
       });
       notifyInventoryChanged();
-      navigate('/inventory/returns', { replace: true, state: { registered: true } });
+      navigate(`/inventory/returns/${id}`, { replace: true, state: { registered: true } });
     } catch (err) {
       setError(apiErrorMessage(err, 'No se pudo registrar la devolución'));
     } finally {
@@ -140,7 +147,7 @@ export function SupplierReturnFormPage() {
               />
             </label>
             <div>
-              <span className="field-label">Motivo *</span>
+              <span className="field-label">Motivo general *</span>
               <Select
                 value={reason}
                 onChange={(e) => { setError(null); setReason(e.target.value as SupplierReturnReason | ''); }}
@@ -156,10 +163,10 @@ export function SupplierReturnFormPage() {
               />
             </label>
             <label className="return-form__note">
-              <span className="field-label">Nota {reason === 'other' ? '*' : '(opcional)'}</span>
+              <span className="field-label">Nota {needsNote ? '*' : '(opcional)'}</span>
               <input
                 type="text" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)}
-                placeholder={reason === 'other' ? '¿Por qué se devuelve?' : 'Ej: lote 2405 vencido'}
+                placeholder={needsNote ? '¿Por qué se devuelve?' : 'Ej: vencen en enero, caja golpeada'}
                 className="filter-select-modern" disabled={saving}
               />
             </label>
@@ -203,6 +210,7 @@ export function SupplierReturnFormPage() {
                 <thead>
                   <tr>
                     <th>Producto</th>
+                    <th>Motivo</th>
                     <th style={{ textAlign: 'right' }}>Stock actual</th>
                     <th style={{ textAlign: 'right' }}>Cantidad devuelta</th>
                     <th style={{ textAlign: 'right' }}>Quedará</th>
@@ -217,6 +225,15 @@ export function SupplierReturnFormPage() {
                         <td>
                           <span className="bulk-table__name">{l.product.name}</span>
                           <span className="bulk-table__meta">{[l.product.brand, l.product.presentation].filter(Boolean).join(' · ')}</span>
+                        </td>
+                        <td data-label="Motivo">
+                          <Select
+                            value={l.reason}
+                            onChange={(e) => setLineReason(l.product.id, e.target.value)}
+                            options={LINE_REASON_OPTIONS}
+                            size="sm"
+                            aria-label={`Motivo de ${l.product.name}`}
+                          />
                         </td>
                         <td style={{ textAlign: 'right' }}>{l.product.stock}</td>
                         <td style={{ textAlign: 'right' }}>

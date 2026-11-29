@@ -47,7 +47,7 @@ export const listSupplierReturns = async (req: Request, res: Response): Promise<
         include: {
           createdBy: userSummary,
           items: {
-            select: { id: true, quantity: true, product: { select: { id: true, name: true, brand: true, presentation: true } } },
+            select: { id: true, quantity: true, reason: true, product: { select: { id: true, name: true, brand: true, presentation: true } } },
             orderBy: { product: { name: 'asc' } },
           },
         },
@@ -61,6 +61,31 @@ export const listSupplierReturns = async (req: Request, res: Response): Promise<
     res.json({ data, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) });
   } catch (error) {
     handleError(req, res, error, 'Error al obtener las devoluciones');
+  }
+};
+
+/** Una devolución: qué producto salió, cuánto y por qué. */
+export const getSupplierReturn = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const supplierReturn = await prisma.supplierReturn.findUnique({
+      where: { id: req.params.id },
+      include: {
+        createdBy: userSummary,
+        items: {
+          select: {
+            id: true,
+            quantity: true,
+            reason: true,
+            product: { select: { id: true, name: true, brand: true, presentation: true, photoUrl: true, stock: true } },
+          },
+          orderBy: { product: { name: 'asc' } },
+        },
+      },
+    });
+    if (!supplierReturn) throw new AppError('Devolución no encontrada', 404);
+    res.json({ data: supplierReturn });
+  } catch (error) {
+    handleError(req, res, error, 'Error al obtener la devolución');
   }
 };
 

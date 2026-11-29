@@ -212,7 +212,9 @@ export function ProductDetailPage() {
                           ? <Link to={`/inventory/counts/${m.stockCountItem.countId}`}>{REASON_LABELS[m.reason]}</Link>
                           : REASON_LABELS[m.reason]}
                       {m.supplierReturnItem && (
-                        <span className="text-secondary"> · {RETURN_REASON_LABELS[m.supplierReturnItem.supplierReturn.reason]}</span>
+                        <span className="text-secondary"> · <Link to={`/inventory/returns/${m.supplierReturnItem.returnId}`}>
+                          {RETURN_REASON_LABELS[m.supplierReturnItem.reason ?? m.supplierReturnItem.supplierReturn.reason]}
+                        </Link></span>
                       )}
                     </td>
                     <td style={{ textAlign: 'right' }} className={`movement-qty--${m.type}`}>

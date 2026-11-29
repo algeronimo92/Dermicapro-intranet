@@ -761,9 +761,12 @@ model SupplierReturn {
 
 model SupplierReturnItem {
   id        String @id @default(uuid())
-  returnId  String @map("return_id")
-  productId String @map("product_id")
+  returnId  String                @map("return_id")
+  productId String                @map("product_id")
   quantity  Int
+  // Por qué se devuelve este producto. Vacío en devoluciones antiguas: vale
+  // el motivo general de la devolución.
+  reason    SupplierReturnReason?
 
   supplierReturn SupplierReturn      @relation(fields: [returnId], references: [id], onDelete: Cascade)
   product        Product             @relation(fields: [productId], references: [id])

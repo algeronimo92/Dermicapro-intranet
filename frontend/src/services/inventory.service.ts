@@ -102,7 +102,7 @@ export interface InventoryMovement {
   /** Sólo llega si la persona puede ver compras. */
   purchaseItem?: { purchaseId: string } | null;
   /** Sólo llega si la persona puede ver devoluciones. */
-  supplierReturnItem?: { supplierReturn: { reason: SupplierReturnReason } } | null;
+  supplierReturnItem?: { returnId: string; reason: SupplierReturnReason | null; supplierReturn: { reason: SupplierReturnReason } } | null;
   /** Sólo llega si la persona puede ver conteos. */
   stockCountItem?: { countId: string } | null;
 }
@@ -197,15 +197,31 @@ export interface SupplierReturn {
   note: string | null;
   createdAt: string;
   createdBy: UserSummary;
-  items: { id: string; quantity: number; product: Pick<Product, 'id' | 'name' | 'brand' | 'presentation'> }[];
+  items: {
+    id: string;
+    quantity: number;
+    /** Motivo de este producto; null en devoluciones antiguas (vale el general). */
+    reason: SupplierReturnReason | null;
+    product: Pick<Product, 'id' | 'name' | 'brand' | 'presentation'>;
+  }[];
+}
+
+export interface SupplierReturnDetail extends Omit<SupplierReturn, 'items'> {
+  items: {
+    id: string;
+    quantity: number;
+    reason: SupplierReturnReason | null;
+    product: Pick<Product, 'id' | 'name' | 'brand' | 'presentation' | 'photoUrl' | 'stock'>;
+  }[];
 }
 
 export interface SupplierReturnFormData {
   returnDate: string;
+  /** Motivo general; cada producto puede indicar el suyo. */
   reason: SupplierReturnReason;
   supplierName?: string;
   note?: string;
-  items: { productId: string; quantity: number }[];
+  items: { productId: string; quantity: number; reason?: SupplierReturnReason }[];
 }
 
 export interface ProductFormData {
@@ -376,6 +392,11 @@ export const inventoryService = {
   async getSupplierReturns(page = 1, search = '', limit = 20): Promise<Paginated<SupplierReturn>> {
     const response = await api.get('/inventory/returns', { params: { page, limit, ...(search && { search }) } });
     return response.data;
+  },
+
+  async getSupplierReturn(id: string): Promise<SupplierReturnDetail> {
+    const response = await api.get<{ data: SupplierReturnDetail }>(`/inventory/returns/${id}`);
+    return response.data.data;
   },
 
   async createSupplierReturn(data: SupplierReturnFormData): Promise<{ id: string }> {

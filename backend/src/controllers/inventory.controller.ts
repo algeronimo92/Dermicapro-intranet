@@ -330,7 +330,7 @@ export const listMovements = async (req: Request, res: Response): Promise<void> 
         include: {
           createdBy: userSummary,
           ...(withPurchase && { purchaseItem: { select: { purchaseId: true } } }),
-          ...(withReturn && { supplierReturnItem: { select: { supplierReturn: { select: { reason: true } } } } }),
+          ...(withReturn && { supplierReturnItem: { select: { returnId: true, reason: true, supplierReturn: { select: { reason: true } } } } }),
           ...(withCount && { stockCountItem: { select: { countId: true } } }),
         },
         orderBy: { createdAt: 'desc' },

@@ -17,7 +17,7 @@ import {
   listAvailableInvoices,
   listPurchases,
 } from '../controllers/purchases.controller';
-import { createSupplierReturn, listSupplierReturns } from '../controllers/supplierReturns.controller';
+import { createSupplierReturn, getSupplierReturn, listSupplierReturns } from '../controllers/supplierReturns.controller';
 import {
   createStockCount,
   discardStockCountDraft,
@@ -59,6 +59,7 @@ router.post('/purchases', requireModule('inventory', 'purchase'), createPurchase
 
 // Devoluciones al proveedor
 router.get('/returns', requireModule('inventory', 'returns'), listSupplierReturns);
+router.get('/returns/:id', requireModule('inventory', 'returns'), getSupplierReturn);
 router.post('/returns', requireModule('inventory', 'return'), createSupplierReturn);
 
 // Conteos de inventario

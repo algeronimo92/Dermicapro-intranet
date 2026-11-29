@@ -992,3 +992,7 @@
   .shopping-table .shopping-table__extra { display: table-cell !important; }
   .shopping-table .shopping-table__levels { display: none !important; }
 }
+
+/* ---------- Detalle de una devolución ---------- */
+.return-detail__reason { margin: 0; font-weight: 600; color: var(--color-text-primary); }
+.return-detail__note { margin: 4px 0 0; color: var(--color-text-secondary); white-space: pre-wrap; }

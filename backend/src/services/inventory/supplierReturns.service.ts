@@ -4,12 +4,18 @@ import { parsePurchaseItems, type PurchaseItemInput } from './purchases.service'
 
 export const RETURN_REASONS = Object.values(SupplierReturnReason);
 
+export interface SupplierReturnItemInput extends PurchaseItemInput {
+  /** Motivo de este producto; si no viene, el general de la devolución. */
+  reason?: SupplierReturnReason;
+}
+
 export interface SupplierReturnInput {
   returnDate: Date;
+  /** Motivo general: el de los productos que no indiquen otro. */
   reason: SupplierReturnReason;
   supplierName: string | null;
   note: string | null;
-  items: PurchaseItemInput[];
+  items: SupplierReturnItemInput[];
 }
 
 export function parseReturnReason(value: unknown): SupplierReturnReason {
@@ -19,10 +25,20 @@ export function parseReturnReason(value: unknown): SupplierReturnReason {
   return value as SupplierReturnReason;
 }
 
-/** Mismas reglas que las líneas de una compra (enteros >= 1, sin repetidos). */
-export function parseReturnItems(value: unknown): PurchaseItemInput[] {
+/**
+ * Mismas reglas que las líneas de una compra (enteros >= 1, sin repetidos),
+ * más el motivo propio de cada producto (opcional).
+ */
+export function parseReturnItems(value: unknown): SupplierReturnItemInput[] {
   if (!Array.isArray(value) || value.length === 0) throw new AppError('Agrega al menos un producto a devolver', 400);
-  return parsePurchaseItems(value);
+  return parsePurchaseItems(value).map((item, i) => {
+    const reason = (value[i] as { reason?: unknown } | null)?.reason;
+    if (reason === undefined || reason === null || reason === '') return item;
+    if (!RETURN_REASONS.includes(reason as SupplierReturnReason)) {
+      throw new AppError(`Línea ${i + 1}: el motivo no es válido`, 400);
+    }
+    return { ...item, reason: reason as SupplierReturnReason };
+  });
 }
 
 /**
@@ -38,7 +54,8 @@ export async function registerSupplierReturn(
   input: SupplierReturnInput,
   userId: string,
 ) {
-  if (input.reason === 'other' && !input.note) {
+  const reasons = input.items.map(i => i.reason ?? input.reason);
+  if ((input.reason === 'other' || reasons.includes('other')) && !input.note) {
     throw new AppError('Con el motivo «Otro», explica en la nota por qué se devuelve', 400);
   }
 
@@ -70,7 +87,7 @@ export async function registerSupplierReturn(
     }
     const { stock } = await tx.product.findUniqueOrThrow({ where: { id: item.productId }, select: { stock: true } });
     const line = await tx.supplierReturnItem.create({
-      data: { returnId: supplierReturn.id, productId: item.productId, quantity: item.quantity },
+      data: { returnId: supplierReturn.id, productId: item.productId, quantity: item.quantity, reason: item.reason ?? input.reason },
       select: { id: true },
     });
     await tx.inventoryMovement.create({

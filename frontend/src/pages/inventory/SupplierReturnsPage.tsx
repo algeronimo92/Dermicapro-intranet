@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
@@ -18,7 +18,6 @@ const PAGE_SIZE = 20;
 /** Historial de devoluciones al proveedor: qué salió, cuándo y por qué. */
 export function SupplierReturnsPage() {
   const navigate = useNavigate();
-  const { state } = useLocation() as { state: { registered?: boolean } | null };
   const { modules } = useAuth();
   const [returns, setReturns] = useState<SupplierReturn[]>([]);
   const [total, setTotal] = useState(0);
@@ -69,7 +68,6 @@ export function SupplierReturnsPage() {
       isLoading={loading}
       error={error}
     >
-      {state?.registered && <div className="alert alert-success" role="status">Devolución registrada: el stock ya se descontó.</div>}
       {returns.length === 0 ? (
         <div className="inventory-empty">
           {debouncedSearch ? 'Ninguna devolución coincide con la búsqueda.' : 'Todavía no hay devoluciones registradas.'}
@@ -88,7 +86,7 @@ export function SupplierReturnsPage() {
             </thead>
             <tbody>
               {returns.map(r => (
-                <tr key={r.id}>
+                <tr key={r.id} className="is-clickable" onClick={() => navigate(`/inventory/returns/${r.id}`)}>
                   <td data-label="Fecha" style={{ whiteSpace: 'nowrap' }}>{formatDateOnly(r.returnDate)}</td>
                   <td data-label="Motivo">
                     <span className="return-reason">{RETURN_REASON_LABELS[r.reason]}</span>
@@ -100,6 +98,9 @@ export function SupplierReturnsPage() {
                         <li key={item.id}>
                           <strong>{item.quantity}</strong> × {item.product.name}
                           {item.product.presentation && <span className="text-secondary"> · {item.product.presentation}</span>}
+                          {item.reason && item.reason !== r.reason && (
+                            <span className="text-secondary"> · {RETURN_REASON_LABELS[item.reason]}</span>
+                          )}
                         </li>
                       ))}
                     </ul>
