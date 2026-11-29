@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Camera, ImageUp, X } from 'lucide-react';
 import { Modal } from './Modal';
 import { CameraCaptureModal } from './CameraCaptureModal';
@@ -14,6 +14,8 @@ import {
   ProductKind,
 } from '../services/inventory.service';
 import { notifyInventoryChanged } from '../services/notifications.service';
+import { findSimilarProducts } from './inventory/ProductSimilarity';
+import '../styles/inventory-returns.css';
 
 interface ProductFormModalProps {
   isOpen: boolean;
@@ -23,6 +25,21 @@ interface ProductFormModalProps {
   brands?: string[];
   /** Al crear desde una compra: el nombre que se buscó y no se encontró. */
   initialName?: string;
+  /**
+   * Catálogo con el que comparar para avisar de un posible duplicado. Si no
+   * viene, el modal carga todos los productos (también los inactivos) al crear.
+   */
+  similarProducts?: Product[];
+}
+
+/** Todo el catálogo, activos e inactivos (un inactivo se reactiva en vez de crear otro). */
+async function loadCatalog(): Promise<Product[]> {
+  const byId = new Map<string, Product>();
+  for (let page = 1; ; page++) {
+    const res = await inventoryService.getProducts({ page, limit: 100, includeInactive: true });
+    for (const product of res.data) byId.set(product.id, product);
+    if (page >= res.totalPages) return [...byId.values()];
+  }
 }
 
 const KIND_OPTIONS = Object.entries(KIND_LABELS).map(([value, label]) => ({ value, label }));
@@ -50,8 +67,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   product,
   brands = [],
   initialName = '',
+  similarProducts,
 }) => {
   const isEdit = !!product;
+  const fid = useId();
+  const errorRef = useRef<HTMLDivElement>(null);
+  const [catalog, setCatalog] = useState<Product[]>([]);
   const [form, setForm] = useState(EMPTY_FORM);
   const [photo, setPhoto] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -62,8 +83,17 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   // reintentos lo actualizan en vez de crear un duplicado.
   const [created, setCreated] = useState<Product | null>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
+  // Al abrir (o si cambia el producto abierto) el formulario vuelve a empezar.
+  // Se hace durante el render, no en un efecto, para no pintar un instante el
+  // formulario anterior.
+  const openFor = isOpen ? (product ?? 'new') : null;
+  const [openedFor, setOpenedFor] = useState<Product | 'new' | null>(null);
+  if (openFor !== openedFor) {
+    setOpenedFor(openFor);
+    if (openFor !== null) resetForm();
+  }
+
+  function resetForm() {
     setError(null);
     setCreated(null);
     setPhoto(null);
@@ -80,9 +110,31 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       barcode: product.barcode ?? '',
       isActive: product.isActive,
     } : { ...EMPTY_FORM, name: initialName });
-    // initialName sólo cuenta al abrir el modal.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, product]);
+  }
+
+  // Sólo al crear y si la página no pasó su lista: así se avisa de un posible
+  // duplicado. Si falla, el formulario sigue igual (es sólo un aviso).
+  useEffect(() => {
+    if (!isOpen || product || similarProducts) return;
+    let cancelled = false;
+    loadCatalog().then(list => { if (!cancelled) setCatalog(list); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [isOpen, product, similarProducts]);
+
+  const similar = useMemo(() => {
+    // Al editar, sólo si cambió el nombre (si no, avisaría de lo que ya existía).
+    if (product && form.name.trim() === product.name) return [];
+    return findSimilarProducts(
+      { name: form.name, brand: form.brand, presentation: form.presentation, barcode: form.barcode },
+      similarProducts ?? catalog,
+      product?.id ?? created?.id,
+    );
+  }, [form.name, form.brand, form.presentation, form.barcode, similarProducts, catalog, product, created]);
+
+  // El error se ve junto al botón: en celular el formulario es más alto que la pantalla.
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [error]);
 
   // Libera la URL temporal de la vista previa cuando cambia la foto.
   useEffect(() => () => {
@@ -182,7 +234,6 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   return (
     <Modal isOpen={isOpen} onClose={handleClose} title={isEdit ? 'Editar producto' : 'Nuevo producto'} size="medium">
       <form onSubmit={handleSubmit}>
-        {error && <div className="alert alert-error" style={{ marginBottom: 'var(--spacing-md)' }}>{error}</div>}
 
         <div className="product-form">
           <div className="product-form__photo-block">
@@ -214,29 +265,49 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
           <div className="product-form__fields">
             <div>
-              <label className="field-label">Nombre *</label>
+              <label className="field-label" htmlFor={`${fid}-name`}>Nombre *</label>
               <input
-                type="text" value={form.name} onChange={set('name')}
+                id={`${fid}-name`} type="text" value={form.name} onChange={set('name')}
                 placeholder="Ej: Cicalfate+ Crema reparadora"
                 className="filter-select-modern" style={{ width: '100%' }} maxLength={150}
+                aria-describedby={similar.length ? `${fid}-similar` : undefined}
               />
+              {similar.length > 0 && (
+                <div id={`${fid}-similar`} className="product-similar" role="status">
+                  <strong>Ya hay productos parecidos:</strong>
+                  <ul>
+                    {similar.map(p => (
+                      <li key={p.id}>
+                        {p.name}
+                        {[p.brand, p.presentation].filter(Boolean).length > 0 && (
+                          <span className="text-secondary"> · {[p.brand, p.presentation].filter(Boolean).join(' · ')}</span>
+                        )}
+                        {!p.isActive && <span className="product-similar__inactive"> (inactivo: puedes reactivarlo desde su ficha)</span>}
+                      </li>
+                    ))}
+                  </ul>
+                  <span className="product-similar__hint">
+                    {isEdit ? 'Revisa que no sea el mismo producto.' : 'Si es el mismo, cierra y elígelo de la lista en vez de crear otro.'}
+                  </span>
+                </div>
+              )}
             </div>
             <div className="product-form__row">
               <div>
-                <label className="field-label">Marca</label>
+                <label className="field-label" htmlFor={`${fid}-brand`}>Marca</label>
                 <input
-                  type="text" value={form.brand} onChange={set('brand')}
-                  placeholder="Ej: Avène" list="product-brands"
+                  id={`${fid}-brand`} type="text" value={form.brand} onChange={set('brand')}
+                  placeholder="Ej: Avène" list={`${fid}-brands`}
                   className="filter-select-modern" style={{ width: '100%' }} maxLength={80}
                 />
-                <datalist id="product-brands">
+                <datalist id={`${fid}-brands`}>
                   {brands.map(b => <option key={b} value={b} />)}
                 </datalist>
               </div>
               <div>
-                <label className="field-label">Presentación</label>
+                <label className="field-label" htmlFor={`${fid}-presentation`}>Presentación</label>
                 <input
-                  type="text" value={form.presentation} onChange={set('presentation')}
+                  id={`${fid}-presentation`} type="text" value={form.presentation} onChange={set('presentation')}
                   placeholder="Ej: 50 ml, 40 g, Talla M"
                   className="filter-select-modern" style={{ width: '100%' }} maxLength={60}
                 />
@@ -261,23 +332,23 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
         <div className="product-form__row product-form__row--3" style={{ marginTop: 'var(--spacing-md)' }}>
           <div>
-            <label className="field-label">Precio de venta (S/)</label>
+            <label className="field-label" htmlFor={`${fid}-price`}>Precio de venta (S/)</label>
             <input
-              type="number" min="0" step="0.01" value={form.salePrice} onChange={set('salePrice')}
+              id={`${fid}-price`} type="number" min="0" step="0.01" value={form.salePrice} onChange={set('salePrice')}
               className="filter-select-modern" style={{ width: '100%' }} placeholder="Opcional"
             />
           </div>
           <div>
-            <label className="field-label">Stock mínimo (alerta)</label>
+            <label className="field-label" htmlFor={`${fid}-min`}>Stock mínimo (alerta)</label>
             <input
-              type="number" min="0" step="1" value={form.minStock} onChange={set('minStock')}
+              id={`${fid}-min`} type="number" min="0" step="1" value={form.minStock} onChange={set('minStock')}
               className="filter-select-modern" style={{ width: '100%' }}
             />
           </div>
           <div>
-            <label className="field-label">Stock objetivo</label>
+            <label className="field-label" htmlFor={`${fid}-target`}>Stock objetivo</label>
             <input
-              type="number" min="0" step="1" value={form.targetStock} onChange={set('targetStock')}
+              id={`${fid}-target`} type="number" min="0" step="1" value={form.targetStock} onChange={set('targetStock')}
               className="filter-select-modern" style={{ width: '100%' }} placeholder="Opcional"
             />
           </div>
@@ -288,7 +359,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
         {isEdit ? (
           <div style={{ marginTop: 'var(--spacing-md)' }}>
-            <label className="field-label">Stock actual</label>
+            <span className="field-label">Stock en el sistema</span>
             <div className="product-form__readonly">{product!.stock} und.</div>
           </div>
         ) : (
@@ -298,9 +369,9 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         )}
 
         <div style={{ marginTop: 'var(--spacing-md)' }}>
-          <label className="field-label">Código de barras (opcional)</label>
+          <label className="field-label" htmlFor={`${fid}-barcode`}>Código de barras (opcional)</label>
           <input
-            type="text" value={form.barcode} onChange={set('barcode')}
+            id={`${fid}-barcode`} type="text" value={form.barcode} onChange={set('barcode')}
             className="filter-select-modern" style={{ width: '100%' }} maxLength={64}
           />
         </div>
@@ -321,7 +392,11 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           </>
         )}
 
-        <div className="modal-actions">
+        {error && (
+          <div ref={errorRef} className="alert alert-error product-form__error" role="alert">{error}</div>
+        )}
+
+        <div className="modal-actions product-form__actions">
           <button type="button" className="action-btn secondary" onClick={handleClose} disabled={saving}>
             Cancelar
           </button>
