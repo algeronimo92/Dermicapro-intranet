@@ -39,7 +39,8 @@ router.post('/', requireModule('invoices', 'create'), uploadLimiter, uploadAttac
 // Leer con IA los datos del comprobante (no guarda nada): hasta 5 fotos o PDF
 // del mismo comprobante. Límite propio para no gastar el de guardar facturas.
 router.post('/extract', requireModule('invoices', 'create'), invoiceAiReadLimiter, invoiceReadUpload(0), extractInvoiceData);
-router.get('/defaults', requireModule('invoices', 'create'), getInvoiceDefaults);
+// El formulario lo pide al registrar y al editar.
+router.get('/defaults', requireModule('invoices', ['create', 'edit']), getInvoiceDefaults);
 router.get('/:id', getInvoice);
 router.put('/:id', requireModule('invoices', 'edit'), uploadLimiter, uploadAttachments, updateInvoice);
 router.delete('/:id', requireModule('invoices', 'delete'), deleteInvoice);

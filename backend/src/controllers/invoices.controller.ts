@@ -202,7 +202,9 @@ type UploadedObject = { key: string; versionId?: string | null };
 
 async function removeUploadedObjects(req: Request, objects: UploadedObject[]) {
   try {
-    await queueInvoiceObjectDeletions(prisma, objects);
+    // Como dueño: invoice_object_deletions no tiene GRANT para quien registra
+    // facturas, y sin esto sus adjuntos quedaban huérfanos en MinIO.
+    await asOwner(() => queueInvoiceObjectDeletions(prisma, objects));
     void processInvoiceObjectDeletions();
   } catch (error) {
     logUnexpectedError(req, error);

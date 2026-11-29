@@ -128,16 +128,26 @@ function answerReplay(
   existing: NonNullable<Awaited<ReturnType<typeof findReplayed>>>,
   incoming: { items: { productId: string; quantity: number }[]; invoiceId: string | null },
 ) {
-  const same = existing.invoiceId === incoming.invoiceId && sameLines(
+  const sameStock = sameLines(
     existing.items.map(i => ({ productId: i.productId, value: String(i.quantity) })),
     incoming.items.map(i => ({ productId: i.productId, value: String(i.quantity) })),
   );
-  if (!same) {
+  if (!sameStock) {
     res.status(409).json(replayMismatch('compra', existing.id));
     return;
   }
+  // Mismos productos y cantidades: es la misma compra aunque la factura
+  // difiera (se eligió después del corte, o alguien la adjuntó ya). Tratarlo
+  // como «otra compra» empujaba a registrarla de nuevo y duplicar el stock.
   const { items: _items, clientRequestId: _clientRequestId, ...purchase } = existing;
-  res.status(200).json({ data: purchase, message: 'Esta compra ya estaba registrada', replayed: true });
+  const invoicePending = incoming.invoiceId !== null && existing.invoiceId !== incoming.invoiceId;
+  res.status(200).json({
+    data: purchase,
+    message: invoicePending
+      ? 'Esta compra ya estaba registrada, sin la factura que elegiste: adjúntala desde su detalle.'
+      : 'Esta compra ya estaba registrada',
+    replayed: true,
+  });
 }
 
 export const createPurchase = async (req: Request, res: Response): Promise<void> => {

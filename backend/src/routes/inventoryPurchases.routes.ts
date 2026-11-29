@@ -14,7 +14,8 @@ const router = Router();
 
 router.get('/purchases', requireModule('inventory', 'purchases'), listPurchases);
 // Antes de /purchases/:id, o "available-invoices" y "aliases" se leerían como un id.
-router.get('/purchases/available-invoices', requireModule('inventory', 'purchase'), listAvailableInvoices);
+// También para ligar después la factura a una compra ya registrada.
+router.get('/purchases/available-invoices', requireModule('inventory', ['purchase', 'purchaseInvoice']), listAvailableInvoices);
 router.get('/purchases/aliases', requireModule('inventory', 'purchase'), listInvoiceAliases);
 router.get('/purchases/:id', requireModule('inventory', 'purchases'), getPurchase);
 router.post('/purchases', requireModule('inventory', 'purchase'), createPurchase);

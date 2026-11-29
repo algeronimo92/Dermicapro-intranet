@@ -103,11 +103,20 @@ describe('createPurchase: reintentos', () => {
     expect(register).not.toHaveBeenCalled();
   });
 
-  it('cambiar la factura entre intentos también es otra compra', async () => {
+  it('si sólo cambió la factura es la misma compra: no se empuja a registrarla de nuevo', async () => {
+    // Eligió la factura después del corte: la compra ya está, sin factura.
     db.purchase.findFirst.mockResolvedValue(savedPurchase(null));
     const res = response();
     await createPurchase(request({ body: { ...body, invoiceId: 'inv-9' } }), res);
-    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ replayed: true, message: expect.stringMatching(/adjúntala desde su detalle/) }));
+
+    // Alguien ya le adjuntó la factura y el reintento llega sin ella.
+    db.purchase.findFirst.mockResolvedValue(savedPurchase('inv-1'));
+    const res2 = response();
+    await createPurchase(request({ body }), res2);
+    expect(res2.status).toHaveBeenCalledWith(200);
+    expect(register).not.toHaveBeenCalled();
   });
 
   it('si no hay compra con esa clave, el error se traduce como siempre', async () => {

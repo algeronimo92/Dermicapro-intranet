@@ -107,11 +107,23 @@ export function computeUsage(data: UsageData, now: Date): Record<string, Product
     for (let d = Math.max(first, monthFrom); d <= last; d++) days.set(d, (days.get(d) ?? 0) + perDay);
   }
 
+  // Salidas antiguas (antes de que el inventario dejara de registrarlas): cada
+  // una cuenta el día en que ocurrió, y los días sin salida de ese tiempo
+  // también cuentan como cubiertos (en cero). Si no, un día con salida se
+  // llevaba a una semana entera y el ritmo salía inflado.
+  let legacyEnd = -Infinity;
+  for (const m of data.legacy) if (m.at <= now) legacyEnd = Math.max(legacyEnd, dayIndex(m.at));
+  const legacyProducts = new Set<string>();
   for (const m of data.legacy) {
     const d = dayIndex(m.at);
     if (d < monthFrom || m.at > now) continue;
+    legacyProducts.add(m.productId);
     const days = dayMap(m.productId);
     days.set(d, (days.get(d) ?? 0) + m.units);
+  }
+  for (const productId of legacyProducts) {
+    const days = dayMap(productId);
+    for (let d = monthFrom; d <= Math.min(legacyEnd, today); d++) if (!days.has(d)) days.set(d, 0);
   }
 
   const byProduct: Record<string, ProductUsage> = {};

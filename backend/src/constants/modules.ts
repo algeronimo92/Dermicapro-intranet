@@ -49,10 +49,14 @@ export const MODULES = {
     ],
     // Ligar la factura que llegó después a una compra registrada sin ella (un
     // trigger sólo deja llenar invoice_id: la compra no se edita).
+    // Incluye ver la compra (purchase_items) y ver facturas (con sus adjuntos):
+    // lo que usa la pantalla para elegir la factura.
     purchaseInvoice: [
       ['purchases', 'SELECT'],
       ['purchases', 'UPDATE'],
+      ['purchase_items', 'SELECT'],
       ['registered_invoices', 'SELECT'],
+      ['registered_invoice_attachments', 'SELECT'],
     ],
     // Ver las devoluciones al proveedor registradas y qué respondió el proveedor.
     returns: [['supplier_returns', 'SELECT'], ['supplier_return_items', 'SELECT'], ['supplier_return_followups', 'SELECT']],

@@ -67,16 +67,18 @@ describe('computeUsage: el faltante se reparte entre los días desde el conteo a
     expect(computeUsage(data([line('p2', 0, 0, 1)]), NOW).p2).toBeUndefined();
   });
 
-  it('las salidas y ajustes antiguos sin línea de conteo cuentan el día en que ocurrieron', () => {
+  it('las salidas antiguas sin línea de conteo cuentan el día en que ocurrieron, y los demás días de ese tiempo cuentan en cero', () => {
+    // Antes, 4 unidades de un solo día se llevaban a una semana (28 por semana).
+    // El sistema viejo registraba cada salida: los días sin salida fueron cero.
     const usage = computeUsage(data([], { legacy: [{ productId: 'p1', at: daysAgo(2), units: 4 }] }), NOW);
-    expect(usage.p1).toEqual({ last7Days: 28, weeklyAverage: 28 });
+    expect(usage.p1).toEqual({ last7Days: 5.6, weeklyAverage: 1.1 });
   });
 
   it('una corrección antigua hacia arriba descuenta, sin bajar de cero', () => {
     const usage = computeUsage(data([line('p1', 4, 0, 1)], {
       legacy: [{ productId: 'p1', at: daysAgo(0), units: -1 }, { productId: 'p2', at: daysAgo(1), units: -5 }],
     }), NOW);
-    expect(usage.p1.last7Days).toBe(21);
+    expect(usage.p1.last7Days).toBe(3);
     expect(usage.p2).toBeUndefined();
   });
 
