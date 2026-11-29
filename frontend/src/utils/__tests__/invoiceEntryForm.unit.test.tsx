@@ -131,6 +131,9 @@ it('si falla guardar la foto, «Guardar sin la foto» reenvía sin adjuntos y co
   expect(second.getAll('attachments')).toHaveLength(0);
   expect(second.get('total')).toBe('118');
   expect(second.get('issuerName')).toBe('Distribuidora SAC');
+  // Sin serie ni número no se envían (son opcionales).
+  expect(second.has('series')).toBe(false);
+  expect(second.has('number')).toBe(false);
   // Registrar compra sigue recibiendo las líneas leídas.
   expect(onSaved.mock.calls[0][1]).toMatchObject({ items: [{ description: 'Guantes', unitsPerPackage: 100 }] });
 });

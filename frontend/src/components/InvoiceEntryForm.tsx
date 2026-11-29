@@ -186,10 +186,18 @@ export function InvoiceEntryForm({ initialInvoice, fixedCategory, onSaved, cance
     // se envían en el mismo campo "attachments" de siempre.
     data.delete('attachments');
     attachments.forEach(file => data.append('attachments', file, file.name));
-    // Vacíos se envían como '' (igual que la hora o el descuento): así, al
-    // editar, borrar la serie y el número los quita.
-    data.set('series', normalizeFieldValue('series', values.series));
-    data.set('number', normalizeFieldValue('number', values.number));
+    // Serie y número son opcionales: vacíos no se envían, salvo al editar un
+    // comprobante que los tenía y la persona los borró ('' = quitarlos).
+    const series = normalizeFieldValue('series', values.series);
+    const number = normalizeFieldValue('number', values.number);
+    const hadDocumentNumber = !!(initialInvoice?.series || initialInvoice?.number);
+    if (series || number || hadDocumentNumber) {
+      data.set('series', series);
+      data.set('number', number);
+    } else {
+      data.delete('series');
+      data.delete('number');
+    }
     if (forcedCategory) data.set('category', forcedCategory);
     if (initialInvoice) {
       data.set('revision', String(initialInvoice.revision));
