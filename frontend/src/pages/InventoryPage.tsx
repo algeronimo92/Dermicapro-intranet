@@ -6,7 +6,7 @@ import { Input } from '../components/Input';
 import { Select } from '../components/Select';
 import { Pagination } from '../components/Pagination';
 import { PageListLayout } from '../components/templates';
-import { StockBadge } from '../components/StockBadge';
+import { StockQuantity } from '../components/StockBadge';
 import {
   CATEGORY_LABELS,
   KIND_FILTER_OPTIONS,
@@ -183,7 +183,6 @@ export function InventoryPage() {
             >
               <div className="product-photo">
                 {p.photoUrl ? <img src={p.photoUrl} alt="" loading="lazy" /> : <Package size={40} strokeWidth={1.4} />}
-                <StockBadge product={p} />
               </div>
               <div className="product-card__body">
                 {p.brand && <span className="product-card__brand">{p.brand}</span>}
@@ -192,7 +191,10 @@ export function InventoryPage() {
                   {[p.presentation, CATEGORY_LABELS[p.category]].filter(Boolean).join(' · ')}
                   {!p.isActive && ' · Inactivo'}
                 </span>
-                {p.salePrice !== null && <span className="product-card__price">{formatPrice(p.salePrice)}</span>}
+                <div className="product-card__footer">
+                  <StockQuantity product={p} />
+                  {p.salePrice !== null && <span className="product-card__price">{formatPrice(p.salePrice)}</span>}
+                </div>
               </div>
             </button>
           ))}
