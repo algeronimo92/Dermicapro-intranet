@@ -17,16 +17,16 @@ En el código conviven nombres viejos: "Order/order" = paquete vendido (`Service
 9. Antes hay que arreglar el recálculo de la orden de pago (hoy cuatro versiones que se contradicen) y cerrar los caminos de "Editar cita", "Registrar pago" y cambio de estado de cita que permitirían saltarse las reglas nuevas.
 10. Se entrega en un diagnóstico más 8 PRs pequeños; los PR 1, 3 y 4 ya corrigen errores visibles sin funcionalidad nueva.
 
-## Decisiones de la dueña y supuestos pendientes
+## Decisiones de la dueña
 
-S1, S3, S4, S5 y S6 ya fueron respondidas por la dueña. S2 fue respondida pero queda un punto por aclarar.
+Las seis fueron respondidas por la dueña; no queda ninguna abierta.
 
 | # | Decisión o supuesto | Estado |
 |---|---|---|
 | S1 | **D1:** las sesiones ya hechas se cobran al precio de **sesión suelta** del mismo servicio (sin descuento de paquete); se devuelve lo pagado menos ese valor, nunca menos de cero | **Confirmado por la dueña.** Ver §1 R4 |
-| S2 | Al cambiar de paquete antes de empezar, el nuevo entra a su **precio con descuento**. La dueña distingue dos precios: sin descuento y con descuento. Lectura adoptada: "con descuento" es el precio del paquete en el catálogo (x3 a S/ 400 frente a 3 sueltas a S/ 540), y es el que se aplica al paquete nuevo | **Respondido; falta aclarar** si además se arrastra un descuento pactado a mano en el paquete anterior (hoy `customPrice`). Por defecto: no se arrastra. Si se arrastra, hay que definir cómo (mismo porcentaje o monto) |
+| S2 | Hay un precio por paquete (x1, x3...) y el catálogo debe guardar además el **precio por sesión sin descuento**. Al cambiar de paquete antes de empezar, el nuevo entra al **precio de ese paquete** en el catálogo; una rebaja pactada a mano en el paquete anterior no se arrastra | **Decidido por la dueña.** Ver §1, "De dónde sale el precio de sesión suelta" |
 | S3 | La comisión única es de **quien vendió el paquete** (quien lo creó en el sistema), no de quien agendó la cita atendida | **Confirmado por la dueña** |
-| S4 | Registran retiros de saldo el **personal médico y recepción**, además de administración. En el sistema: roles `medical_staff`, `assistant` y `admin`; ventas (`sales`) no | **Decidido por la dueña.** Falta confirmar que "recepción" corresponde al rol `assistant` |
+| S4 | Registra retiros de saldo el **personal médico** (rol `medical_staff`), además de administración. Asistente y ventas no | **Decidido por la dueña** |
 | S5 | Se puede retirar **todo** el saldo a favor, venga de devolución, reserva o abono. Es decir: una reserva pasa a ser reembolsable en dinero | **Confirmado por la dueña:** el retiro es una transacción más que descuenta del saldo, sin distinguir de dónde vino |
 | S6 | Las comisiones duplicadas **ya pagadas** se dejan como están; solo se listan | **Confirmado por la dueña.** Las pendientes y las aprobadas sin pagar que sobren se cancelan |
 
@@ -59,13 +59,15 @@ S1, S3, S4, S5 y S6 ya fueron respondidas por la dueña. S2 fue respondida pero 
 
 **De dónde sale el precio de sesión suelta**
 
-1. Columna nueva `service_instances.unit_session_price`: foto tomada **al vender**, igual al precio del paquete de 1 sesión del mismo servicio (activo, no borrado; si hay varios, el de menor precio). Se escribe en los dos únicos puntos que crean paquetes vendidos (AC:346 y AC:539) y en el cambio de paquete. Origen `sale`.
+Decisión de la dueña: el catálogo guarda, además del precio del paquete, el **precio por sesión sin descuento**.
+
+1. Columna nueva en el catálogo, `service_packages.unit_price`: precio de una sesión sin descuento. Se pide en el formulario del paquete (`frontend/src/components/ServicePackageFormModal.tsx`) como "Precio por sesión sin descuento"; en un paquete de 1 sesión es igual al precio. El formulario muestra el ahorro: "3 sesiones sueltas S/ 540 · paquete S/ 400 · ahorro S/ 140".
+   Por qué en el catálogo y no deducido del paquete x1: un servicio puede no tener x1, o tener varios; guardarlo deja una sola fuente y hace visible el descuento de cada paquete.
+2. Columna nueva `service_instances.unit_session_price`: foto de ese valor tomada **al vender**. Se escribe en los dos únicos puntos que crean paquetes vendidos (AC:346 y AC:539) y en el cambio de paquete. Origen `sale`.
    Por qué foto: si el catálogo sube después, las sesiones ya hechas no deben encarecerse y encoger la devolución.
-2. Ventas anteriores al cambio: la migración la rellena con el x1 vigente ese día y la marca con origen `backfill`. El resumen avisa: "Precio de sesión suelta tomado del catálogo actual".
-3. Si al concluir la columna está vacía: se consulta el x1 vigente en ese momento (`catalog_now`).
-4. Si el servicio no tiene paquete de 1 sesión: `valorConsumido = redondeo a céntimos de (atendidas × originalPrice / totalSessions)`, con un solo redondeo al final (`package_split`). El resumen lo dice: "Este servicio no tiene precio de sesión suelta; se usó el precio del paquete dividido entre sus sesiones".
-   Por qué no bloquear: el paciente está delante. Pero este respaldo es justamente la lectura no adoptada de D1, así que solo debe ocurrir cuando de verdad no hay x1: el PR 0 lista esos servicios para que la dueña les cree su x1, y un test exige que un paquete vendido tras la migración nunca quede vacío si existe x1.
-5. La fuente usada (`snapshot`, `backfill`, `catalog_now`, `package_split`) queda guardada en el ajuste.
+3. Catálogo existente: la migración rellena `unit_price` con el precio del x1 activo del mismo servicio (el menor si hay varios); si no hay x1, con `price / sessions`. Estos últimos quedan sin descuento aparente, así que el PR 0 los lista para que la dueña ponga el valor real antes de activar las devoluciones.
+4. Ventas anteriores al cambio: `unit_session_price` se rellena desde el catálogo de ese día, origen `backfill`. El resumen avisa: "Precio por sesión tomado del catálogo actual".
+5. La fuente usada (`sale` o `backfill`) queda guardada en el ajuste.
 
 ---
 
@@ -179,7 +181,7 @@ Por qué no restringirlo más: el monto no lo fija la persona y el resultado es 
 
 ```
 atendidas       = sesiones no dadas de baja del paquete en citas "attended"
-valorConsumido  = atendidas × precioSesiónSuelta          (§1; con package_split, un solo redondeo)
+valorConsumido  = atendidas × precioSesiónSuelta          (§1)
 nuevoPrecio     = min(finalPrice, valorConsumido)          (0 si atendidas = 0)
 nuevoTotalOrden = Σ finalPrice de los paquetes de la orden, con el nuevoPrecio
 pagadoNeto      = Σ pagos de tipo "pago de orden" no anulados (incluidos los hechos con saldo)
@@ -239,7 +241,7 @@ Por qué existe: concluir pasa de marcar una fecha a dar de baja sesiones, cance
 | Aspecto | Decisión | Por qué |
 |---|---|---|
 | Registro | Tabla propia `balance_withdrawals`, con `balance_after` | Un `Payment` no puede ser negativo (`amount_paid > 0`) y uno positivo contaría como ingreso en `COLLECTED_PAYMENTS` |
-| Quién | Admin, médico (`medical_staff`) y recepción (`assistant`), con guard en la ruta; ventas solo puede tener `SELECT` sobre la tabla (S4) | Decisión de la dueña: quien atiende al paciente le entrega el dinero en el momento, sin esperar a administración. Ventas queda fuera porque su comisión depende de las ventas que se devuelven |
+| Quién | Admin y personal médico (`medical_staff`), con guard en la ruta; asistente y ventas solo pueden tener `SELECT` sobre la tabla (S4) | Decisión de la dueña: el médico está en la clínica en horario de atención y entrega el dinero sin esperar a administración |
 | Método | `cash`, `transfer`, `yape`, `plin` | Nunca `account_credit`; no se devuelve a tarjeta desde la intranet |
 | Límites | `0 < amount ≤ saldo`, validado dentro de la transacción con `FOR UPDATE` sobre el paciente | Hoy el saldo se valida fuera de la transacción y solo lo frena el CHECK, con un error 500 |
 | Nota | Obligatoria: a quién se entregó y referencia de la operación | Es la única constancia de la salida |
@@ -251,7 +253,7 @@ Por qué existe: concluir pasa de marcar una fecha a dar de baja sesiones, cance
 - Anular un abono de saldo (`addCredit`, tipo `account_credit`) no descuenta el saldo: `voidPayment` solo lo hace para reservas (`payments.controller.ts:371-380`). Abono de S/ 500, se anula, el saldo sigue en 500 y se retiraría. Corrección: `voidPayment` descuenta también en ese caso; si el saldo ya no alcanza, 409 "El saldo de este abono ya se usó".
 - `POST /payments` deja de aceptar los tipos `reservation` y `account_credit` (§9.5): hoy una reserva creada por ahí no acredita saldo pero su anulación sí lo descuenta.
 
-**Control sin bloquear.** Como el retiro ya no pasa por administración, el control es posterior: la nota es obligatoria, cada retiro guarda quién lo registró, la caja del día lista todos los retiros con su autor, y solo administración puede anularlos. Ventas ve el botón deshabilitado con "Lo registra recepción, el médico o administración". No hace falta un aviso a administración: ya no hay entregas esperando a nadie.
+**Control sin bloquear.** Como el retiro ya no pasa por administración, el control es posterior: la nota es obligatoria, cada retiro guarda quién lo registró, la caja del día lista todos los retiros con su autor, y solo administración puede anularlos. Asistente y ventas ven el botón deshabilitado con "Lo registra el médico o administración". No hace falta un aviso a administración: ya no hay entregas esperando a nadie.
 
 **Historial de saldo.** `getCreditHistory` (`patients.controller.ts:515-524`) pasa a unir tres fuentes: pagos, ajustes con movimiento de saldo y retiros (y sus anulaciones). El backend entrega `direction` (+/−), `label`, `amount` y, en los movimientos nuevos, `balanceAfter`. Etiquetas: "Devolución por tratamiento concluido", "Devolución por cambio de paquete", "Conclusión deshecha", "Dinero devuelto al paciente (Yape)", "Retiro anulado".
 Por qué no un libro contable completo del saldo: es lo correcto a largo plazo, pero obliga a reescribir las 9 escrituras actuales y su relleno histórico no puede reconstruir los pagos anulados antiguos. Se deja como siguiente paso. Lo que sí entra ahora: un único helper `adjustPatientBalance(tx, patientId, delta)` con bloqueo de fila, usado por las escrituras nuevas, por `createPayment` y por `voidPayment`.
@@ -272,17 +274,18 @@ Carpetas posteriores a `20261130010000`, con cabecera en español explicando el 
 
 **M2 `20261201010000_add_package_adjustments_and_withdrawals`**
 
-- `service_instances.unit_session_price DECIMAL(10,2) NULL` (CHECK `>= 0`) y `unit_session_price_source TEXT NULL` (CHECK: `sale` | `backfill`). Relleno: `MIN(price)` de `service_packages` con `sessions = 1 AND is_active AND deleted_at IS NULL` por `service_id`, origen `backfill`; NULL si no hay.
+- `service_packages.unit_price DECIMAL(10,2)` (CHECK `> 0`): se añade nullable, se rellena (x1 activo del mismo servicio; si no hay, `price / sessions`) y luego pasa a `NOT NULL`. El API de paquetes la exige al crear y editar.
+- `service_instances.unit_session_price DECIMAL(10,2) NULL` (CHECK `>= 0`) y `unit_session_price_source TEXT NULL` (CHECK: `sale` | `backfill`). Relleno desde `service_packages.unit_price` del paquete vendido, origen `backfill`.
 - **`service_instance_adjustments`** (solo inserción):
   - Identidad: `id`, `service_instance_id`, `patient_id`, `payment_order_id?`, `appointment_id?`, `kind` (TEXT con CHECK: `package_change` | `early_conclusion` | `conclusion_reversal`), `reverts_adjustment_id?` (único; obligatorio solo en `conclusion_reversal`).
   - Antes/después: `service_package_id`, `total_sessions`, `final_price`, `discount`, total y estado de la orden.
-  - Cálculo: `attended_sessions`, `unit_price_used`, `unit_price_source` (`snapshot` | `backfill` | `catalog_now` | `package_split`), `paid_net_before`, `balance_delta` (con signo), `balance_after`.
+  - Cálculo: `attended_sessions`, `unit_price_used`, `unit_price_source` (`sale` | `backfill`), `paid_net_before`, `balance_delta` (con signo), `balance_after`.
   - Auditoría: `reason`, `note`, `created_by_id` (RESTRICT), `created_at`, `client_request_id`.
   - CHECKs: `balance_delta >= 0` salvo en `conclusion_reversal`, donde es `<= 0`; importes `>= 0`; `early_conclusion` y `conclusion_reversal` exigen motivo no vacío; largo del id de cliente entre 8 y 64.
   - Índices: único `(created_by_id, client_request_id)`; único `(reverts_adjustment_id)`; normales por paquete, paciente y orden.
   - "Devuelto neto de una orden" = Σ `balance_delta` de sus ajustes.
 - **`balance_withdrawals`**: `id`, `patient_id`, `amount` (CHECK `> 0`), `method` (CHECK en los cuatro), `balance_after` (CHECK `>= 0`), `note`, `created_by_id`, `created_at`, `client_request_id` (mismo único), `voided_at/voided_by_id/void_reason/void_balance_after` (CHECK: van juntos).
-- **GRANTs en la misma migración, derivados de lo que cada rol `app_*` ya tiene** (bucle con `has_table_privilege`, como `20261130000000_inventory_improvements/migration.sql:156-185`): `SELECT, INSERT` sobre `service_instance_adjustments` a quien tenga `UPDATE` en `service_instances`; `SELECT` sobre `balance_withdrawals` a quien tenga `SELECT` en `payments`. `INSERT` sobre `balance_withdrawals` solo a `app_medical_staff` y `app_assistant` (S4, fijo por decisión de la dueña); el retiro también actualiza el saldo del paciente, así que la migración comprueba que esos dos roles tengan `UPDATE` en `patients` y falla con un mensaje claro si no. Admin corre como dueño.
+- **GRANTs en la misma migración, derivados de lo que cada rol `app_*` ya tiene** (bucle con `has_table_privilege`, como `20261130000000_inventory_improvements/migration.sql:156-185`): `SELECT, INSERT` sobre `service_instance_adjustments` a quien tenga `UPDATE` en `service_instances`; `SELECT` sobre `balance_withdrawals` a quien tenga `SELECT` en `payments`. `INSERT` sobre `balance_withdrawals` solo a `app_medical_staff` (S4, fijo por decisión de la dueña); el retiro también actualiza el saldo del paciente, así que la migración comprueba que ese rol tenga `UPDATE` en `patients` y falla con un mensaje claro si no. Admin corre como dueño.
   Por qué derivados y no fijos por rol: administración cambia privilegios en caliente; una lista fija devolvería permisos que ya quitó o dejaría la operación a medias con un 403.
 - Alta de ambas tablas en `backend/src/constants/dbPrivileges.ts`, módulo "Pagos", con un campo nuevo `allowed` por tabla (ajustes: solo `SELECT`/`INSERT`; retiros: solo `SELECT`) que `dbPrivileges.service.ts` valida.
   Por qué: toda tabla dada de alta ahí es administrable desde Empleados → Privilegios; sin ese tope un clic daría `UPDATE`/`DELETE` sobre el historial o `INSERT` de retiros a ventas. Con el tope, las tablas son de solo inserción también para la pantalla de privilegios. No se toca `constants/modules.ts`: pagos y comisiones se deciden por rol en la ruta.
@@ -423,7 +426,7 @@ Con la lectura alternativa de D1 volverían S/ 93,33 (360 − 266,67). Si fue un
 - Botón: "Confirmar y pasar S/ 40.00 a saldo". Segunda confirmación (como en `AddCreditModal`) solo cuando hay devolución o se cancelan citas; con devolución 0 y sin citas afectadas basta un clic.
 
 **Saldo — `frontend/src/components/PatientDebtSummary.tsx` (:119-139)**
-- La tarjeta deja de ser un clic único: dos botones, "Agregar saldo" y "Devolver dinero al paciente". Lo ven activo admin, médico y recepción; para ventas aparece deshabilitado con "Lo registra recepción, el médico o administración".
+- La tarjeta deja de ser un clic único: dos botones, "Agregar saldo" y "Devolver dinero al paciente". Lo ven activo admin y médico; para asistente y ventas aparece deshabilitado con "Lo registra el médico o administración".
 - `WithdrawBalanceModal`, calcado de `AddCreditModal`: título "Devolver dinero al paciente (retira saldo a favor)", monto (con "Todo el saldo"), método, nota, "Saldo después del retiro: S/ …", confirmación "Sí, entregué S/ 40.00 por Yape".
 - Deuda y saldo de la tarjeta salen del mismo "pagado neto" del backend.
 
@@ -484,14 +487,14 @@ Fuera de alcance, anotado: las rutas de lotes de comisiones (`/batch/approve` y 
 
 | PR | Contenido | Depende de | Pruebas | Riesgo |
 |---|---|---|---|---|
-| 0 | Consultas de solo lectura en producción: comisiones duplicadas por estado (y paquetes con rechazadas); paquetes cuyo creador no es de ventas; órdenes con total ≠ suma de precios; paquetes con `originalPrice − discount ≠ finalPrice`; sobrepagos; pagos colgados de una orden con tipo distinto de pago de orden; abonos anulados; sesiones repetidas; servicios sin paquete x1 o con varios | — | Ejecución manual; resultado a la dueña | Ninguno. Sin esto no se puede cerrar la limpieza |
+| 0 | Consultas de solo lectura en producción: comisiones duplicadas por estado (y paquetes con rechazadas); paquetes cuyo creador no es de ventas; órdenes con total ≠ suma de precios; paquetes con `originalPrice − discount ≠ finalPrice`; sobrepagos; pagos colgados de una orden con tipo distinto de pago de orden; abonos anulados; sesiones repetidas; paquetes del catálogo cuyo precio por sesión sin descuento no se pudo tomar de un x1 | — | Ejecución manual; resultado a la dueña | Ninguno. Sin esto no se puede cerrar la limpieza |
 | 1 | §2 completo y M1; `PUT attended`; deshacer atención | 0 | Unit de `ensurePackageCommission`: x3 en 3 citas = 1 comisión; dos "Atender" simultáneos; rechazada no renace; cita revertida → renace; aprobada bloquea la reversión. Integración del índice parcial | Los vendedores ven bajar sus totales: avisar antes |
-| 2 | M2; foto del precio de sesión suelta en AC:346 y AC:539; `adjustPatientBalance`; tope de privilegios por tabla | — | Integración de GRANTs (patrón `backend/src/__integration__/__tests__/inventoryDb.integration.test.ts`); paquete nuevo nunca sin foto si existe x1 | Bajo |
+| 2 | M2; precio por sesión sin descuento en el catálogo y en su formulario; foto en AC:346 y AC:539; `adjustPatientBalance`; tope de privilegios por tabla | — | Integración de GRANTs (patrón `backend/src/__integration__/__tests__/inventoryDb.integration.test.ts`); paquete del catálogo nunca sin precio por sesión; paquete vendido nunca sin foto | Bajo |
 | 3 | §9.1 a 9.7 | 2 | Unit de `recalculatePaymentOrder` y `getOrderPaidNet`: anulados, total 0, sobrepago, orden cancelada, devuelto neto; abono anulado descuenta saldo; tipos rechazados en `POST /payments` | Órdenes históricas cambian de estado al recalcularse |
 | 4 | §9.8 y `attendedSessions` calculado | 1, 2 | Unit de validaciones; reagendar tras "no asistió"; `toDelete` + `newOrders` rechazado | Citas viejas con datos inválidos fallan al editarse |
 | 5 | Caso 2: vista previa, confirmación, deshacer, bloqueos, historial de saldo unificado, modal | 1, 3, 4 | Tabla de §7 y ejemplos 3-6 como casos; "la comisión no cambia"; reintento tras respuesta perdida = 200 `replayed`; 409 por montos; conclusión y anulación de pago simultáneas; no se atiende una cita de paquete concluido; Cypress `cypress/e2e/patients/patient-detail.cy.ts` | El mayor: es la operación que mueve dinero; la fórmula D1 ya está confirmada |
 | 6 | Caso 1: backend y botón en la cita | 5 | Ejemplos 1-2 por estado de orden, variante con "no asistió"; la cita de origen nunca se cancela; Cypress de citas | Citas futuras canceladas por sorpresa: el resumen las lista |
-| 7 | Retiro de saldo (admin, médico y recepción), anulación (solo admin) y caja del día con el listado de retiros y su autor | 3 | Retiro > saldo = 409; doble clic; ventas recibe 403; ampliar `collectedPayments.unit.test.ts` y el doble de `activity.metrics.test.ts` | Los reportes muestran una cifra nueva |
+| 7 | Retiro de saldo (admin y médico), anulación (solo admin) y caja del día con el listado de retiros y su autor | 3 | Retiro > saldo = 409; doble clic; asistente y ventas reciben 403; ampliar `collectedPayments.unit.test.ts` y el doble de `activity.metrics.test.ts` | Los reportes muestran una cifra nueva |
 | 8 | Actualizar `MODULO_COMISIONES.md`, `REGLAS_DE_NEGOCIO.md` §9 y `CLAUDE.md` | 5, 6, 7 | — | Bajo |
 
 - Los PR 1, 3 y 4 valen por sí solos. Los PR 5 y 7 pueden ir en paralelo; D2 queda completo cuando están ambos.
@@ -500,9 +503,9 @@ Fuera de alcance, anotado: las rutas de lotes de comisiones (`/batch/approve` y 
 
 ---
 
-## 11. Preguntas abiertas para la dueña
+## 11. Decisiones de la dueña y sus efectos
 
-**Ya respondidas:** sesiones hechas a precio de sesión suelta (S1); la comisión es de quien vendió el paquete (S3); retiran saldo el personal médico y recepción, además de administración (S4); se puede retirar todo el saldo, como una transacción más que lo descuenta (S5); las comisiones duplicadas ya pagadas se dejan y se listan, y las pendientes o aprobadas sin pagar que sobren se cancelan (S6).
+**Ya respondidas:** sesiones hechas a precio de sesión suelta (S1); la comisión es de quien vendió el paquete (S3); el paquete nuevo entra a su precio de catálogo y el catálogo guarda el precio por sesión sin descuento (S2); retira saldo el personal médico, además de administración (S4); se puede retirar todo el saldo, como una transacción más que lo descuenta (S5); las comisiones duplicadas ya pagadas se dejan y se listan, y las pendientes o aprobadas sin pagar que sobren se cancelan (S6).
 
 Con esa regla, los soles que vuelven son:
 
@@ -512,10 +515,8 @@ Con esa regla, los soles que vuelven son:
 | x3 de S/ 400 vendido a S/ 360, 2 hechas | **S/ 0** |
 | x6 de S/ 900 (sesión suelta S/ 200), 5 hechas | **S/ 0** |
 
-**Siguen abiertas.** Si no hay respuesta, se implementa la opción por defecto.
+No queda ninguna pregunta abierta.
 
-1. **(S2, bloquea el PR 6)** Al cambiar de paquete antes de empezar, el nuevo entra a su precio con descuento, es decir, el precio del paquete en el catálogo. Falta saber: si al x3 se le había pactado a mano un precio menor (por ejemplo S/ 360 en vez de S/ 400), ¿el x1 nuevo también lleva una rebaja, o entra a su precio de catálogo (S/ 180)? Por defecto: **precio de catálogo, sin arrastrar la rebaja manual**.
-2. **(S4, bloquea el PR 7)** ¿"Recepción" es el rol `assistant` del sistema? Por defecto: **sí**; ventas no puede retirar.
 ---
 
 ## Lo que este plan no pudo comprobar
