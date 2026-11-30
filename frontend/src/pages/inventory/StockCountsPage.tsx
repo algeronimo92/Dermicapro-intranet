@@ -95,6 +95,13 @@ export function StockCountsPage() {
       isLoading={loading}
       error={error}
     >
+      {/* El conteo es, por ahora, lo único que descuenta lo usado o vendido:
+          las ventas a clientes todavía no se registran en el sistema. */}
+      <p className="count-explainer">
+        <strong>Al guardar un conteo, el stock de cada producto se actualiza a lo contado.</strong>{' '}
+        Por ahora así se descuenta lo que se usó o se vendió, porque las ventas a clientes todavía no se registran en el sistema.
+        Lo que llega se suma con una compra.
+      </p>
       {status && (
         <div className={`count-today${status.doneToday ? ' is-done' : ''}`} role="status">
           <span className="count-today__state">
