@@ -255,3 +255,14 @@
   flex-basis: 100%;
   font-weight: 600;
 }
+
+/* Factura preparada: todavía no está en Facturas. */
+.purchase-invoice__pending {
+  display: block;
+  margin-top: 4px;
+  font-size: var(--font-size-xs);
+  color: var(--color-warning-dark);
+}
+
+.purchase-invoice__save-error p { margin: 0 0 var(--spacing-xs); }
+.purchase-invoice__save-actions { display: flex; flex-wrap: wrap; gap: var(--spacing-xs); }

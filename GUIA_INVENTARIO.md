@@ -137,11 +137,15 @@ nada: vuelve a contar solo las filas marcadas y guarda de nuevo.
 
 ### Con factura
 
-1. Si la factura todavía no está en el sistema, regístrala primero en
-   **Facturas** con categoría **Productos** (también cuando lo que llegó son
-   insumos), con su foto o PDF.
-2. En **Compras → Registrar compra**, elige esa factura y agrega cada producto
-   con la cantidad que llegó.
+1. En **Compras → Registrar compra**, toca **Registrar factura**, sube su foto
+   o PDF y llena (o lee con IA) sus datos. Al tocar **Usar esta factura** la
+   factura queda preparada, todavía no guardada.
+2. Agrega cada producto con la cantidad que llegó y toca **Revisar y
+   registrar**. Recién ahí se guardan juntas la factura (en Facturas, como
+   **Productos**, también cuando lo que llegó son insumos) y la compra. Si sales
+   sin registrar la compra, la factura no se guarda.
+
+Si la factura ya estaba en Facturas, usa **Elegir una ya registrada**.
 
 Solo una **Factura** o una **Boleta** suma stock. Una **nota de crédito** o de
 débito no: si devolviste productos, va en Devoluciones.

@@ -5,6 +5,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { Modal } from '../../components/Modal';
 import { PageDetailLayout } from '../../components/templates';
 import { PurchaseInvoicePicker } from '../../components/inventory/PurchaseInvoicePicker';
+import { isPendingInvoice } from '../../components/inventory/pendingInvoice';
 import {
   apiErrorMessage,
   formatDateOnly,
@@ -93,7 +94,7 @@ export function PurchaseDetailPage() {
                 {/* Sin onItemsRead: las líneas leídas no se proponen, el stock ya se sumó. */}
                 <PurchaseInvoicePicker
                   value={null}
-                  onChange={(invoice) => { setAttachError(null); setPendingInvoice(invoice); }}
+                  onChange={(invoice) => { setAttachError(null); setPendingInvoice(invoice && !isPendingInvoice(invoice) ? invoice : null); }}
                   hint="Sólo se liga la factura: los productos y el stock de esta compra no cambian."
                   disabled={attaching}
                 />
