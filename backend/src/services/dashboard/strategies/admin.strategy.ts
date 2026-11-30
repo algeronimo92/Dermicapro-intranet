@@ -6,6 +6,7 @@ import {
 import { ActivityMetricsService } from '../activity.metrics';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { COLLECTED_PAYMENTS } from '../../collectedPayments';
+import { EARNED_COMMISSION_STATUSES } from '../../commission.service';
 type Decimal = Prisma.Decimal;
 
 /**
@@ -223,6 +224,8 @@ export class AdminDashboardStrategy extends BaseDashboardStrategy {
       _sum: { commissionAmount: true },
       where: {
         createdAt: dateRange,
+        // Las canceladas y rechazadas no suman al total.
+        status: { in: [...EARNED_COMMISSION_STATUSES] },
       },
     });
 

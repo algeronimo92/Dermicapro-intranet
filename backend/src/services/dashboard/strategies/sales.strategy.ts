@@ -4,6 +4,7 @@ import {
   DashboardFilters,
 } from '../../../types/dashboard.types';
 import { Prisma } from '@prisma/client';
+import { EARNED_COMMISSION_STATUSES } from '../../commission.service';
 type Decimal = Prisma.Decimal;
 
 /**
@@ -84,6 +85,8 @@ export class SalesDashboardStrategy extends BaseDashboardStrategy {
       where: {
         salesPersonId: userId,
         createdAt: dateRange,
+        // Las canceladas y rechazadas no son comisión ganada.
+        status: { in: [...EARNED_COMMISSION_STATUSES] },
       },
     });
 
