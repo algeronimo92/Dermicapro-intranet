@@ -8,7 +8,8 @@ import { ProductFormModal } from '../../components/ProductFormModal';
 import { LowStockIcon } from '../../components/inventory/LowStockIcon';
 import { PageDetailLayout } from '../../components/templates';
 import { PurchaseInvoicePicker } from '../../components/inventory/PurchaseInvoicePicker';
-import { isPendingInvoice, type PurchaseInvoiceValue } from '../../components/inventory/pendingInvoice';
+import { isPendingInvoice, type PendingInvoiceError, type PurchaseInvoiceValue } from '../../components/inventory/pendingInvoice';
+import { saveErrorInfo } from '../../utils/invoiceEntry';
 import { PurchaseReviewModal } from '../../components/inventory/PurchaseReviewModal';
 import { ReadInvoiceLines } from '../../components/inventory/ReadInvoiceLines';
 import { SimilarProductsModal } from '../../components/inventory/SimilarProductsModal';
@@ -101,6 +102,7 @@ export function PurchaseFormPage() {
   const [note, setNote] = useState('');
   // Elegida de Facturas (ya guardada) o preparada aquí (se guarda al registrar la compra).
   const [invoice, setInvoice] = useState<PurchaseInvoiceValue | null>(null);
+  const [invoiceSaveError, setInvoiceSaveError] = useState<PendingInvoiceError | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [search, setSearch] = useState('');
   // Lo leído de la factura con IA: se propone y la persona decide qué agregar.
@@ -304,9 +306,10 @@ export function PurchaseFormPage() {
   };
 
   // Al quitar o cambiar la factura, sus líneas leídas dejan de proponerse.
-  const changeInvoice = (next: PurchaseInvoiceValue | null) => {
+  const changeInvoice = (next: PurchaseInvoiceValue | null, options?: { keepRead?: boolean }) => {
     const key = (v: PurchaseInvoiceValue | null) => (v && !isPendingInvoice(v) ? v.id : v);
-    if (key(next) !== key(invoice)) clearReadItems();
+    if (!options?.keepRead && key(next) !== key(invoice)) clearReadItems();
+    setInvoiceSaveError(null);
     setInvoice(next);
   };
 
@@ -407,9 +410,10 @@ export function PurchaseFormPage() {
         try {
           saved = await invoicesService.create(invoice.form);
         } catch (err) {
-          const duplicate = axios.isAxiosError(err) && err.response?.status === 409;
-          setError(`${apiErrorMessage(err, 'No se pudo guardar la factura.')} La compra no se registró.${
-            duplicate ? ' Quita esta factura y usa «Elegir una ya registrada».' : ''}`);
+          // El detalle y cómo seguir van en la tarjeta de la factura (corregirla,
+          // usarla sin la foto o usar la ya registrada) sin perder lo leído.
+          setInvoiceSaveError(saveErrorInfo(err, 'No se pudo guardar el comprobante'));
+          setError('La compra no se registró porque no se pudo guardar su factura. Revísala en la sección Factura.');
           setReviewOpen(false);
           return;
         }
@@ -532,7 +536,7 @@ export function PurchaseFormPage() {
 
           <section className="purchase-card">
             <h2>Factura</h2>
-            <PurchaseInvoicePicker value={invoice} onChange={changeInvoice} deferRegistration onItemsRead={handleItemsRead} disabled={saving} />
+            <PurchaseInvoicePicker value={invoice} onChange={changeInvoice} saveError={invoiceSaveError} deferRegistration onItemsRead={handleItemsRead} disabled={saving} />
           </section>
 
           <div ref={readCardRef}>

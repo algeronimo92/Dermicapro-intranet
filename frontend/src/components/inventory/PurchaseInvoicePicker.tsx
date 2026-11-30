@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FilePlus2, FileSearch, FileText, X } from 'lucide-react';
+import { FilePlus2, FileSearch, FileText, Pencil, X } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { Modal } from '../Modal';
 import { InvoiceEntryForm } from '../InvoiceEntryForm';
@@ -13,11 +13,14 @@ import {
   type InvoiceSummary,
 } from '../../services/inventory.service';
 import { isPurchaseDocument } from './purchaseLines';
-import { isPendingInvoice, pendingFromForm, type PurchaseInvoiceValue } from './pendingInvoice';
+import { isPendingInvoice, pendingFromForm, withoutAttachments, type PendingInvoiceError, type PurchaseInvoiceValue } from './pendingInvoice';
 
 interface PurchaseInvoicePickerProps {
   value: PurchaseInvoiceValue | null;
-  onChange: (invoice: PurchaseInvoiceValue | null) => void;
+  /** `keepRead`: es la misma factura (corregida o reemplazada por la ya registrada): no se descartan sus líneas leídas. */
+  onChange: (invoice: PurchaseInvoiceValue | null, options?: { keepRead?: boolean }) => void;
+  /** No se pudo guardar la factura preparada al registrar la compra. */
+  saveError?: PendingInvoiceError | null;
   /**
    * Registrar compra: la factura nueva solo se prepara aquí y se guarda al
    * registrar la compra. Sin esto (adjuntarla a una compra ya registrada) se
@@ -40,7 +43,7 @@ interface PurchaseInvoicePickerProps {
  * Facturas, fijado como Productos) o se elige una de Productos ya registrada
  * que todavía no tenga compra. Queda visible también en Facturas.
  */
-export function PurchaseInvoicePicker({ value, onChange, deferRegistration, onItemsRead, disabled, hint }: PurchaseInvoicePickerProps) {
+export function PurchaseInvoicePicker({ value, onChange, saveError, deferRegistration, onItemsRead, disabled, hint }: PurchaseInvoicePickerProps) {
   const { modules } = useAuth();
   const canRegister = modules.invoices.create;
   const canPick = modules.invoices.view;
@@ -50,6 +53,7 @@ export function PurchaseInvoicePicker({ value, onChange, deferRegistration, onIt
   const [error, setError] = useState<string | null>(null);
   // Se registró una nota de crédito/débito: queda en Facturas, pero no es una compra.
   const [notPurchaseType, setNotPurchaseType] = useState<string | null>(null);
+  const [usingExisting, setUsingExisting] = useState(false);
 
   if (!canRegister && !canPick) {
     return <p className="purchase-invoice__hint">No tienes acceso a Facturas: la compra se registrará sin factura.</p>;
@@ -97,16 +101,38 @@ export function PurchaseInvoicePicker({ value, onChange, deferRegistration, onIt
     if (onItemsRead && extracted?.items.length) onItemsRead(extracted.items);
   };
 
+  // Al corregir una factura preparada, el formulario se abre con lo que ya tenía.
+  const editing = isPendingInvoice(value) ? value : null;
+
   const handlePrepared = (form: FormData, extracted?: ExtractedInvoice) => {
-    const pending = pendingFromForm(form);
+    const pending = pendingFromForm(form, extracted);
     setRegisterOpen(false);
     setNotPurchaseType(null);
     if (pending.documentType && !isPurchaseDocument(pending.documentType)) {
       setNotPurchaseType(pending.documentType);
       return;
     }
-    onChange(pending);
-    if (onItemsRead && extracted?.items.length) onItemsRead(extracted.items);
+    // Corregida sin volver a leer: las líneas leídas siguen valiendo.
+    const sameRead = !!editing && extracted === editing.extracted;
+    onChange(pending, { keepRead: sameRead });
+    if (!sameRead && onItemsRead && extracted?.items.length) onItemsRead(extracted.items);
+  };
+
+  const chooseExisting = async (id: string) => {
+    setUsingExisting(true);
+    setError(null);
+    try {
+      const summary = await invoicesService.detail(id, new AbortController().signal);
+      if (summary.documentType && !isPurchaseDocument(summary.documentType)) {
+        setNotPurchaseType(summary.documentType);
+        return;
+      }
+      onChange(summary, { keepRead: true });
+    } catch (err) {
+      setError(apiErrorMessage(err, 'No se pudo abrir la factura ya registrada'));
+    } finally {
+      setUsingExisting(false);
+    }
   };
 
   const pending = isPendingInvoice(value);
@@ -128,6 +154,11 @@ export function PurchaseInvoicePicker({ value, onChange, deferRegistration, onIt
               </span>
             )}
           </div>
+          {pending && (
+            <button type="button" className="purchase-invoice__remove" onClick={() => setRegisterOpen(true)} disabled={disabled} aria-label="Corregir la factura">
+              <Pencil size={16} />
+            </button>
+          )}
           <button type="button" className="purchase-invoice__remove" onClick={() => onChange(null)} disabled={disabled} aria-label="Quitar la factura">
             <X size={16} />
           </button>
@@ -150,6 +181,29 @@ export function PurchaseInvoicePicker({ value, onChange, deferRegistration, onIt
         </div>
       )}
 
+      {pending && saveError && isPendingInvoice(value) && (
+        <div className="alert alert-error purchase-invoice__save-error" role="alert">
+          <p>No se pudo guardar la factura: {saveError.message}</p>
+          <div className="purchase-invoice__save-actions">
+            {saveError.storage && (
+              <button type="button" className="action-btn secondary" onClick={() => onChange(withoutAttachments(value), { keepRead: true })} disabled={disabled}>
+                Usar sin la foto (se adjunta después)
+              </button>
+            )}
+            {saveError.existingId && (
+              <button type="button" className="action-btn secondary" onClick={() => void chooseExisting(saveError.existingId!)} disabled={disabled || usingExisting}>
+                {usingExisting ? 'Abriendo…' : 'Usar la ya registrada'}
+              </button>
+            )}
+            {!saveError.storage && (
+              <button type="button" className="action-btn secondary" onClick={() => setRegisterOpen(true)} disabled={disabled}>
+                <Pencil size={14} aria-hidden /> Corregir la factura
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {notPurchaseType && (
         <div className="alert alert-warning" role="alert">
           Ese comprobante es una {notPurchaseType.toLowerCase()}:{' '}
@@ -159,12 +213,13 @@ export function PurchaseInvoicePicker({ value, onChange, deferRegistration, onIt
         </div>
       )}
 
-      <Modal isOpen={registerOpen} onClose={() => setRegisterOpen(false)} title="Factura de la compra" size="large">
+      <Modal isOpen={registerOpen} onClose={() => setRegisterOpen(false)} title={editing ? 'Corregir la factura' : 'Factura de la compra'} size="large">
         {registerOpen && (
           <InvoiceEntryForm
             fixedCategory="products"
             onSaved={handleRegistered}
             {...(deferRegistration && { onPrepared: handlePrepared })}
+            {...(editing && { prepared: { data: editing.form, extracted: editing.extracted } })}
             cancel={<button type="button" className="btn btn-secondary" onClick={() => setRegisterOpen(false)}>Cancelar</button>}
           />
         )}
