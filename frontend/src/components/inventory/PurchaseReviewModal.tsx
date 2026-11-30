@@ -13,7 +13,7 @@ interface PurchaseReviewModalProps {
   isOpen: boolean;
   lines: ReviewLine[];
   purchaseDate: string;
-  invoice: InvoiceSummary | null;
+  invoice: Pick<InvoiceSummary, 'documentType' | 'issuerName'> | null;
   /** Líneas leídas de la factura que no se agregaron ni descartaron. */
   pendingReadCount: number;
   /** La compra está marcada como carga inicial del inventario. */

@@ -55,6 +55,12 @@ interface InvoiceEntryFormProps {
    * registrada» en vez de solo enlazarla (p. ej. desde Registrar compra).
    */
   onUseExisting?: (invoiceId: string) => void;
+  /**
+   * Preparar sin guardar: el formulario valida y entrega los datos (con los
+   * adjuntos) en vez de registrarlos. La factura de una compra se guarda recién
+   * al registrar la compra, para no dejar facturas sueltas si la compra no sigue.
+   */
+  onPrepared?: (data: FormData, extracted?: ExtractedInvoice) => void;
 }
 
 function initialValues(invoice?: InvoiceDetail): FieldValues {
@@ -82,7 +88,7 @@ const displayValue = (name: string, value: string) =>
  * persona ya escribió: antes cada lectura volvía a montar el formulario y
  * borraba, sin aviso, las correcciones hechas a mano.
  */
-export function InvoiceEntryForm({ initialInvoice, fixedCategory, onSaved, cancel, onUseExisting }: InvoiceEntryFormProps) {
+export function InvoiceEntryForm({ initialInvoice, fixedCategory, onSaved, cancel, onUseExisting, onPrepared }: InvoiceEntryFormProps) {
   const { modules } = useAuth();
   const idPrefix = useId();
   const formRef = useRef<HTMLFormElement>(null);
@@ -205,6 +211,10 @@ export function InvoiceEntryForm({ initialInvoice, fixedCategory, onSaved, cance
     }
     setError('');
     setSaveIssue({ storage: false });
+    if (onPrepared) {
+      onPrepared(data, extracted ?? undefined);
+      return;
+    }
     setSaving(true);
     try {
       const invoice = initialInvoice ? await invoicesService.update(initialInvoice.id, data) : await invoicesService.create(data);
@@ -382,7 +392,7 @@ export function InvoiceEntryForm({ initialInvoice, fixedCategory, onSaved, cance
       )}
       <div className="invoice-actions invoice-form-actions">
         {cancel}
-        <button className="btn btn-primary" type="submit" disabled={busy || !defaults}>{saving ? 'Guardando…' : 'Guardar comprobante'}</button>
+        <button className="btn btn-primary" type="submit" disabled={busy || !defaults}>{saving ? 'Guardando…' : onPrepared ? 'Usar esta factura' : 'Guardar comprobante'}</button>
       </div>
 
       <Modal isOpen={!!pendingPlan} onClose={() => pendingPlan && applyPlan(pendingPlan, true)} title="¿Reemplazar lo que escribiste?" size="small">

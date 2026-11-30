@@ -8,6 +8,7 @@ import { ProductFormModal } from '../../components/ProductFormModal';
 import { LowStockIcon } from '../../components/inventory/LowStockIcon';
 import { PageDetailLayout } from '../../components/templates';
 import { PurchaseInvoicePicker } from '../../components/inventory/PurchaseInvoicePicker';
+import { isPendingInvoice, type PurchaseInvoiceValue } from '../../components/inventory/pendingInvoice';
 import { PurchaseReviewModal } from '../../components/inventory/PurchaseReviewModal';
 import { ReadInvoiceLines } from '../../components/inventory/ReadInvoiceLines';
 import { SimilarProductsModal } from '../../components/inventory/SimilarProductsModal';
@@ -30,11 +31,10 @@ import {
   newClientRequestId,
   replayMismatchId,
   todayKey,
-  type InvoiceSummary,
   type Product,
 } from '../../services/inventory.service';
 import { notifyInventoryChanged } from '../../services/notifications.service';
-import type { ExtractedInvoiceItem } from '../../services/invoices.service';
+import { invoicesService, type ExtractedInvoiceItem } from '../../services/invoices.service';
 import { matchProduct, presentationMismatch, rankProductMatches, similarProducts } from '../../utils/productMatch';
 import { descriptionKey, matchesProductQuery } from '../../utils/productSearch';
 import { formatDateTime } from '../../utils/dateUtils';
@@ -99,7 +99,8 @@ export function PurchaseFormPage() {
 
   const [purchaseDate, setPurchaseDate] = useState(todayKey());
   const [note, setNote] = useState('');
-  const [invoice, setInvoice] = useState<InvoiceSummary | null>(null);
+  // Elegida de Facturas (ya guardada) o preparada aquí (se guarda al registrar la compra).
+  const [invoice, setInvoice] = useState<PurchaseInvoiceValue | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [search, setSearch] = useState('');
   // Lo leído de la factura con IA: se propone y la persona decide qué agregar.
@@ -187,12 +188,12 @@ export function PurchaseFormPage() {
         clientRequestId,
         purchaseDate,
         note,
-        invoice,
+        // Una factura preparada lleva fotos: no cabe en el borrador. Al retomarlo
+        // se vuelve a adjuntar y leer, así que tampoco se guardan sus líneas leídas.
+        ...(isPendingInvoice(invoice)
+          ? { invoice: null, readItems: [], readTotal: 0, readAdded: 0, aliases: [] }
+          : { invoice, readItems, readTotal, readAdded, aliases }),
         lines: lines.map(l => ({ productId: l.product.id, quantity: l.quantity, ...(l.fromInvoice && { fromInvoice: l.fromInvoice }) })),
-        readItems,
-        readTotal,
-        readAdded,
-        aliases,
       });
     }, AUTOSAVE_MS);
     return () => clearTimeout(timer);
@@ -303,8 +304,9 @@ export function PurchaseFormPage() {
   };
 
   // Al quitar o cambiar la factura, sus líneas leídas dejan de proponerse.
-  const changeInvoice = (next: InvoiceSummary | null) => {
-    if ((next?.id ?? null) !== (invoice?.id ?? null)) clearReadItems();
+  const changeInvoice = (next: PurchaseInvoiceValue | null) => {
+    const key = (v: PurchaseInvoiceValue | null) => (v && !isPendingInvoice(v) ? v.id : v);
+    if (key(next) !== key(invoice)) clearReadItems();
     setInvoice(next);
   };
 
@@ -396,10 +398,34 @@ export function PurchaseFormPage() {
     setError(null);
     try {
       const chosen = invoice ? aliases.filter(a => inPurchase.has(a.productId)) : [];
+      // La factura preparada se guarda recién ahora, junto con la compra. Si la
+      // compra falla después, la factura ya guardada queda elegida: reintentar
+      // no la duplica.
+      let invoiceId: string | null = null;
+      if (isPendingInvoice(invoice)) {
+        let saved: { id: string };
+        try {
+          saved = await invoicesService.create(invoice.form);
+        } catch (err) {
+          const duplicate = axios.isAxiosError(err) && err.response?.status === 409;
+          setError(`${apiErrorMessage(err, 'No se pudo guardar la factura.')} La compra no se registró.${
+            duplicate ? ' Quita esta factura y usa «Elegir una ya registrada».' : ''}`);
+          setReviewOpen(false);
+          return;
+        }
+        invoiceId = saved.id;
+        setInvoice({
+          id: saved.id, documentType: invoice.documentType, series: invoice.series, number: invoice.number,
+          issuerRuc: invoice.issuerRuc, issuerName: invoice.issuerName, issueDate: invoice.issueDate,
+          currency: invoice.currency, total: invoice.total,
+        });
+      } else if (invoice) {
+        invoiceId = invoice.id;
+      }
       const { id } = await inventoryService.createPurchase({
         clientRequestId,
         purchaseDate,
-        invoiceId: invoice?.id ?? null,
+        invoiceId,
         note: note.trim() || undefined,
         items: lines.map(l => ({ productId: l.product.id, quantity: Number(l.quantity) })),
         ...(chosen.length > 0 && { aliases: chosen }),
@@ -506,7 +532,7 @@ export function PurchaseFormPage() {
 
           <section className="purchase-card">
             <h2>Factura</h2>
-            <PurchaseInvoicePicker value={invoice} onChange={changeInvoice} onItemsRead={handleItemsRead} disabled={saving} />
+            <PurchaseInvoicePicker value={invoice} onChange={changeInvoice} deferRegistration onItemsRead={handleItemsRead} disabled={saving} />
           </section>
 
           <div ref={readCardRef}>

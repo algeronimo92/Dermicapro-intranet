@@ -13,10 +13,17 @@ import {
   type InvoiceSummary,
 } from '../../services/inventory.service';
 import { isPurchaseDocument } from './purchaseLines';
+import { isPendingInvoice, pendingFromForm, type PurchaseInvoiceValue } from './pendingInvoice';
 
 interface PurchaseInvoicePickerProps {
-  value: InvoiceSummary | null;
-  onChange: (invoice: InvoiceSummary | null) => void;
+  value: PurchaseInvoiceValue | null;
+  onChange: (invoice: PurchaseInvoiceValue | null) => void;
+  /**
+   * Registrar compra: la factura nueva solo se prepara aquí y se guarda al
+   * registrar la compra. Sin esto (adjuntarla a una compra ya registrada) se
+   * guarda en el momento.
+   */
+  deferRegistration?: boolean;
   /**
    * Líneas leídas con IA de la factura recién registrada: la compra las
    * propone como productos. Sin esta función (adjuntar la factura a una compra
@@ -33,7 +40,7 @@ interface PurchaseInvoicePickerProps {
  * Facturas, fijado como Productos) o se elige una de Productos ya registrada
  * que todavía no tenga compra. Queda visible también en Facturas.
  */
-export function PurchaseInvoicePicker({ value, onChange, onItemsRead, disabled, hint }: PurchaseInvoicePickerProps) {
+export function PurchaseInvoicePicker({ value, onChange, deferRegistration, onItemsRead, disabled, hint }: PurchaseInvoicePickerProps) {
   const { modules } = useAuth();
   const canRegister = modules.invoices.create;
   const canPick = modules.invoices.view;
@@ -90,6 +97,20 @@ export function PurchaseInvoicePicker({ value, onChange, onItemsRead, disabled, 
     if (onItemsRead && extracted?.items.length) onItemsRead(extracted.items);
   };
 
+  const handlePrepared = (form: FormData, extracted?: ExtractedInvoice) => {
+    const pending = pendingFromForm(form);
+    setRegisterOpen(false);
+    setNotPurchaseType(null);
+    if (pending.documentType && !isPurchaseDocument(pending.documentType)) {
+      setNotPurchaseType(pending.documentType);
+      return;
+    }
+    onChange(pending);
+    if (onItemsRead && extracted?.items.length) onItemsRead(extracted.items);
+  };
+
+  const pending = isPendingInvoice(value);
+
   return (
     <div className="purchase-invoice">
       {value ? (
@@ -98,9 +119,14 @@ export function PurchaseInvoicePicker({ value, onChange, onItemsRead, disabled, 
           <div>
             <strong>{value.documentType}{(value).series && (value).number ? ` ${(value).series}-${(value).number}` : ''} · {value.issuerName}</strong>
             <span>
-              {[value.issuerRuc && `RUC ${value.issuerRuc}`, formatDateOnly(value.issueDate), formatInvoiceAmount(value)]
+              {[value.issuerRuc && `RUC ${value.issuerRuc}`, value.issueDate && formatDateOnly(value.issueDate), formatInvoiceAmount(value)]
                 .filter(Boolean).join(' · ')}
             </span>
+            {pending && (
+              <span className="purchase-invoice__pending">
+                Se guardará en Facturas al registrar la compra. Si sales sin registrarla, no se guarda.
+              </span>
+            )}
           </div>
           <button type="button" className="purchase-invoice__remove" onClick={() => onChange(null)} disabled={disabled} aria-label="Quitar la factura">
             <X size={16} />
@@ -126,7 +152,8 @@ export function PurchaseInvoicePicker({ value, onChange, onItemsRead, disabled, 
 
       {notPurchaseType && (
         <div className="alert alert-warning" role="alert">
-          Ese comprobante es una {notPurchaseType.toLowerCase()}: quedó guardado en Facturas, pero no suma stock.
+          Ese comprobante es una {notPurchaseType.toLowerCase()}:{' '}
+          {deferRegistration ? 'no corresponde a una compra y no se guardó (regístralo en Facturas si lo necesitas).' : 'quedó guardado en Facturas, pero no suma stock.'}
           {' '}Si devolviste productos al proveedor, regístralo en{' '}
           {modules.inventory.return ? <Link to="/inventory/returns/new">Devoluciones</Link> : 'Devoluciones'}.
         </div>
@@ -137,6 +164,7 @@ export function PurchaseInvoicePicker({ value, onChange, onItemsRead, disabled, 
           <InvoiceEntryForm
             fixedCategory="products"
             onSaved={handleRegistered}
+            {...(deferRegistration && { onPrepared: handlePrepared })}
             cancel={<button type="button" className="btn btn-secondary" onClick={() => setRegisterOpen(false)}>Cancelar</button>}
           />
         )}
