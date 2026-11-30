@@ -13,6 +13,13 @@ export interface DbTable {
   name: string;
   label: string;
   module: string;
+  /**
+   * Tope de lo que se puede dar desde la pantalla (si falta, los cuatro).
+   * Es para tablas que son historial: marcar "Modificar" o "Eliminar" con un
+   * clic dejaría reescribirlo. Lo que quede fuera del tope sólo lo da una
+   * migración; la pantalla lo muestra como fijo y no lo quita.
+   */
+  allowed?: readonly ObjectPrivilege[];
 }
 
 export const DB_TABLES: DbTable[] = [
@@ -28,6 +35,11 @@ export const DB_TABLES: DbTable[] = [
   { name: 'ordenes_de_pago',                label: 'Órdenes de pago',             module: 'Pagos' },
   { name: 'payments',                       label: 'Pagos',                       module: 'Pagos' },
   { name: 'commissions',                    label: 'Comisiones',                  module: 'Pagos' },
+  // Historial de cambios de paquete y devoluciones a saldo: sólo se inserta.
+  { name: 'service_instance_adjustments',   label: 'Ajustes de paquetes vendidos', module: 'Pagos', allowed: ['SELECT', 'INSERT'] },
+  // Dinero entregado al paciente. Registrar retiros (INSERT) es del personal
+  // médico por decisión de la dueña y lo fija la migración, no esta pantalla.
+  { name: 'balance_withdrawals',            label: 'Retiros de saldo a favor',    module: 'Pagos', allowed: ['SELECT'] },
   { name: 'registered_invoices',            label: 'Facturas',                    module: 'Facturas' },
   { name: 'registered_invoice_attachments', label: 'Adjuntos de facturas',        module: 'Facturas' },
   { name: 'invoice_object_deletions',       label: 'Limpieza de adjuntos',        module: 'Facturas' },
@@ -52,3 +64,7 @@ export const DB_TABLE_NAMES = new Set(DB_TABLES.map(t => t.name));
 
 export const tableLabel = (name: string): string =>
   DB_TABLES.find(t => t.name === name)?.label ?? name;
+
+/** Privilegios de la tabla que se administran desde la pantalla. */
+export const allowedPrivileges = (name: string): readonly ObjectPrivilege[] =>
+  DB_TABLES.find(t => t.name === name)?.allowed ?? OBJECT_PRIVILEGES;

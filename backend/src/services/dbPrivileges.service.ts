@@ -1,6 +1,6 @@
 import prisma from '../config/database';
 import { DB_MANAGED_ROLES, dbRoleFor } from '../config/dbRoleContext';
-import { DB_TABLE_NAMES, DB_TABLES, OBJECT_PRIVILEGES, ObjectPrivilege } from '../constants/dbPrivileges';
+import { allowedPrivileges, DB_TABLE_NAMES, DB_TABLES, OBJECT_PRIVILEGES, ObjectPrivilege, tableLabel } from '../constants/dbPrivileges';
 import { MODULES, ModuleAccess, ModuleAction, ModuleKey, TablePrivilege } from '../constants/modules';
 import { AppError } from '../middlewares/errorHandler';
 import { accessFromGrants } from './moduleAccess.service';
@@ -27,6 +27,12 @@ export interface RolePrivileges {
   /** Roles emp_<id> de los empleados que heredan estos privilegios. */
   members: RoleMember[];
   grants: RoleGrants;
+  /**
+   * Privilegios que el rol tiene fuera del tope de su tabla (`allowed` en
+   * constants/dbPrivileges.ts). Los dio una migración; la pantalla los muestra
+   * pero no los da ni los quita.
+   */
+  fixedGrants: RoleGrants;
   /** Qué acciones de Facturas e Inventario le dan esos privilegios hoy. */
   access: ModuleAccess;
   system: SystemPrivileges;
@@ -54,6 +60,9 @@ export function normalizeGrants(input: unknown): RoleGrants {
       if (!(OBJECT_PRIVILEGES as readonly unknown[]).includes(p)) {
         throw new AppError(`Privilegio no válido: ${String(p)}`, 400);
       }
+      if (!allowedPrivileges(table).includes(p as ObjectPrivilege)) {
+        throw new AppError(`"${tableLabel(table)}" no admite ${String(p)} desde esta pantalla`, 400);
+      }
       set.add(p as ObjectPrivilege);
     }
     if (MODIFYING.some(p => set.has(p)) && !set.has('SELECT')) {
@@ -71,34 +80,54 @@ export function diffToStatements(dbRole: string, current: RoleGrants, desired: R
     if (!(name in desired)) continue;
     const have = new Set(current[name] ?? []);
     const want = new Set(desired[name]);
-    const grant = OBJECT_PRIVILEGES.filter(p => want.has(p) && !have.has(p));
-    const revoke = OBJECT_PRIVILEGES.filter(p => have.has(p) && !want.has(p));
+    // Lo que queda fuera del tope de la tabla no se toca: ni se da ni se quita.
+    const manageable = allowedPrivileges(name);
+    const grant = manageable.filter(p => want.has(p) && !have.has(p));
+    const revoke = manageable.filter(p => have.has(p) && !want.has(p));
     if (grant.length) statements.push(`GRANT ${grant.join(', ')} ON public."${name}" TO ${dbRole}`);
     if (revoke.length) statements.push(`REVOKE ${revoke.join(', ')} ON public."${name}" FROM ${dbRole}`);
   }
   return statements;
 }
 
-async function readGrants(): Promise<Map<string, RoleGrants>> {
-  const rows = await prisma.$queryRaw<Array<{ grantee: string; table_name: string; privilege_type: string }>>`
+interface GrantRow { grantee: string; table_name: string; privilege_type: string }
+
+export interface RoleGrantState {
+  /** Lo que se administra desde la pantalla. */
+  grants: RoleGrants;
+  /** Lo que el rol tiene fuera del tope de la tabla (fijo por migración). */
+  fixed: RoleGrants;
+}
+
+/** Separa lo que tiene cada rol en administrable y fijo, en el orden de la matriz. */
+export function groupGrants(rows: GrantRow[]): Map<string, RoleGrantState> {
+  const byRole = new Map<string, RoleGrantState>();
+  for (const row of rows) {
+    if (!DB_TABLE_NAMES.has(row.table_name)) continue;
+    if (!(OBJECT_PRIVILEGES as readonly string[]).includes(row.privilege_type)) continue;
+    const privilege = row.privilege_type as ObjectPrivilege;
+    const state = byRole.get(row.grantee) ?? { grants: {}, fixed: {} };
+    const target = allowedPrivileges(row.table_name).includes(privilege) ? state.grants : state.fixed;
+    (target[row.table_name] ??= []).push(privilege);
+    byRole.set(row.grantee, state);
+  }
+  for (const state of byRole.values()) {
+    for (const group of [state.grants, state.fixed]) {
+      for (const table of Object.keys(group)) {
+        group[table] = OBJECT_PRIVILEGES.filter(p => group[table].includes(p));
+      }
+    }
+  }
+  return byRole;
+}
+
+async function readGrants(): Promise<Map<string, RoleGrantState>> {
+  const rows = await prisma.$queryRaw<GrantRow[]>`
     SELECT grantee, table_name, privilege_type
     FROM information_schema.role_table_grants
     WHERE table_schema = 'public' AND grantee LIKE 'app\\_%'
   `;
-  const byRole = new Map<string, RoleGrants>();
-  for (const row of rows) {
-    if (!DB_TABLE_NAMES.has(row.table_name)) continue;
-    if (!(OBJECT_PRIVILEGES as readonly string[]).includes(row.privilege_type)) continue;
-    const grants = byRole.get(row.grantee) ?? {};
-    (grants[row.table_name] ??= []).push(row.privilege_type as ObjectPrivilege);
-    byRole.set(row.grantee, grants);
-  }
-  for (const grants of byRole.values()) {
-    for (const table of Object.keys(grants)) {
-      grants[table] = OBJECT_PRIVILEGES.filter(p => grants[table].includes(p));
-    }
-  }
-  return byRole;
+  return groupGrants(rows);
 }
 
 export async function getRolePrivileges(): Promise<RolePrivileges[]> {
@@ -133,8 +162,9 @@ export async function getRolePrivileges(): Promise<RolePrivileges[]> {
       appRole,
       dbRole,
       displayName: appRoles.find(r => r.name === appRole)?.displayName ?? appRole,
-      grants: grants.get(dbRole) ?? {},
-      access: accessFromGrants(hasGrant(grants.get(dbRole) ?? {})),
+      grants: grants.get(dbRole)?.grants ?? {},
+      fixedGrants: grants.get(dbRole)?.fixed ?? {},
+      access: accessFromGrants(hasGrant(grants.get(dbRole)?.grants ?? {})),
       members: memberRows
         .filter(m => m.group_role === dbRole)
         .map(m => ({ dbRole: m.member, name: m.name ?? m.member })),
@@ -158,7 +188,7 @@ export async function setRolePrivileges(appRole: string, desiredInput: unknown) 
   if (!dbRole) throw new AppError('Ese rol no tiene privilegios de base de datos administrables', 400);
   const desired = normalizeGrants(desiredInput);
 
-  const current = (await readGrants()).get(dbRole) ?? {};
+  const current = (await readGrants()).get(dbRole)?.grants ?? {};
   const statements = diffToStatements(dbRole, current, desired);
   if (statements.length) {
     // Los nombres salen de la lista blanca y de dbRoleFor(): no hay texto del

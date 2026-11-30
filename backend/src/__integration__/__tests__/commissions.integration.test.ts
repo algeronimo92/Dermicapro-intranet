@@ -122,7 +122,7 @@ beforeAll(async () => {
   await prisma.service.create({
     data: { id: serviceId, name: `Servicio de prueba ${serviceId}`, commissionType: 'percentage', commissionRate: 0.05 },
   });
-  await prisma.servicePackage.create({ data: { id: packageId, serviceId, sessions: 3, price: 400, label: 'x3' } });
+  await prisma.servicePackage.create({ data: { id: packageId, serviceId, sessions: 3, price: 400, unitPrice: 180, label: 'x3' } });
 }, 30_000);
 
 afterAll(async () => {

@@ -7,7 +7,13 @@ export interface DbTable {
   name: string;
   label: string;
   module: string;
+  /** Tope de lo que se puede dar desde la pantalla; si falta, todo. */
+  allowed?: ObjectPrivilege[];
 }
+
+/** ¿Se puede dar o quitar este privilegio de la tabla desde la pantalla? */
+export const isManageable = (table: DbTable, privilege: ObjectPrivilege): boolean =>
+  table.allowed === undefined || table.allowed.includes(privilege);
 
 export interface SystemPrivileges {
   superuser: boolean;
@@ -28,6 +34,8 @@ export interface RolePrivileges {
   displayName: string;
   members: RoleMember[];
   grants: RoleGrants;
+  /** Lo que el rol tiene fuera del tope de la tabla: lo fija el sistema. */
+  fixedGrants?: RoleGrants;
   /** Acciones de cada módulo que tiene hoy el rol (según lo guardado en la base). */
   access: Record<string, Record<string, boolean>>;
   system: SystemPrivileges;
