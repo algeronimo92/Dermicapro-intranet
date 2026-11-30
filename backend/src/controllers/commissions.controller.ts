@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import { ROLES } from '../constants/roles';
+import { EARNED_COMMISSION_STATUSES } from '../services/commission.service';
 
 /**
  * Obtener todas las comisiones con filtros
@@ -287,7 +288,13 @@ export const getCommissionsSummaryBySales = async (req: Request, res: Response):
         {} as Record<string, { count: number; amount: number }>
       );
 
-      const totalAmount = personCommissions.reduce(
+      // Los totales son lo ganado: las canceladas y rechazadas quedan en
+      // byStatus, pero no suman.
+      const earned = personCommissions.filter((curr) =>
+        (EARNED_COMMISSION_STATUSES as readonly string[]).includes(curr.status)
+      );
+
+      const totalAmount = earned.reduce(
         (sum, curr) => {
           const amount = curr._sum.commissionAmount || 0;
           return sum + Number(amount);
@@ -295,7 +302,7 @@ export const getCommissionsSummaryBySales = async (req: Request, res: Response):
         0
       );
 
-      const totalCount = personCommissions.reduce((sum, curr) => sum + curr._count, 0);
+      const totalCount = earned.reduce((sum, curr) => sum + curr._count, 0);
 
       return {
         salesPerson: person,

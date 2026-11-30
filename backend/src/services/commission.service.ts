@@ -1,6 +1,29 @@
-import { Prisma } from '@prisma/client';
+import { Commission, Prisma } from '@prisma/client';
+import { AppError } from '../middlewares/errorHandler';
 
 type Decimal = Prisma.Decimal;
+
+/** Estados que cuentan como comisión ganada: las canceladas y rechazadas no suman. */
+export const EARNED_COMMISSION_STATUSES = ['pending', 'approved', 'paid'] as const;
+
+/** Por qué canceló el sistema una comisión (columna system_cancel_reason). */
+export const SYSTEM_CANCEL_REASON = {
+  /** Sobraba: con la regla vieja nacía una por cada sesión atendida. */
+  DUPLICATE_PER_SESSION: 'duplicate_per_session',
+  /** Se deshizo la atención de la cita que la generó; puede nacer otra. */
+  APPOINTMENT_REVERTED: 'appointment_reverted',
+} as const;
+
+/** Lo que hace falta del paquete vendido para calcular su comisión. */
+export interface CommissionableServiceInstance {
+  id: string;
+  serviceId: string;
+  servicePackageId: string;
+  createdById: string;
+  finalPrice: Decimal;
+  service: CommissionSettings & { name: string };
+  servicePackage: CommissionSettings;
+}
 
 export interface CommissionSettings {
   commissionType: string | null;
@@ -54,4 +77,107 @@ export function calculateCommissionAmount(
     commissionRate,
     commissionAmount: Number(baseAmount) * commissionRate,
   };
+}
+
+/**
+ * Pone en fila, hasta el final de la transacción, a todo el que vaya a crear la
+ * comisión de estos paquetes. Dos "Atender" simultáneos sobre el mismo paquete
+ * pasan de a uno: el segundo ya ve la comisión que creó el primero.
+ *
+ * Es un bloqueo consultivo (pg_advisory_xact_lock) y no un FOR UPDATE sobre
+ * service_instances: FOR UPDATE exige el privilegio UPDATE sobre la tabla, y
+ * atender una cita no debe depender de un privilegio que administración puede
+ * quitarle a un rol desde Empleados → Privilegios. Siempre en orden de id, para
+ * que dos citas con los mismos paquetes no se esperen entre sí.
+ */
+export async function lockPackageCommissions(
+  tx: Prisma.TransactionClient,
+  serviceInstanceIds: string[],
+): Promise<void> {
+  const ids = [...new Set(serviceInstanceIds)].sort();
+  for (const id of ids) {
+    // $executeRaw: la función devuelve void y $queryRaw no sabe leerlo.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`package-commission:${id}`}, 0))`;
+  }
+}
+
+/**
+ * Una comisión por paquete vendido: nace al atender su primera sesión y es de
+ * quien vendió el paquete. Si el paquete ya tiene una comisión (del estado que
+ * sea) no crea otra y devuelve null; la única excepción es la que el sistema
+ * canceló porque se deshizo la atención, que sí deja nacer una nueva.
+ *
+ * El llamador debe haber tomado antes el turno con lockPackageCommissions.
+ */
+export async function ensurePackageCommission(
+  tx: Prisma.TransactionClient,
+  serviceInstance: CommissionableServiceInstance,
+  appointmentId: string,
+): Promise<Commission | null> {
+  const existing = await tx.commission.findFirst({
+    where: {
+      serviceInstanceId: serviceInstance.id,
+      // Con NULL, "distinto de" no se cumple en SQL: hay que pedirlo aparte.
+      OR: [
+        { systemCancelReason: null },
+        { systemCancelReason: { not: SYSTEM_CANCEL_REASON.APPOINTMENT_REVERTED } },
+      ],
+    },
+    select: { id: true },
+  });
+  if (existing) return null;
+
+  const baseAmount = serviceInstance.finalPrice;
+  const effectiveCommission = resolveEffectiveCommission(serviceInstance.service, serviceInstance.servicePackage);
+  const { commissionRate, commissionAmount } = calculateCommissionAmount(baseAmount, effectiveCommission);
+
+  return tx.commission.create({
+    data: {
+      salesPersonId: serviceInstance.createdById,
+      // Cita de la primera sesión atendida del paquete.
+      appointmentId,
+      serviceInstanceId: serviceInstance.id,
+      serviceId: serviceInstance.serviceId,
+      servicePackageId: serviceInstance.servicePackageId,
+      commissionRate,
+      baseAmount,
+      commissionAmount,
+      status: 'pending',
+      notes: `Comisión por asistencia a ${serviceInstance.service.name}`,
+    },
+  });
+}
+
+/**
+ * Una cita deja de estar atendida (vuelve a "en atención" o se cancela): la
+ * comisión que nació en ella ya no tiene una atención que la respalde.
+ * - Pendiente: la cancela el sistema; nacerá otra en la siguiente sesión
+ *   atendida del paquete.
+ * - Aprobada o pagada: no se deshace la atención; administración ya la revisó
+ *   y debe decidir primero qué hacer con ella.
+ */
+export async function releasePackageCommissions(
+  tx: Prisma.TransactionClient,
+  appointmentId: string,
+): Promise<number> {
+  // Bloquea las comisiones de la cita: una aprobación simultánea espera y no
+  // se cuela entre la comprobación y la cancelación.
+  const rows = await tx.$queryRaw<{ id: string; status: string }[]>`
+    SELECT id, status::text AS status FROM commissions
+    WHERE appointment_id = ${appointmentId} AND status IN ('pending', 'approved', 'paid')
+    ORDER BY id FOR UPDATE`;
+
+  if (rows.some((row) => row.status !== 'pending')) {
+    throw new AppError(
+      'La comisión de esta cita ya fue aprobada o pagada. Administración debe revisarla antes de deshacer la atención',
+      409,
+    );
+  }
+  if (rows.length === 0) return 0;
+
+  const { count } = await tx.commission.updateMany({
+    where: { id: { in: rows.map((row) => row.id) } },
+    data: { status: 'cancelled', systemCancelReason: SYSTEM_CANCEL_REASON.APPOINTMENT_REVERTED },
+  });
+  return count;
 }
