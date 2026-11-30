@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
-import { History, Package, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, History, Package, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { Modal } from '../../components/Modal';
 import { ProductFormModal } from '../../components/ProductFormModal';
@@ -18,6 +18,7 @@ import {
   type PurchaseDraft,
 } from '../../components/inventory/purchaseDraft';
 import {
+  initialLoadWarning,
   isInitialLoadNote,
   toReadItems,
   toggleInitialLoadNote,
@@ -430,6 +431,7 @@ export function PurchaseFormPage() {
   };
 
   const initialLoad = isInitialLoadNote(note);
+  const initialWarnings = initialLoad ? lines.filter(l => l.product.stock > 0).length : 0;
 
   return (
     <PageDetailLayout
@@ -489,11 +491,15 @@ export function PurchaseFormPage() {
                 onChange={(e) => setNote(prev => toggleInitialLoadNote(prev, e.target.checked))}
               />
               <span>
-                <strong>Carga inicial</strong>
+                <strong>Carga inicial: lo que ya había en la clínica</strong>
                 <span className="purchase-invoice__hint">
-                  Sólo al empezar a usar el inventario: registra lo que ya había en la clínica como una compra sin factura
-                  (por estante o categoría, de 20 a 40 productos cada vez). Haz el primer conteo el mismo día.
+                  Solo el primer día, para productos que están en 0. Las cantidades se suman al stock, no lo reemplazan.
                 </span>
+                {initialLoad && (
+                  <span className="purchase-invoice__hint">
+                    Hazlo por estante o categoría, de 20 a 40 productos cada vez, y haz el primer conteo hoy mismo.
+                  </span>
+                )}
               </span>
             </label>
           </section>
@@ -571,6 +577,12 @@ export function PurchaseFormPage() {
                 <Package size={28} strokeWidth={1.4} aria-hidden /> Busca y agrega los productos que llegaron.
               </div>
             ) : (
+              <>
+              {initialLoad && initialWarnings >= 3 && (
+                <p className="initial-load-summary" role="status">
+                  <AlertTriangle size={16} aria-hidden /> {initialWarnings} productos de esta lista ya tienen stock: lo que registres se les sumará. Revisa los avisos.
+                </p>
+              )}
               <div className="table-container">
                 <table className="table purchase-lines purchase-lines--cards">
                   <thead>
@@ -583,12 +595,21 @@ export function PurchaseFormPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {lines.map(l => (
-                      <tr key={l.product.id}>
+                    {lines.map(l => {
+                      const warning = initialLoad ? initialLoadWarning(l.product.stock, Number(l.quantity) || 0) : null;
+                      const warningId = `initial-warn-${l.product.id}`;
+                      return (
+                      <tr key={l.product.id} className={warning ? 'has-initial-warning' : undefined}>
                         <td data-label="Producto">
                           <span className="bulk-table__name">{l.product.name}</span>
                           <span className="bulk-table__meta">{[l.product.brand, l.product.presentation].filter(Boolean).join(' · ')}</span>
                           {l.fromInvoice && <span className="bulk-table__meta">Factura: «{l.fromInvoice}»</span>}
+                          {warning && (
+                            <span id={warningId} className="initial-load-warning">
+                              <AlertTriangle size={14} aria-hidden />
+                              <span>{warning}</span>
+                            </span>
+                          )}
                         </td>
                         <td data-label="Stock actual" style={{ textAlign: 'right' }}>{l.product.stock}</td>
                         <td data-label="Cantidad" style={{ textAlign: 'right' }}>
@@ -597,19 +618,22 @@ export function PurchaseFormPage() {
                             onChange={(e) => setQuantity(l.product.id, e.target.value)}
                             onFocus={(e) => e.target.select()}
                             className="bulk-cell bulk-cell--qty" aria-label={`Cantidad de ${l.product.name}`} disabled={saving}
+                            aria-describedby={warning ? warningId : undefined}
                           />
                         </td>
-                        <td data-label="Quedará" style={{ textAlign: 'right', fontWeight: 600 }}>{l.product.stock + (Number(l.quantity) || 0)}</td>
+                        <td data-label="Quedará" className={warning ? 'initial-load-after' : undefined} style={{ textAlign: 'right', fontWeight: 600 }}>{l.product.stock + (Number(l.quantity) || 0)}</td>
                         <td style={{ textAlign: 'right' }}>
                           <button type="button" className="icon-btn-plain" onClick={() => removeLine(l.product.id)} aria-label={`Quitar ${l.product.name}`} disabled={saving}>
                             <Trash2 size={16} />
                           </button>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </section>
 
@@ -645,6 +669,7 @@ export function PurchaseFormPage() {
         purchaseDate={purchaseDate}
         invoice={invoice}
         pendingReadCount={readItems.length}
+        initialLoad={initialLoad}
         saving={saving}
         error={error}
         onClose={() => setReviewOpen(false)}
