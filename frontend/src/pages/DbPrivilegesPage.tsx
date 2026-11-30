@@ -4,6 +4,7 @@ import { PageDetailLayout } from '../components/templates';
 import { Modal } from '../components/Modal';
 import {
   dbPrivilegesService,
+  isManageable,
   ObjectPrivilege,
   PRIVILEGE_LABELS,
   PrivilegeMatrix,
@@ -96,11 +97,12 @@ export function DbPrivilegesPage() {
     });
   };
 
-  const setModule = (tables: string[], privileges: ObjectPrivilege[]) => {
+  const setModule = (tables: PrivilegeMatrix['tables'], privileges: ObjectPrivilege[]) => {
     setNotice(null);
     setDraft(prev => {
       const next = { ...prev };
-      tables.forEach(t => { next[t] = privileges; });
+      // "Todo" es todo lo que la tabla admite: un historial no pasa a ser editable.
+      tables.forEach(t => { next[t.name] = privileges.filter(p => isManageable(t, p)); });
       return next;
     });
   };
@@ -228,9 +230,9 @@ export function DbPrivilegesPage() {
                             <td colSpan={matrix.privileges.length + 1}>
                               {module}
                               <span className="dbp-module__actions">
-                                <button type="button" onClick={() => setModule(tables.map(t => t.name), ['SELECT'])}>Solo lectura</button>
-                                <button type="button" onClick={() => setModule(tables.map(t => t.name), matrix.privileges)}>Todo</button>
-                                <button type="button" onClick={() => setModule(tables.map(t => t.name), [])}>Nada</button>
+                                <button type="button" onClick={() => setModule(tables, ['SELECT'])}>Solo lectura</button>
+                                <button type="button" onClick={() => setModule(tables, matrix.privileges)}>Todo</button>
+                                <button type="button" onClick={() => setModule(tables, [])}>Nada</button>
                               </span>
                             </td>
                           </tr>
@@ -241,6 +243,21 @@ export function DbPrivilegesPage() {
                                 <code>{t.name}</code>
                               </td>
                               {matrix.privileges.map(p => {
+                                if (!isManageable(t, p)) {
+                                  // Fuera del tope de la tabla: se ve lo que hay, no se cambia.
+                                  const fixed = has(role.fixedGrants ?? {}, t.name, p);
+                                  const why = fixed
+                                    ? `${PRIVILEGE_LABELS[p].label} en ${t.label}: lo fija el sistema para este rol`
+                                    : `${PRIVILEGE_LABELS[p].label} en ${t.label}: no se da desde esta pantalla`;
+                                  return (
+                                    <td key={p} className="dbp-cell is-locked">
+                                      <label className="checkbox-modern" title={why}>
+                                        <input type="checkbox" checked={fixed} disabled readOnly aria-label={why} />
+                                        <span className="checkbox-custom" />
+                                      </label>
+                                    </td>
+                                  );
+                                }
                                 const on = has(draft, t.name, p);
                                 const changed = on !== has(role.grants, t.name, p);
                                 return (

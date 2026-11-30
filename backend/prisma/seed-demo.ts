@@ -121,7 +121,7 @@ async function createDemo() {
   const packages = await prisma.servicePackage.findMany({
     where: { isActive: true, deletedAt: null, price: { gt: 0 }, service: { isActive: true, deletedAt: null } },
     select: {
-      id: true, sessions: true, price: true, serviceId: true,
+      id: true, sessions: true, price: true, unitPrice: true, serviceId: true,
       service: { select: { commissionRate: true } },
     },
   });
@@ -260,6 +260,8 @@ async function createDemo() {
         originalPrice,
         discount,
         finalPrice,
+        unitSessionPrice: pkg.unitPrice,
+        unitSessionPriceSource: "sale",
         paymentOrderId: orderId,
         createdById: seller.id,
         createdAt: orders[orders.length - 1].createdAt,

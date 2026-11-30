@@ -1,4 +1,5 @@
-import { diffToStatements, normalizeGrants } from '../dbPrivileges.service';
+import { diffToStatements, groupGrants, normalizeGrants } from '../dbPrivileges.service';
+import { allowedPrivileges, DB_TABLES } from '../../constants/dbPrivileges';
 import { dbRoleFor, employeeDbRoleFor, markPrivilegeDenied, DbRoleStore } from '../../config/dbRoleContext';
 
 jest.mock('../../config/database', () => ({ __esModule: true, default: {} }));
@@ -72,5 +73,69 @@ describe('employeeDbRoleFor', () => {
 
   it.each(['', 'admin', "x'; DROP ROLE app_sales; --"])('rechaza ids que no son uuid: %s', (id) => {
     expect(() => employeeDbRoleFor(id)).toThrow();
+  });
+});
+
+/**
+ * Tablas con tope (`allowed`): son historial. Desde Empleados -> Privilegios no
+ * se puede dar lo que queda fuera del tope, y lo que una migración fijó tampoco
+ * se quita por ahí.
+ */
+describe('tope de privilegios por tabla', () => {
+  it('el historial de ajustes sólo admite leer y crear; los retiros, sólo leer', () => {
+    expect(allowedPrivileges('service_instance_adjustments')).toEqual(['SELECT', 'INSERT']);
+    expect(allowedPrivileges('balance_withdrawals')).toEqual(['SELECT']);
+    expect(allowedPrivileges('patients')).toEqual(['SELECT', 'INSERT', 'UPDATE', 'DELETE']);
+  });
+
+  it('las dos tablas aparecen en la pantalla, en Pagos', () => {
+    const pagos = DB_TABLES.filter(t => t.module === 'Pagos').map(t => t.name);
+    expect(pagos).toEqual(expect.arrayContaining(['service_instance_adjustments', 'balance_withdrawals']));
+  });
+
+  it.each([
+    [{ service_instance_adjustments: ['SELECT', 'UPDATE'] }, 'no admite UPDATE'],
+    [{ service_instance_adjustments: ['SELECT', 'DELETE'] }, 'no admite DELETE'],
+    [{ balance_withdrawals: ['SELECT', 'INSERT'] }, 'no admite INSERT'],
+    [{ balance_withdrawals: ['SELECT', 'DELETE'] }, 'no admite DELETE'],
+  ])('normalizeGrants rechaza %j', (input, message) => {
+    expect(() => normalizeGrants(input)).toThrow(message);
+  });
+
+  it('normalizeGrants acepta lo que está dentro del tope', () => {
+    expect(normalizeGrants({ service_instance_adjustments: ['INSERT', 'SELECT'], balance_withdrawals: ['SELECT'] }))
+      .toEqual({ service_instance_adjustments: ['SELECT', 'INSERT'], balance_withdrawals: ['SELECT'] });
+  });
+
+  it('lo que el rol tiene fuera del tope se separa como fijo', () => {
+    const state = groupGrants([
+      { grantee: 'app_medical_staff', table_name: 'balance_withdrawals', privilege_type: 'INSERT' },
+      { grantee: 'app_medical_staff', table_name: 'balance_withdrawals', privilege_type: 'SELECT' },
+      { grantee: 'app_medical_staff', table_name: 'patients', privilege_type: 'UPDATE' },
+      { grantee: 'app_medical_staff', table_name: 'patients', privilege_type: 'SELECT' },
+      { grantee: 'app_medical_staff', table_name: 'tabla_desconocida', privilege_type: 'SELECT' },
+      { grantee: 'app_medical_staff', table_name: 'patients', privilege_type: 'TRUNCATE' },
+    ]).get('app_medical_staff');
+
+    expect(state).toEqual({
+      grants: { balance_withdrawals: ['SELECT'], patients: ['SELECT', 'UPDATE'] },
+      fixed: { balance_withdrawals: ['INSERT'] },
+    });
+  });
+
+  it('guardar la matriz no quita el privilegio fijo (registrar retiros del personal médico)', () => {
+    // Lo que lee la pantalla ya no trae el INSERT fijo; aunque llegara, no se emite nada sobre él.
+    expect(diffToStatements('app_medical_staff',
+      { balance_withdrawals: ['SELECT', 'INSERT'] } as never,
+      { balance_withdrawals: ['SELECT'] })).toEqual([]);
+    expect(diffToStatements('app_medical_staff',
+      { balance_withdrawals: ['SELECT', 'INSERT'] } as never,
+      { balance_withdrawals: [] })).toEqual(['REVOKE SELECT ON public."balance_withdrawals" FROM app_medical_staff']);
+  });
+
+  it('nunca emite un GRANT fuera del tope', () => {
+    expect(diffToStatements('app_sales', {},
+      { service_instance_adjustments: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] } as never,
+    )).toEqual(['GRANT SELECT, INSERT ON public."service_instance_adjustments" TO app_sales']);
   });
 });

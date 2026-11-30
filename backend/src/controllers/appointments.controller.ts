@@ -10,6 +10,7 @@ import {
   lockPackageCommissions,
   releasePackageCommissions,
 } from '../services/commission.service';
+import { soldPackageSnapshot } from '../services/servicePackagePricing';
 
 /**
  * Bloquea la cita (FOR UPDATE) y devuelve su estado actual, leído de la base.
@@ -369,6 +370,7 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
             originalPrice: servicePackage.price,
             discount,
             finalPrice,
+            ...soldPackageSnapshot(servicePackage),
             createdById: req.user!.id,
           },
         });
@@ -589,6 +591,7 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
               originalPrice: servicePackage.price,
               discount: 0,
               finalPrice: servicePackage.price,
+              ...soldPackageSnapshot(servicePackage),
               createdById: req.user!.id,
             },
           });

@@ -151,6 +151,12 @@
   padding: 4px;
 }
 
+/* Fuera del tope de la tabla: se ve, pero no se cambia desde la pantalla. */
+.dbp-cell.is-locked .checkbox-modern {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .dbp-cell.is-changed {
   background: var(--color-warning-alpha-10);
 }
