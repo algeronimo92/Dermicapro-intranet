@@ -154,3 +154,19 @@ export function toggleInitialLoadNote(note: string, on: boolean): string {
  */
 const PURCHASE_DOCUMENT_TYPES = ['Factura', 'Boleta'];
 export const isPurchaseDocument = (documentType: string) => PURCHASE_DOCUMENT_TYPES.includes(documentType);
+
+/**
+ * Carga inicial sobre un producto que ya tiene stock: la compra SUMA, no
+ * reemplaza, y la dueña esperaba lo contrario. El conteo solo puede bajar el
+ * stock, así que si en el estante hay más de lo que ya tiene el sistema, lo
+ * correcto es registrar solo la diferencia; si hay igual o menos, quitar la
+ * línea y corregir con el conteo.
+ */
+export function initialLoadWarning(stock: number, quantity: number): string | null {
+  if (!(stock > 0)) return null;
+  if (!(quantity > 0)) return `Ya tiene ${stock} en el sistema: lo que pongas se le sumará.`;
+  const start = `Ya tiene ${stock}: quedará en ${stock + quantity}, no en ${quantity}.`;
+  return quantity > stock
+    ? `${start} Si en total hay ${quantity}, pon solo ${quantity - stock}, lo que falta.`
+    : `${start} Si en total hay ${quantity}, quita esta línea y corrígelo con el conteo de hoy.`;
+}

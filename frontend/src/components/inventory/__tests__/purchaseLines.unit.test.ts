@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import {
   asksPackChoice,
   disproportionReason,
+  initialLoadWarning,
   initialQuantityText,
   isDisproportionate,
   isInitialLoadNote,
@@ -122,5 +123,24 @@ describe('carga inicial', () => {
     expect(toggleInitialLoadNote('Carga inicial', true)).toBe('Carga inicial');
     expect(isInitialLoadNote('carga inicial · estante 2')).toBe(true);
     expect(isInitialLoadNote('pedido semanal')).toBe(false);
+  });
+});
+
+describe('initialLoadWarning', () => {
+  it('no avisa en productos que están en 0 (el uso previsto de la carga inicial)', () => {
+    expect(initialLoadWarning(0, 8)).toBeNull();
+  });
+
+  it('si en el estante hay más de lo que ya tiene, dice cuánto registrar: la diferencia', () => {
+    expect(initialLoadWarning(5, 8)).toBe('Ya tiene 5: quedará en 13, no en 8. Si en total hay 8, pon solo 3, lo que falta.');
+  });
+
+  it('si hay igual o menos, manda a quitar la línea y corregir con el conteo (el conteo solo baja)', () => {
+    expect(initialLoadWarning(5, 3)).toBe('Ya tiene 5: quedará en 8, no en 3. Si en total hay 3, quita esta línea y corrígelo con el conteo de hoy.');
+    expect(initialLoadWarning(5, 5)).toMatch(/quita esta línea/);
+  });
+
+  it('sin cantidad escrita, solo recuerda que se suma', () => {
+    expect(initialLoadWarning(5, 0)).toBe('Ya tiene 5 en el sistema: lo que pongas se le sumará.');
   });
 });

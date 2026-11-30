@@ -211,3 +211,47 @@
   .initial-load { min-height: 44px; }
   .read-line__actions .action-btn { min-height: 44px; }
 }
+
+/* ---------- Carga inicial sobre productos que ya tienen stock ---------- */
+/* Ícono, texto y fondo: el aviso no depende solo del color. */
+.purchase-lines tr.has-initial-warning { background: var(--color-warning-alpha-10); }
+
+.initial-load-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: var(--font-size-sm);
+  line-height: 1.4;
+  color: var(--color-warning-dark);
+}
+
+.initial-load-warning svg { flex-shrink: 0; margin-top: 2px; }
+
+.purchase-lines td.initial-load-after { color: var(--color-warning-dark); }
+
+.initial-load-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 var(--spacing-sm);
+  font-size: var(--font-size-sm);
+  color: var(--color-warning-dark);
+}
+
+.purchase-review__stocked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.purchase-review__stocked > span { flex: 1 1 0; min-width: 0; }
+
+.purchase-review__stocked label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-basis: 100%;
+  font-weight: 600;
+}

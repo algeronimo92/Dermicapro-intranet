@@ -16,6 +16,8 @@ interface PurchaseReviewModalProps {
   invoice: InvoiceSummary | null;
   /** Líneas leídas de la factura que no se agregaron ni descartaron. */
   pendingReadCount: number;
+  /** La compra está marcada como carga inicial del inventario. */
+  initialLoad?: boolean;
   saving: boolean;
   error: string | null;
   onClose: () => void;
@@ -37,10 +39,16 @@ export function PurchaseReviewModal(props: PurchaseReviewModalProps) {
   );
 }
 
-function ReviewContent({ lines, purchaseDate, invoice, pendingReadCount, saving, error, onClose, onConfirm, onReviewPending }: PurchaseReviewModalProps) {
+function ReviewContent({ lines, purchaseDate, invoice, pendingReadCount, initialLoad, saving, error, onClose, onConfirm, onReviewPending }: PurchaseReviewModalProps) {
   const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
   const flagged = lines.filter(l => isDisproportionate({ stock: l.product.stock, quantity: l.quantity, targetStock: l.product.targetStock }));
+  // Carga inicial sobre productos que ya tenían stock: lo más probable es que
+  // se estén cargando dos veces (5 + 8 = 13 no lo detecta isDisproportionate).
+  // Una sola confirmación para todo el grupo: una carga trae de 20 a 40 líneas.
+  const alreadyStocked = initialLoad ? lines.filter(l => l.product.stock > 0 && l.quantity > 0) : [];
+  const [sumConfirmed, setSumConfirmed] = useState(false);
   const unconfirmed = flagged.filter(l => !confirmed.has(l.product.id));
+  const blocked = unconfirmed.length > 0 || (alreadyStocked.length > 0 && !sumConfirmed);
   const totalUnits = lines.reduce((sum, l) => sum + l.quantity, 0);
 
   const toggle = (id: string) => setConfirmed(prev => {
@@ -64,6 +72,20 @@ function ReviewContent({ lines, purchaseDate, invoice, pendingReadCount, saving,
         </div>
       )}
 
+      {alreadyStocked.length > 0 && (
+        <div className="alert alert-warning purchase-review__stocked" role="alert">
+          <AlertTriangle size={16} aria-hidden />
+          <span>
+            <strong>{alreadyStocked.length}</strong> producto(s) ya tenían stock y esta carga se les va a sumar (están marcados
+            abajo). Si ya los habías cargado en otra compra, vuelve y quítalos.
+          </span>
+          <label htmlFor="review-sum-ok">
+            <input id="review-sum-ok" type="checkbox" checked={sumConfirmed} onChange={(e) => setSumConfirmed(e.target.checked)} disabled={saving} />
+            Sí, quiero sumarles esta cantidad
+          </label>
+        </div>
+      )}
+
       <p>
         Compra del <strong>{formatDateOnly(`${purchaseDate}T00:00:00.000Z`)}</strong>
         {invoice ? <> con <strong>{invoice.documentType} de {invoice.issuerName}</strong></> : <> <strong>sin factura</strong></>}:{' '}
@@ -73,9 +95,10 @@ function ReviewContent({ lines, purchaseDate, invoice, pendingReadCount, saving,
       <ul className="purchase-review__list">
         {lines.map(l => {
           const isFlagged = flagged.includes(l);
+          const isStocked = alreadyStocked.includes(l);
           const checkId = `review-ok-${l.product.id}`;
           return (
-            <li key={l.product.id} className={isFlagged ? 'is-flagged' : undefined}>
+            <li key={l.product.id} className={isFlagged || isStocked ? 'is-flagged' : undefined}>
               <span className="purchase-review__name">
                 {l.product.name}
                 <span className="bulk-table__meta">{[l.product.brand, l.product.presentation].filter(Boolean).join(' · ')}</span>
@@ -101,8 +124,9 @@ function ReviewContent({ lines, purchaseDate, invoice, pendingReadCount, saving,
       </ul>
 
       <p className="purchase-review__final">
-        Después de registrarla, la compra no se puede modificar ni borrar. Si una cantidad sale mal, se corrige con
-        un conteo (si entró de más) o con otra compra por la diferencia (si entró de menos).
+        {initialLoad
+          ? 'Después de registrarla, la compra no se puede modificar ni borrar. Si un número quedó alto, corrígelo con el conteo de hoy.'
+          : 'Después de registrarla, la compra no se puede modificar ni borrar. Si una cantidad sale mal, se corrige con un conteo (si entró de más) o con otra compra por la diferencia (si entró de menos).'}
       </p>
 
       {error && <div className="alert alert-error" role="alert">{error}</div>}
@@ -111,10 +135,15 @@ function ReviewContent({ lines, purchaseDate, invoice, pendingReadCount, saving,
           Confirma {unconfirmed.length === 1 ? 'la cantidad marcada' : `las ${unconfirmed.length} cantidades marcadas`} para registrar.
         </p>
       )}
+      {unconfirmed.length === 0 && alreadyStocked.length > 0 && !sumConfirmed && (
+        <p className="read-line__problem" role="status">
+          Confirma arriba que quieres sumarles la cantidad a los productos que ya tenían stock.
+        </p>
+      )}
 
       <div className="modal-actions">
         <button type="button" className="action-btn secondary" onClick={onClose} disabled={saving}>Volver</button>
-        <button type="button" className="action-btn primary" onClick={onConfirm} disabled={saving || unconfirmed.length > 0}>
+        <button type="button" className="action-btn primary" onClick={onConfirm} disabled={saving || blocked}>
           {saving ? 'Registrando...' : 'Registrar compra'}
         </button>
       </div>
