@@ -378,6 +378,12 @@ model Commission {
   // Metadata
   notes           String?  @db.Text
   rejectionReason String?  @map("rejection_reason") @db.Text
+  // Solo cuando la canceló el sistema: 'duplicate_per_session' (limpieza de las
+  // duplicadas por sesión) o 'appointment_reverted' (se deshizo la atención; es
+  // la única cancelada que deja nacer otra comisión del mismo paquete).
+  // El índice único parcial commissions_one_live_per_instance (una comisión
+  // pendiente o aprobada por paquete) vive solo en SQL: Prisma no lo expresa.
+  systemCancelReason String? @map("system_cancel_reason")
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
 

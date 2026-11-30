@@ -4,6 +4,7 @@ import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import { hashPassword } from '../utils/password';
 import { ROLES } from '../constants/roles';
+import { EARNED_COMMISSION_STATUSES } from '../services/commission.service';
 
 // Datos mínimos para seleccionar asistentes; no expone el expediente del empleado.
 export const getStaffDirectory = async (req: Request, res: Response): Promise<void> => {
@@ -385,8 +386,9 @@ export const getUserStats = async (req: Request, res: Response): Promise<void> =
 
     if (user.role?.name === ROLES.SALES) {
       // Estadísticas de ventas
+      // Las canceladas y rechazadas no son comisión ganada.
       const commissionStats = await prisma.commission.aggregate({
-        where: { salesPersonId: id },
+        where: { salesPersonId: id, status: { in: [...EARNED_COMMISSION_STATUSES] } },
         _sum: { commissionAmount: true },
         _count: true,
       });

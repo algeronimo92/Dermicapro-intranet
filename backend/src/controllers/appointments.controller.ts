@@ -5,7 +5,24 @@ import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import { prepareDateRange } from '../utils/dateUtils';
 import { ROLES } from '../constants/roles';
-import { resolveEffectiveCommission, calculateCommissionAmount } from '../services/commission.service';
+import {
+  ensurePackageCommission,
+  lockPackageCommissions,
+  releasePackageCommissions,
+} from '../services/commission.service';
+
+/**
+ * Bloquea la cita (FOR UPDATE) y devuelve su estado actual, leído de la base.
+ * Atender, deshacer la atención y cancelar pasan así de a uno por cita.
+ */
+async function lockAppointmentStatus(tx: Prisma.TransactionClient, appointmentId: string): Promise<string> {
+  const rows = await tx.$queryRaw<{ status: string }[]>`
+    SELECT status::text AS status FROM appointments WHERE id = ${appointmentId} FOR UPDATE`;
+  if (rows.length === 0) {
+    throw new AppError('Cita no encontrada', 404);
+  }
+  return rows[0].status;
+}
 
 /**
  * Si una ServiceInstance se queda sin sesiones activas (en ninguna cita), intenta
@@ -472,10 +489,27 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
 
     // Ejecutar todas las operaciones dentro de una transacción
     const appointment = await prisma.$transaction(async (tx) => {
+      const currentStatus = await lockAppointmentStatus(tx, id);
+
+      // Marcar como atendida solo por /attend: es el camino que valida a los
+      // profesionales y genera la comisión del paquete.
+      if (status === 'attended' && currentStatus !== 'attended') {
+        throw new AppError('Para marcar la cita como atendida use el botón Atender', 400);
+      }
+
       // ============================================
       // PASO 1: Soft delete de sesiones marcadas
       // ============================================
       if (sessionOperations?.toDelete && sessionOperations.toDelete.length > 0) {
+        // Una cita atendida ya generó comisión: primero se deshace la atención
+        // (único punto que la revisa) y recién después se quitan tratamientos.
+        if (currentStatus === 'attended') {
+          throw new AppError(
+            'No se pueden quitar tratamientos de una cita atendida. Primero deshaga la atención',
+            400,
+          );
+        }
+
         // Obtener las sesiones a eliminar para saber a qué orders pertenecen
         const sessionsToDelete = await tx.session.findMany({
           where: { id: { in: sessionOperations.toDelete }, appointmentId: id },
@@ -494,14 +528,24 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
           },
         });
 
-        // Si un serviceInstance queda sin sesiones activas Y sin orden de pago → eliminarlo
+        // Si un serviceInstance queda sin sesiones activas Y sin orden de pago → eliminarlo.
+        // Nunca si tiene comisión: su FK es ON DELETE SET NULL y la comisión
+        // quedaría sin paquete, fuera de la regla de una por paquete.
         const affectedOrderIds = [...new Set(sessionsToDelete.map(s => s.serviceInstanceId).filter(Boolean))];
         for (const orderId of affectedOrderIds) {
           const order = await tx.serviceInstance.findUnique({
             where: { id: orderId! },
-            include: { appointmentServices: { where: { deletedAt: null } } },
+            include: {
+              appointmentServices: { where: { deletedAt: null } },
+              _count: { select: { commissions: true } },
+            },
           });
-          if (order && order.appointmentServices.length === 0 && !order.paymentOrderId) {
+          if (
+            order &&
+            order.appointmentServices.length === 0 &&
+            !order.paymentOrderId &&
+            order._count.commissions === 0
+          ) {
             // Eliminar primero TODAS las sesiones (incluidas soft-deleted) para liberar el FK
             await tx.session.deleteMany({ where: { serviceInstanceId: orderId! } });
             // Ahora eliminar el serviceInstance
@@ -610,6 +654,13 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
       }
 
       // ============================================
+      // PASO 3.7: Si se deshace la atención, soltar la comisión que nació en esta cita
+      // ============================================
+      if (currentStatus === 'attended' && status !== undefined && status !== 'attended') {
+        await releasePackageCommissions(tx, id);
+      }
+
+      // ============================================
       // PASO 4: Actualizar datos básicos del Appointment
       // ============================================
       const updatedAppointment = await tx.appointment.update({
@@ -678,6 +729,11 @@ export const deleteAppointment = async (req: Request, res: Response): Promise<vo
     // Soft delete: marca la cita como cancelada en lugar de eliminarla
     // Esto preserva el historial, comisiones y registros asociados
     await prisma.$transaction(async (tx) => {
+      const currentStatus = await lockAppointmentStatus(tx, id);
+      if (currentStatus === 'attended') {
+        await releasePackageCommissions(tx, id);
+      }
+
       await tx.appointment.update({
         where: { id },
         data: { status: 'cancelled' },
@@ -689,7 +745,11 @@ export const deleteAppointment = async (req: Request, res: Response): Promise<vo
     res.json({ message: 'Cita cancelada correctamente' });
   } catch (error) {
     logUnexpectedError(req, error);
-    res.status(500).json({ error: 'Error al cancelar cita' });
+    if (error instanceof AppError) {
+      res.status(error.statusCode).json({ error: error.message });
+    } else {
+      res.status(500).json({ error: 'Error al cancelar cita' });
+    }
   }
 };
 
@@ -735,10 +795,13 @@ export const markAsAttended = async (req: Request, res: Response): Promise<void>
     const { id } = req.params;
 
     const appointment = await prisma.$transaction(async (tx) => {
+      // Dos "Atender" a la vez sobre la misma cita: el segundo espera aquí y
+      // después la encuentra ya atendida.
+      await lockAppointmentStatus(tx, id);
+
       const existingAppointment = await tx.appointment.findUnique({
         where: { id },
         include: {
-          createdBy: true,
           appointmentServices: {
             where: { deletedAt: null },
             include: { serviceInstance: { include: { service: true, servicePackage: true } } },
@@ -773,46 +836,15 @@ export const markAsAttended = async (req: Request, res: Response): Promise<void>
         include: APPOINTMENT_INCLUDE_WITH_ATTENDEES,
       });
 
-      // Generar comisiones por cada orden única
-      const serviceInstanceIds = [...new Set(
-        existingAppointment.appointmentServices
-          .map(as => as.serviceInstanceId)
-          .filter(Boolean)
-      )];
-
+      // Una comisión por paquete vendido, al atender su primera sesión; las
+      // sesiones siguientes no generan nada (ver ensurePackageCommission).
+      const serviceInstances = new Map(
+        existingAppointment.appointmentServices.map((as) => [as.serviceInstanceId, as.serviceInstance]),
+      );
+      const serviceInstanceIds = [...serviceInstances.keys()].sort();
+      await lockPackageCommissions(tx, serviceInstanceIds);
       for (const serviceInstanceId of serviceInstanceIds) {
-        const appointmentService = existingAppointment.appointmentServices.find(
-          as => as.serviceInstanceId === serviceInstanceId
-        );
-
-        if (!appointmentService?.serviceInstance) continue;
-
-        const order = appointmentService.serviceInstance;
-
-        const existingCommission = await tx.commission.findFirst({
-          where: { appointmentId: id, serviceInstanceId },
-        });
-
-        if (!existingCommission) {
-          const baseAmount = order.finalPrice;
-          const effectiveCommission = resolveEffectiveCommission(order.service, order.servicePackage);
-          const { commissionRate, commissionAmount } = calculateCommissionAmount(baseAmount, effectiveCommission);
-
-          await tx.commission.create({
-            data: {
-              salesPersonId: existingAppointment.createdBy.id,
-              appointmentId: id,
-              serviceInstanceId,
-              serviceId: order.serviceId,
-              servicePackageId: order.servicePackageId,
-              commissionRate,
-              baseAmount,
-              commissionAmount,
-              status: 'pending',
-              notes: `Comisión por asistencia a ${order.service.name}`,
-            },
-          });
-        }
+        await ensurePackageCommission(tx, serviceInstances.get(serviceInstanceId)!, id);
       }
 
       return updatedAppointment;

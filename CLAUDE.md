@@ -201,8 +201,9 @@ App.tsx (routing) → Pages → Components
 - One PaymentOrder can cover multiple ServiceInstances
 - A ServiceInstance is auto-created when an appointment is created with
   `tempPackageId` instead of an existing `orderId`
-- Commissions are generated when an appointment is marked as `attended`, not
-  when the ServiceInstance is created
+- One Commission per ServiceInstance: it is generated when the first session of
+  the package is marked as `attended`, not when the ServiceInstance is created
+  and not once per attended session
 
 **Important Enums:**
 - `AppointmentStatus`: reserved, in_progress, attended, cancelled, no_show
@@ -268,9 +269,17 @@ App.tsx (routing) → Pages → Components
    (`'Cada sesión debe tener servicePackageId y sessionNumber'`). The caller
    decides the number; the backend does not pick the next free slot.
 
-3. **Commission Creation:** Commissions are created when an appointment is
-   marked as `attended`, not when the `ServiceInstance` is created. See
-   `services/commission.service.ts`.
+3. **Commission Creation:** one commission per `ServiceInstance`, created when
+   its first session is marked as `attended` (`POST /appointments/:id/attend`,
+   the only path: `PUT` rejects `status: 'attended'`). It belongs to whoever
+   created the `ServiceInstance` and later sessions create nothing
+   (`ensurePackageCommission` in `services/commission.service.ts`; the partial
+   unique index `commissions_one_live_per_instance`, SQL only, is the safety net).
+   If the attendance is undone (the appointment leaves `attended`), a `pending`
+   commission born in that appointment is cancelled by the system
+   (`system_cancel_reason = 'appointment_reverted'`) and is born again at the next
+   attended session; an `approved` or `paid` one blocks undoing it (409). Totals
+   only add `pending`, `approved` and `paid` (`EARNED_COMMISSION_STATUSES`).
 
 **Soft Deletes:**
 - Appointments: Changed to status `cancelled` (not deleted)

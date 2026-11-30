@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
+import { EARNED_COMMISSION_STATUSES } from '../../commission.service';
 import {
   AnalyticsFilters,
   SalesAnalyticsData,
@@ -120,6 +121,8 @@ export class SalesAnalyticsStrategy extends BaseAnalyticsStrategy<SalesAnalytics
           },
           where: {
             salesPersonId: sale.createdById,
+            // Las canceladas y rechazadas no son comisión ganada.
+            status: { in: [...EARNED_COMMISSION_STATUSES] },
             createdAt: {
               gte: dateRange.gte,
               lte: dateRange.lte,
@@ -161,11 +164,13 @@ export class SalesAnalyticsStrategy extends BaseAnalyticsStrategy<SalesAnalytics
       },
     });
 
+    // El total es lo ganado: las canceladas y rechazadas siguen en byStatus,
+    // pero no suman.
+    const earnedStatuses: readonly string[] = EARNED_COMMISSION_STATUSES;
     const totalAmount =
-      commissionsByStatus.reduce(
-        (sum, item) => sum + (Number(item._sum.commissionAmount) || 0),
-        0
-      ) || 0;
+      commissionsByStatus
+        .filter((item) => earnedStatuses.includes(item.status))
+        .reduce((sum, item) => sum + (Number(item._sum.commissionAmount) || 0), 0) || 0;
 
     const pendingData = commissionsByStatus.find((item) => item.status === 'pending');
     const approvedData = commissionsByStatus.find((item) => item.status === 'approved');
