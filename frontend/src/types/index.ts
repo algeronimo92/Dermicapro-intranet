@@ -111,6 +111,8 @@ export interface ServicePackage {
   serviceId: string;
   sessions: number;
   price: number;
+  /** Precio de una sesión suelta, sin el descuento del paquete. */
+  unitPrice: number;
   label?: string | null;
   commissionType?: 'percentage' | 'fixed' | null;
   commissionRate?: number | null;

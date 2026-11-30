@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Service, ServicePackage } from '../types';
 import { servicesService } from '../services/services.service';
 import { Modal } from './Modal';
+import { savingsSummary, unitPriceError } from '../utils/packagePricing';
 
 interface ServicePackageFormModalProps {
   isOpen: boolean;
@@ -14,6 +15,7 @@ interface ServicePackageFormModalProps {
 const EMPTY_FORM = {
   sessions: '1',
   price: '',
+  unitPrice: '',
   label: '',
   useOwnCommission: false,
   commissionType: 'percentage' as 'percentage' | 'fixed',
@@ -39,6 +41,7 @@ export const ServicePackageFormModal: React.FC<ServicePackageFormModalProps> = (
       setForm({
         sessions: editingPackage.sessions.toString(),
         price: editingPackage.price.toString(),
+        unitPrice: editingPackage.sessions > 1 ? editingPackage.unitPrice.toString() : '',
         label: editingPackage.label || '',
         useOwnCommission: !!editingPackage.commissionType,
         commissionType: (editingPackage.commissionType || 'percentage') as 'percentage' | 'fixed',
@@ -62,8 +65,17 @@ export const ServicePackageFormModal: React.FC<ServicePackageFormModalProps> = (
     if (isNaN(sessions) || sessions < 1) { setError('El número de sesiones debe ser al menos 1'); return false; }
     const price = parseFloat(form.price);
     if (isNaN(price) || price < 0) { setError('El precio debe ser un número válido mayor o igual a 0'); return false; }
+    const unitError = unitPriceError(sessions, price, parseFloat(form.unitPrice));
+    if (unitError) { setError(unitError); return false; }
     return true;
   };
+
+  // En un paquete de 1 sesión el precio por sesión es su mismo precio: no se pide.
+  const sessionsNumber = parseInt(form.sessions);
+  const isSingleSession = !(sessionsNumber > 1);
+  const summary = isSingleSession
+    ? null
+    : savingsSummary(sessionsNumber, parseFloat(form.price), parseFloat(form.unitPrice));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,6 +88,7 @@ export const ServicePackageFormModal: React.FC<ServicePackageFormModalProps> = (
       const data = {
         sessions: parseInt(form.sessions),
         price: parseFloat(form.price),
+        unitPrice: isSingleSession ? parseFloat(form.price) : parseFloat(form.unitPrice),
         label: form.label.trim() || undefined,
         isActive: form.isActive,
         commissionType: form.useOwnCommission ? form.commissionType : null,
@@ -158,6 +171,35 @@ export const ServicePackageFormModal: React.FC<ServicePackageFormModalProps> = (
                 style={{ width: '100%' }}
               />
             </div>
+          </div>
+
+          <div>
+            <label className="field-label" htmlFor="package-unit-price">Precio por sesión sin descuento (S/) *</label>
+            <input
+              id="package-unit-price"
+              type="number"
+              step="0.01"
+              min="0"
+              value={isSingleSession ? form.price : form.unitPrice}
+              onChange={set('unitPrice')}
+              placeholder="0.00"
+              className="filter-select-modern"
+              style={{ width: '100%' }}
+              disabled={isSingleSession}
+            />
+            <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', marginTop: 4, marginBottom: 0 }}>
+              {isSingleSession
+                ? 'En un paquete de 1 sesión es su mismo precio.'
+                : 'Lo que cuesta una sesión comprada sola. Si el paciente deja el tratamiento a medias, las sesiones que se hizo se cobran a este precio.'}
+            </p>
+            {summary && (
+              <p
+                data-testid="package-savings"
+                style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--spacing-xs)', marginBottom: 0 }}
+              >
+                {summary}
+              </p>
+            )}
           </div>
 
           <div>

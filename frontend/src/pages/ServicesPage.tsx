@@ -321,7 +321,7 @@ export function ServicesPage() {
                                   <div
                                     style={{
                                       display: 'grid',
-                                      gridTemplateColumns: '1.4fr 0.8fr 0.9fr 1.1fr 0.8fr 1.4fr',
+                                      gridTemplateColumns: '1.3fr 0.7fr 0.9fr 1fr 1.1fr 0.8fr 1.4fr',
                                       gap: 'var(--spacing-sm)',
                                       padding: 'var(--spacing-xs) var(--spacing-md)',
                                       background: 'rgba(0, 0, 0, 0.22)',
@@ -335,6 +335,7 @@ export function ServicesPage() {
                                     <span>Etiqueta</span>
                                     <span style={{ textAlign: 'center' }}>Sesiones</span>
                                     <span style={{ textAlign: 'right' }}>Precio</span>
+                                    <span style={{ textAlign: 'right' }} title="Precio de una sesión sin el descuento del paquete">Sesión suelta</span>
                                     <span style={{ textAlign: 'center' }}>Comisión</span>
                                     <span style={{ textAlign: 'center' }}>Estado</span>
                                     <span style={{ textAlign: 'center' }}>Acciones</span>
@@ -348,7 +349,7 @@ export function ServicesPage() {
                                         className={pkgDeleted ? 'row-deleted' : ''}
                                         style={{
                                           display: 'grid',
-                                          gridTemplateColumns: '1.4fr 0.8fr 0.9fr 1.1fr 0.8fr 1.4fr',
+                                          gridTemplateColumns: '1.3fr 0.7fr 0.9fr 1fr 1.1fr 0.8fr 1.4fr',
                                           gap: 'var(--spacing-sm)',
                                           alignItems: 'center',
                                           padding: 'var(--spacing-sm) var(--spacing-md)',
@@ -359,6 +360,9 @@ export function ServicesPage() {
                                         <span>{pkg.label || 'Individual'}</span>
                                         <span style={{ textAlign: 'center' }}>{pkg.sessions}</span>
                                         <span style={{ textAlign: 'right', fontWeight: 'var(--font-weight-bold)' }}>{formatPrice(pkg.price)}</span>
+                                        <span style={{ textAlign: 'right', color: 'var(--color-text-secondary)' }}>
+                                          {pkg.sessions > 1 ? formatPrice(pkg.unitPrice) : '—'}
+                                        </span>
                                         <span style={{ textAlign: 'center' }}>
                                           {hasOverride ? (
                                             <span className="badge" style={{ background: 'var(--color-warning-alpha-10)', color: 'var(--color-warning-dark)' }}>

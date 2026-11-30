@@ -19,6 +19,7 @@ interface RawServiceTemplate {
 interface GroupedServicePackage {
   sessions: number;
   price: number;
+  unitPrice: number;
   label: string;
   commissionType: string | null;
   commissionRate: number | null;
@@ -66,6 +67,14 @@ function groupServiceTemplates(raw: RawServiceTemplate[]): GroupedService[] {
     // La comisión default del Service es la de la variante de 1 sesión
     // (o la primera del grupo si no hay variante individual).
     const canonical = items.find((i) => i.defaultSessions === 1) ?? items[0];
+    // Precio por sesión sin descuento: el de la variante de 1 sesión; si el
+    // tratamiento no la tiene, precio/sesiones (sin descuento aparente).
+    const single = items.find((i) => i.defaultSessions === 1);
+    const unitPriceFor = (item: RawServiceTemplate) =>
+      Math.max(
+        single?.basePrice ?? 0,
+        Math.ceil((item.basePrice * 100) / item.defaultSessions) / 100
+      );
 
     return {
       name: baseName,
@@ -78,6 +87,7 @@ function groupServiceTemplates(raw: RawServiceTemplate[]): GroupedService[] {
         return {
           sessions: item.defaultSessions,
           price: item.basePrice,
+          unitPrice: unitPriceFor(item),
           label: packageLabel(item.name),
           // Solo se guarda override si la comisión del paquete difiere
           // de la del servicio (ej. Hollywood Peel x1=S/8 vs x3=S/18).

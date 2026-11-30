@@ -15,6 +15,8 @@ export interface ServiceFormData {
 export interface ServicePackageFormData {
   sessions: number;
   price: number;
+  /** Precio por sesión sin descuento; en un paquete de 1 sesión es su precio. */
+  unitPrice: number;
   label?: string;
   isActive?: boolean;
   commissionType?: 'percentage' | 'fixed' | null;
