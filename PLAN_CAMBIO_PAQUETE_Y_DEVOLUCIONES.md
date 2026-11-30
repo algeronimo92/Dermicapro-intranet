@@ -19,7 +19,7 @@ En el código conviven nombres viejos: "Order/order" = paquete vendido (`Service
 
 ## Decisiones de la dueña y supuestos pendientes
 
-S1, S3 y S4 ya fueron respondidas por la dueña. S2 fue respondida pero queda un punto por aclarar. S5 y S6 siguen sin respuesta y el plan mantiene su valor por defecto.
+S1, S3, S4, S5 y S6 ya fueron respondidas por la dueña. S2 fue respondida pero queda un punto por aclarar.
 
 | # | Decisión o supuesto | Estado |
 |---|---|---|
@@ -27,8 +27,8 @@ S1, S3 y S4 ya fueron respondidas por la dueña. S2 fue respondida pero queda un
 | S2 | Al cambiar de paquete antes de empezar, el nuevo entra a su **precio con descuento**. La dueña distingue dos precios: sin descuento y con descuento. Lectura adoptada: "con descuento" es el precio del paquete en el catálogo (x3 a S/ 400 frente a 3 sueltas a S/ 540), y es el que se aplica al paquete nuevo | **Respondido; falta aclarar** si además se arrastra un descuento pactado a mano en el paquete anterior (hoy `customPrice`). Por defecto: no se arrastra. Si se arrastra, hay que definir cómo (mismo porcentaje o monto) |
 | S3 | La comisión única es de **quien vendió el paquete** (quien lo creó en el sistema), no de quien agendó la cita atendida | **Confirmado por la dueña** |
 | S4 | Registran retiros de saldo el **personal médico y recepción**, además de administración. En el sistema: roles `medical_staff`, `assistant` y `admin`; ventas (`sales`) no | **Decidido por la dueña.** Falta confirmar que "recepción" corresponde al rol `assistant` |
-| S5 | Se puede retirar **todo** el saldo a favor, venga de devolución, reserva o abono. Es decir: una reserva pasa a ser reembolsable en dinero | Sin respuesta; valor por defecto. Si es otra, habría que llevar el saldo separado por origen: es otro proyecto |
-| S6 | Las comisiones duplicadas **ya pagadas** se dejan como están; solo se listan | Sin respuesta; valor por defecto. Descontarlas sería una decisión manual fuera del sistema (no hay comisiones negativas) |
+| S5 | Se puede retirar **todo** el saldo a favor, venga de devolución, reserva o abono. Es decir: una reserva pasa a ser reembolsable en dinero | **Confirmado por la dueña:** el retiro es una transacción más que descuenta del saldo, sin distinguir de dónde vino |
+| S6 | Las comisiones duplicadas **ya pagadas** se dejan como están; solo se listan | **Confirmado por la dueña.** Las pendientes y las aprobadas sin pagar que sobren se cancelan |
 
 ---
 
@@ -502,7 +502,7 @@ Fuera de alcance, anotado: las rutas de lotes de comisiones (`/batch/approve` y 
 
 ## 11. Preguntas abiertas para la dueña
 
-**Ya respondidas:** sesiones hechas a precio de sesión suelta (S1); la comisión es de quien vendió el paquete (S3); retiran saldo el personal médico y recepción, además de administración (S4).
+**Ya respondidas:** sesiones hechas a precio de sesión suelta (S1); la comisión es de quien vendió el paquete (S3); retiran saldo el personal médico y recepción, además de administración (S4); se puede retirar todo el saldo, como una transacción más que lo descuenta (S5); las comisiones duplicadas ya pagadas se dejan y se listan, y las pendientes o aprobadas sin pagar que sobren se cancelan (S6).
 
 Con esa regla, los soles que vuelven son:
 
@@ -516,9 +516,6 @@ Con esa regla, los soles que vuelven son:
 
 1. **(S2, bloquea el PR 6)** Al cambiar de paquete antes de empezar, el nuevo entra a su precio con descuento, es decir, el precio del paquete en el catálogo. Falta saber: si al x3 se le había pactado a mano un precio menor (por ejemplo S/ 360 en vez de S/ 400), ¿el x1 nuevo también lleva una rebaja, o entra a su precio de catálogo (S/ 180)? Por defecto: **precio de catálogo, sin arrastrar la rebaja manual**.
 2. **(S4, bloquea el PR 7)** ¿"Recepción" es el rol `assistant` del sistema? Por defecto: **sí**; ventas no puede retirar.
-3. **(S6, bloquea el PR 1)** Comisiones duplicadas ya pagadas: ¿se dejan? Por defecto: **sí, solo se listan**. Las aprobadas sin pagar se cancelan salvo indicación contraria.
-4. **(S5, bloquea el PR 7)** ¿Se puede retirar en dinero cualquier saldo a favor, incluido el que viene de una reserva o de un abono? Por defecto: **sí, todo el saldo**.
-
 ---
 
 ## Lo que este plan no pudo comprobar
