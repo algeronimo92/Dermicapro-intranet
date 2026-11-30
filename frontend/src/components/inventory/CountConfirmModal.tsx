@@ -44,7 +44,9 @@ export function CountConfirmModal(props: CountConfirmModalProps) {
         Se registran los <strong>{countedCount}</strong> productos contados.{' '}
         {shortages.length === 0
           ? 'Todos cuadran con el sistema: el stock no cambia.'
-          : shortages.length === 1 ? "1 se ajustará a lo contado." : `${shortages.length} se ajustarán a lo contado.`}
+          : shortages.length === 1
+            ? 'Se actualiza el stock de 1 producto: queda igual a lo que contaste.'
+            : `Se actualiza el stock de ${shortages.length} productos: quedan igual a lo que contaste.`}
       </p>
       {shortages.length > 0 && (
         <>

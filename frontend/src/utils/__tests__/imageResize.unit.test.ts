@@ -2,8 +2,10 @@ import { describe, expect, it } from '@jest/globals';
 import {
   INVOICE_IMAGE_OPTIONS,
   INVOICE_MAX_FILE_BYTES,
+  canPreview,
   invoiceFileKind,
   prepareInvoiceFile,
+  rawImageType,
   targetSize,
   type DecodedImage,
   type ImageCodec,
@@ -72,8 +74,17 @@ describe('invoiceFileKind', () => {
     expect(invoiceFileKind({ name: 'a.jpg', type: 'image/jpeg' })).toBe('jpeg');
     expect(invoiceFileKind({ name: 'a.PNG', type: '' })).toBe('png');
     expect(invoiceFileKind({ name: 'factura.pdf', type: 'application/pdf' })).toBe('pdf');
-    expect(invoiceFileKind({ name: 'foto.heic', type: 'image/heic' })).toBeNull();
-    expect(invoiceFileKind({ name: 'foto.webp', type: '' })).toBeNull();
+    expect(invoiceFileKind({ name: 'foto.jpeg', type: '' })).toBe('jpeg');
+    expect(invoiceFileKind({ name: 'foto.JPEG', type: 'application/octet-stream' })).toBe('jpeg');
+  });
+
+  it('cualquier otra foto es una imagen a convertir, también sin tipo informado', () => {
+    for (const [name, type] of [['foto.heic', 'image/heic'], ['IMG_1234.HEIC', ''], ['foto.webp', ''], ['scan.tiff', 'image/tiff'],
+      ['captura.avif', 'image/avif'], ['logo.gif', 'image/gif'], ['scan.bmp', 'image/bmp'], ['raro.xyz', 'image/x-nueva']]) {
+      expect(invoiceFileKind({ name, type })).toBe('image');
+    }
+    expect(invoiceFileKind({ name: 'planilla.xlsx', type: 'application/vnd.ms-excel' })).toBeNull();
+    expect(invoiceFileKind({ name: 'sin-extension', type: '' })).toBeNull();
   });
 });
 
@@ -140,8 +151,65 @@ describe('prepareInvoiceFile', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('rechaza los tipos que no son JPG, PNG ni PDF', async () => {
-    const result = await prepareInvoiceFile(fakeFile('foto.heic', 'image/heic', MB), codec(1, 1, 1).fake);
-    expect(result).toEqual({ ok: false, error: expect.stringContaining('no es JPG, PNG ni PDF') });
+  it('un PDF o una foto que el equipo informa sin tipo real se envía con su tipo canónico', async () => {
+    for (const [name, type, expected] of [['factura.pdf', 'application/octet-stream', 'application/pdf'], ['foto.JPG', '', 'image/jpeg'],
+      ['foto.jpg', 'image/pjpeg', 'image/jpeg'], ['captura.png', 'application/octet-stream', 'image/png']]) {
+      const result = await prepareInvoiceFile(fakeFile(name, type, MB / 2), codec(800, 600, MB).fake);
+      if (!result.ok) throw new Error(`${name} debía aceptarse`);
+      expect([result.file.name, result.file.type]).toEqual([name, expected]);
+    }
+  });
+
+  it('rechaza lo que no es foto ni PDF', async () => {
+    const result = await prepareInvoiceFile(fakeFile('planilla.xlsx', 'application/vnd.ms-excel', MB), codec(1, 1, 1).fake);
+    expect(result).toEqual({ ok: false, error: expect.stringContaining('no es una foto ni un PDF') });
+  });
+
+  it('una HEIC, WebP o TIFF que el navegador abre se convierte siempre a JPEG, aunque sea chica', async () => {
+    for (const [name, type] of [['IMG_0001.HEIC', 'image/heic'], ['foto.webp', 'image/webp'], ['scan.tif', 'image/tiff']]) {
+      const { fake, calls, released } = codec(800, 600, MB / 4);
+      const result = await prepareInvoiceFile(fakeFile(name, type, MB / 2), fake);
+      expect(result).toEqual({ ok: true, file: expect.any(File), reduced: true });
+      if (!result.ok) throw new Error('debía aceptarse');
+      expect(result.file.type).toBe('image/jpeg');
+      expect(result.file.name).toMatch(/\.jpg$/);
+      expect(calls).toEqual([{ width: 800, height: 600, quality: INVOICE_IMAGE_OPTIONS.quality }]);
+      expect(released).toEqual([name]);
+    }
+  });
+
+  it('una HEIC que este navegador no abre (Chrome) va tal cual, con su tipo aunque el equipo no lo informe', async () => {
+    const result = await prepareInvoiceFile(fakeFile('IMG_0001.HEIC', '', 2 * MB), codec(1, 1, 1, true).fake);
+    if (!result.ok) throw new Error('debía aceptarse');
+    expect(result).toMatchObject({ ok: true, reduced: false });
+    expect(result.file.type).toBe('image/heic');
+    expect(result.file.name).toBe('IMG_0001.HEIC');
+  });
+
+  it('si no se puede abrir y pasa de 5 MB, o el servidor no la acepta tal cual, se explica qué hacer', async () => {
+    const heavy = await prepareInvoiceFile(fakeFile('IMG_0002.heic', 'image/heic', 7 * MB), codec(1, 1, 1, true).fake);
+    expect(heavy).toEqual({ ok: false, error: expect.stringContaining('Ábrela en Safari') });
+    const tiff = await prepareInvoiceFile(fakeFile('scan.tiff', 'image/tiff', MB), codec(1, 1, 1, true).fake);
+    expect(tiff).toEqual({ ok: false, error: expect.stringContaining('Guárdala como JPG o PNG') });
+  });
+
+  it('si convertida a JPEG aún pasa del tope, se rechaza', async () => {
+    const result = await prepareInvoiceFile(fakeFile('enorme.heic', 'image/heic', 4 * MB), codec(4000, 3000, 6 * MB).fake);
+    expect(result).toEqual({ ok: false, error: expect.stringContaining('aun convertida a JPG') });
+  });
+});
+
+describe('rawImageType y canPreview', () => {
+  it('reconoce las fotos que se pueden mandar sin convertir', () => {
+    expect(rawImageType({ name: 'a.HEIC', type: '' })).toBe('image/heic');
+    expect(rawImageType({ name: 'a.bin', type: 'image/heif' })).toBe('image/heif');
+    expect(rawImageType({ name: 'a.webp', type: '' })).toBe('image/webp');
+    expect(rawImageType({ name: 'a.tiff', type: 'image/tiff' })).toBeNull();
+  });
+
+  it('no intenta miniatura de una HEIC (Chrome la mostraría rota)', () => {
+    expect(canPreview({ type: 'image/jpeg' })).toBe(true);
+    expect(canPreview({ type: 'image/heic' })).toBe(false);
+    expect(canPreview({ type: 'application/pdf' })).toBe(false);
   });
 });

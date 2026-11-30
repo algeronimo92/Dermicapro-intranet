@@ -113,7 +113,9 @@ export function StockCountDetailPage() {
         <>
           {state?.registered && (
             <div className="alert alert-success" role="status">
-              Conteo registrado{stockCount.differenceCount ? ': el stock quedó ajustado a lo contado.' : '. Todo cuadraba con el sistema.'}
+              Conteo registrado{stockCount.differenceCount
+                ? `: se actualizó el stock de ${stockCount.differenceCount === 1 ? '1 producto' : `${stockCount.differenceCount} productos`} a lo contado.`
+                : '. Todo cuadraba con el sistema: el stock no cambió.'}
             </div>
           )}
           {lowStock !== null && lowStock > 0 && (

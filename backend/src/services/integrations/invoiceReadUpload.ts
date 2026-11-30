@@ -1,9 +1,9 @@
 import { NextFunction, Request, RequestHandler, Response } from 'express';
 import multer from 'multer';
+import { INVOICE_FILE_TYPES, INVOICE_FILE_TYPES_TEXT } from '../../constants/invoiceFiles';
 import { AppError } from '../../middlewares/errorHandler';
 import { MAX_READ_FILE_BYTES, MAX_READ_FILES } from './invoiceExtraction.service';
 
-const allowedTypes = new Set(['image/jpeg', 'image/png', 'application/pdf']);
 
 // Mensajes propios: los genéricos de errorHandler hablan del límite de subida
 // general (10 MB), no del de esta lectura, y «Campo de archivo inesperado» no
@@ -28,10 +28,12 @@ export function invoiceReadUpload(fields: number): RequestHandler {
   const upload = multer({
     storage: multer.memoryStorage(),
     defParamCharset: 'utf8',
-    limits: { fileSize: MAX_READ_FILE_BYTES, files: MAX_READ_FILES, fields, fieldSize: 1000, parts: MAX_READ_FILES + fields },
+    // busboy da por superado `parts` cuando el conteo LLEGA al límite (++parts === parts),
+    // no cuando lo pasa: con exactamente 5 archivos respondía «Demasiados datos». De ahí el +1.
+    limits: { fileSize: MAX_READ_FILE_BYTES, files: MAX_READ_FILES, fields, fieldSize: 1000, parts: MAX_READ_FILES + fields + 1 },
     fileFilter: (_req, file, callback) => {
-      if (!allowedTypes.has(file.mimetype)) {
-        return callback(new AppError('Solo se pueden leer archivos JPG, PNG y PDF', 400));
+      if (!INVOICE_FILE_TYPES.has(file.mimetype)) {
+        return callback(new AppError(`Solo se pueden leer ${INVOICE_FILE_TYPES_TEXT}`, 400));
       }
       callback(null, true);
     },

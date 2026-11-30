@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, FileText, Loader2, Paperclip, X } from 'lucide-react';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { isTouchDevice } from '../utils/device';
-import { formatMegabytes, prepareInvoiceFile } from '../utils/imageResize';
+import { canPreview, formatMegabytes, prepareInvoiceFile } from '../utils/imageResize';
 
-const ACCEPT = '.jpg,.jpeg,.png,.pdf';
+// Cualquier foto (HEIC del iPhone, WebP, AVIF, GIF, BMP, TIFF…) o PDF. Las
+// extensiones van también porque algunos sistemas no asocian HEIC a image/*.
+const ACCEPT = 'image/*,.heic,.heif,.hif,.webp,.avif,.jfif,.tif,.tiff,.bmp,.gif,application/pdf,.pdf';
 
 interface Props {
   files: File[];
@@ -17,7 +19,7 @@ interface Props {
 }
 
 /**
- * Adjuntos de un comprobante: subir archivos (JPG, PNG, PDF) o tomar la foto
+ * Adjuntos de un comprobante: subir archivos (cualquier foto o PDF) o tomar la foto
  * del documento. En celular abre la cámara nativa; en PC, la webcam.
  *
  * Cada foto se achica aquí mismo (ver utils/imageResize) y esa copia es la que
@@ -42,7 +44,7 @@ export const InvoiceAttachmentPicker: React.FC<Props> = ({ files, onChange, maxF
 
   // Miniaturas de las imágenes; se liberan al cambiar la lista o al desmontar.
   const previews = useMemo(
-    () => files.map(f => (f.type.startsWith('image/') ? URL.createObjectURL(f) : '')),
+    () => files.map(f => (canPreview(f) ? URL.createObjectURL(f) : '')),
     [files],
   );
   useEffect(() => () => previews.forEach(u => u && URL.revokeObjectURL(u)), [previews]);
@@ -91,7 +93,7 @@ export const InvoiceAttachmentPicker: React.FC<Props> = ({ files, onChange, maxF
         {isTouchDevice() ? (
           <label className={`btn btn-secondary${blocked ? ' is-disabled' : ''}`}>
             <Camera size={16} aria-hidden="true" /> Tomar foto
-            <input type="file" accept="image/jpeg,image/png" capture="environment" hidden disabled={blocked} onChange={fromInput} />
+            <input type="file" accept="image/*" capture="environment" hidden disabled={blocked} onChange={fromInput} />
           </label>
         ) : (
           <button type="button" className="btn btn-secondary" disabled={blocked} onClick={() => setCameraOpen(true)}>

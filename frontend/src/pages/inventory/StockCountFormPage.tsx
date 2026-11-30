@@ -501,7 +501,7 @@ export function StockCountFormPage() {
   return (
     <PageDetailLayout
       title="Conteo de inventario"
-      subtitle="Cuenta todos los productos. El avance se guarda solo y puedes retomarlo después"
+      subtitle="Cuenta todos los productos. Al guardar, el stock de cada uno se actualiza a lo que cuentes. El avance se guarda solo y puedes retomarlo después"
       onBack={() => leave('/inventory/counts')}
       backLabel="Conteos"
       isLoading={loading}
