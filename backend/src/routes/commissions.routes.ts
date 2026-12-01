@@ -33,6 +33,24 @@ router.get('/', authorize(ROLES.ADMIN, ROLES.SALES), getAllCommissions);
  */
 router.get('/summary', authorize(ROLES.ADMIN), getCommissionsSummaryBySales);
 
+// Las rutas de lote van ANTES de las de «/:id». Express recorre las rutas en
+// orden: declaradas después, «/batch/approve» casaba con «/:id/approve» (con
+// id = "batch") y respondía 404, así que aprobar y pagar en lote no funcionaba.
+
+/**
+ * POST /api/commissions/batch/approve
+ * Aprobar múltiples comisiones
+ * Solo admin
+ */
+router.post('/batch/approve', authorize(ROLES.ADMIN), batchApprove);
+
+/**
+ * POST /api/commissions/batch/pay
+ * Marcar múltiples comisiones como pagadas
+ * Solo admin
+ */
+router.post('/batch/pay', authorize(ROLES.ADMIN), batchMarkAsPaid);
+
 /**
  * GET /api/commissions/:id
  * Obtener una comisión por ID
@@ -68,19 +86,5 @@ router.post('/:id/pay', authorize(ROLES.ADMIN), markAsPaid);
  * Solo admin
  */
 router.post('/:id/cancel', authorize(ROLES.ADMIN), cancelCommission);
-
-/**
- * POST /api/commissions/batch/approve
- * Aprobar múltiples comisiones
- * Solo admin
- */
-router.post('/batch/approve', authorize(ROLES.ADMIN), batchApprove);
-
-/**
- * POST /api/commissions/batch/pay
- * Marcar múltiples comisiones como pagadas
- * Solo admin
- */
-router.post('/batch/pay', authorize(ROLES.ADMIN), batchMarkAsPaid);
 
 export default router;
