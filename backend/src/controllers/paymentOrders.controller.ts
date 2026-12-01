@@ -5,6 +5,7 @@ import { paymentOrderService } from '../services/paymentOrder.service';
 import { PaymentOrderFactory } from '../services/paymentOrder.factory';
 import { parseStartOfDay } from '../utils/dateUtils';
 import { getRefundedNetByOrder, orderBalance } from '../services/paymentOrderBalance.service';
+import { countAttendedSessions, withAttendedSessions } from '../services/appointmentSessions.service';
 
 export const getAllPaymentOrders = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -103,6 +104,8 @@ export const getPaymentOrderById = async (req: Request, res: Response): Promise<
 
     res.json({
       ...paymentOrder,
+      // Sesiones realizadas de cada paquete, contadas de sus citas atendidas.
+      orders: await withAttendedSessions(prisma, paymentOrder.orders ?? []),
       ...orderBalance(paymentOrder.totalAmount, paymentOrder.payments ?? [], refunded.get(id)),
     });
   } catch (error) {
@@ -223,6 +226,13 @@ export const getPaymentOrderSummary = async (req: Request, res: Response): Promi
       { totalBilled: 0, totalPaid: 0, totalBalance: 0, pendingCount: 0, partialCount: 0, paidCount: 0 }
     );
 
+    // Sesiones realizadas de cada paquete, contadas de sus citas atendidas (la
+    // columna completed_sessions nunca se escribe).
+    const attended = await countAttendedSessions(prisma, [
+      ...paymentOrders.flatMap((po) => po.orders.map((o) => o.id)),
+      ...ordersWithoutPaymentOrder.map((o) => o.id),
+    ]);
+
     const ordersWithoutPOTotal = ordersWithoutPaymentOrder.reduce(
       (sum, o) => sum + parseFloat(o.finalPrice.toString()),
       0
@@ -244,7 +254,7 @@ export const getPaymentOrderSummary = async (req: Request, res: Response): Promi
             service: o.service,
             finalPrice: parseFloat(o.finalPrice.toString()),
             totalSessions: o.totalSessions,
-            completedSessions: o.completedSessions,
+            attendedSessions: attended.get(o.id) ?? 0,
           })),
         };
       });
@@ -260,7 +270,7 @@ export const getPaymentOrderSummary = async (req: Request, res: Response): Promi
         service: o.service,
         finalPrice: parseFloat(o.finalPrice.toString()),
         totalSessions: o.totalSessions,
-        completedSessions: o.completedSessions,
+        attendedSessions: attended.get(o.id) ?? 0,
         createdAt: o.createdAt,
       })),
     });
@@ -325,7 +335,7 @@ export const getOrdersWithoutPaymentOrder = async (req: Request, res: Response):
 
     const orders = await paymentOrderService.getOrdersWithoutPaymentOrder(patientId);
 
-    res.json(orders);
+    res.json(await withAttendedSessions(prisma, orders));
   } catch (error) {
     logUnexpectedError(req, error);
     res.status(500).json({ error: 'Error al obtener órdenes sin orden de pago' });

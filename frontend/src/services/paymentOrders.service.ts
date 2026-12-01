@@ -28,7 +28,8 @@ export interface PendingPaymentOrderSummary {
     service: { id: string; name: string };
     finalPrice: number;
     totalSessions: number;
-    completedSessions: number;
+    /** Sesiones realizadas, contadas de las citas atendidas. */
+    attendedSessions: number;
   }[];
 }
 
@@ -48,7 +49,8 @@ export interface PatientFinancialSummary {
     service: { id: string; name: string };
     finalPrice: number;
     totalSessions: number;
-    completedSessions: number;
+    /** Sesiones realizadas, contadas de las citas atendidas. */
+    attendedSessions: number;
     createdAt: string;
   }[];
 }

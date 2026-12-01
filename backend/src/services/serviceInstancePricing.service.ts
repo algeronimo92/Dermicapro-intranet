@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
-import { lockPackageCommissions, SYSTEM_CANCEL_REASON } from './commission.service';
+import { BINDING_COMMISSIONS, lockPackageCommissions } from './commission.service';
 import { lockPaymentOrder, recalculatePaymentOrder } from './paymentOrderBalance.service';
 
 /**
@@ -46,13 +46,7 @@ async function priceLockReason(
   // Cualquier comisión del paquete, salvo la que el sistema canceló al
   // deshacerse la atención (ya no hay nada calculado sobre este precio).
   const commissions = await tx.commission.count({
-    where: {
-      serviceInstanceId: instance.id,
-      OR: [
-        { systemCancelReason: null },
-        { systemCancelReason: { not: SYSTEM_CANCEL_REASON.APPOINTMENT_REVERTED } },
-      ],
-    },
+    where: { serviceInstanceId: instance.id, ...BINDING_COMMISSIONS },
   });
   if (commissions > 0) return 'commission';
 

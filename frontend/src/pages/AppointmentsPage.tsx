@@ -185,7 +185,7 @@ export const AppointmentsPage: React.FC = () => {
       await appointmentsService.updateAppointment(appointmentId, updateData);
       loadCalendarAppointments(calendarDate);
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Error al actualizar cita');
+      setError(err.response?.data?.error || err.response?.data?.message || 'Error al actualizar cita');
     }
   };
 
