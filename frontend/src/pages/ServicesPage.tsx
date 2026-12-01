@@ -9,9 +9,12 @@ import { Input } from '../components/Input';
 import { Button } from '../components/Button';
 import { PageListLayout } from '../components/templates';
 import { Pagination } from '../components/Pagination';
+import { useToast } from '../contexts/ToastContext';
+import { apiErrorMessage } from '../utils/apiError';
 
 export function ServicesPage() {
   const { user } = useAuth();
+  const toast = useToast();
   const isAdmin = (typeof user?.role === 'string' ? user.role : user?.role?.name) === 'admin';
   const [services, setServices] = useState<Service[]>([]);
   const [loading, setLoading] = useState(true);
@@ -82,8 +85,9 @@ export function ServicesPage() {
       await servicesService.deleteService(deleteModal.id);
       setServices(prev => prev.filter(s => s.id !== deleteModal.id));
       setDeleteModal(null);
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Error al eliminar servicio');
+      toast.success(`Servicio «${deleteModal.name}» eliminado`);
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'No se pudo eliminar el servicio. Intenta de nuevo.'));
     }
   };
 
@@ -91,8 +95,9 @@ export function ServicesPage() {
     try {
       await servicesService.restoreService(id);
       await loadServices();
-    } catch {
-      alert('Error al restaurar servicio');
+      toast.success('Servicio restaurado');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'No se pudo restaurar el servicio. Intenta de nuevo.'));
     }
   };
 
@@ -100,8 +105,8 @@ export function ServicesPage() {
     try {
       const updated = await servicesService.updateService(service.id, { isActive: !service.isActive });
       setServices(prev => prev.map(s => (s.id === service.id ? { ...s, ...updated, packages: s.packages } : s)));
-    } catch {
-      alert('Error al actualizar servicio');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'No se pudo cambiar el estado del servicio. Intenta de nuevo.'));
     }
   };
 
@@ -128,8 +133,9 @@ export function ServicesPage() {
         packages: s.packages?.filter(p => p.id !== deletePackageModal.id),
       })));
       setDeletePackageModal(null);
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Error al eliminar paquete');
+      toast.success(`Paquete «${deletePackageModal.label}» eliminado`);
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'No se pudo eliminar el paquete. Intenta de nuevo.'));
     }
   };
 
@@ -137,8 +143,9 @@ export function ServicesPage() {
     try {
       const restored = await servicesService.restorePackage(id);
       handlePackageSaved(restored);
-    } catch {
-      alert('Error al restaurar paquete');
+      toast.success('Paquete restaurado');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'No se pudo restaurar el paquete. Intenta de nuevo.'));
     }
   };
 

@@ -27,6 +27,9 @@ import {
 import '../styles/appointment-detail.css';
 import '../styles/state-transitions.css';
 import { orderFigures } from '../utils/paymentOrderBalance';
+import { ConfirmModal } from '../components/ConfirmModal';
+import { useToast } from '../contexts/ToastContext';
+import { apiErrorMessage } from '../utils/apiError';
 
 const getReceiptUrl = (path: string | null | undefined): string | null => {
   if (!path) return null;
@@ -39,7 +42,11 @@ export const AppointmentDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
 
+  const toast = useToast();
   const [appointment, setAppointment] = useState<Appointment | null>(null);
+  /** Foto que se pidió eliminar y espera confirmación. */
+  const [photoToDelete, setPhotoToDelete] = useState<{ url: string; type: 'before' | 'after' } | null>(null);
+  const [isDeletingPhoto, setIsDeletingPhoto] = useState(false);
   const [patientData, setPatientData] = useState<Patient | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -266,14 +273,18 @@ export const AppointmentDetailPage: React.FC = () => {
     }
   };
 
-  const handleRemovePhoto = async (photoUrl: string, type: 'before' | 'after') => {
-    if (!id) return;
+  const handleRemovePhoto = async () => {
+    if (!id || !photoToDelete) return;
+    setIsDeletingPhoto(true);
     try {
-      setError(null);
-      const updated = await appointmentsService.removePhotoFromAppointment(id, { type, photoUrl });
+      const updated = await appointmentsService.removePhotoFromAppointment(id, { type: photoToDelete.type, photoUrl: photoToDelete.url });
       setAppointment(updated);
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Error al eliminar la foto');
+      setPhotoToDelete(null);
+      toast.success('Foto eliminada');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'No se pudo eliminar la foto. Intenta de nuevo.'));
+    } finally {
+      setIsDeletingPhoto(false);
     }
   };
 
@@ -1259,7 +1270,7 @@ export const AppointmentDetailPage: React.FC = () => {
                             <div className="apt-detail__photo-overlay">Foto {index + 1}</div>
                             {canMarkAttended && (
                               <button className="apt-detail__photo-delete" title="Eliminar foto"
-                                onClick={(e) => { e.stopPropagation(); if (window.confirm('¿Eliminar esta foto?')) handleRemovePhoto(url, 'before'); }}>
+                                onClick={(e) => { e.stopPropagation(); setPhotoToDelete({ url, type: 'before' }); }}>
                                 <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M1 1l10 10M11 1L1 11" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
                               </button>
                             )}
@@ -1283,7 +1294,7 @@ export const AppointmentDetailPage: React.FC = () => {
                             <div className="apt-detail__photo-overlay">Foto {index + 1}</div>
                             {canMarkAttended && (
                               <button className="apt-detail__photo-delete" title="Eliminar foto"
-                                onClick={(e) => { e.stopPropagation(); if (window.confirm('¿Eliminar esta foto?')) handleRemovePhoto(url, 'after'); }}>
+                                onClick={(e) => { e.stopPropagation(); setPhotoToDelete({ url, type: 'after' }); }}>
                                 <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M1 1l10 10M11 1L1 11" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
                               </button>
                             )}
@@ -1354,7 +1365,7 @@ export const AppointmentDetailPage: React.FC = () => {
                                 <div className="apt-detail__photo-overlay">Foto {index + 1}</div>
                                 {canMarkAttended && !isSelectMode && (
                                   <button className="apt-detail__photo-delete" title="Eliminar foto"
-                                    onClick={(e) => { e.stopPropagation(); if (window.confirm('¿Eliminar esta foto?')) handleRemovePhoto(url, 'before'); }}>
+                                    onClick={(e) => { e.stopPropagation(); setPhotoToDelete({ url, type: 'before' }); }}>
                                     <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M1 1l10 10M11 1L1 11" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
                                   </button>
                                 )}
@@ -1438,7 +1449,7 @@ export const AppointmentDetailPage: React.FC = () => {
                             <div className="apt-detail__photo-overlay">Foto {index + 1}</div>
                             {canMarkAttended && !isSelectMode && (
                               <button className="apt-detail__photo-delete" title="Eliminar foto"
-                                onClick={(e) => { e.stopPropagation(); if (window.confirm('¿Eliminar esta foto?')) handleRemovePhoto(url, 'after'); }}>
+                                onClick={(e) => { e.stopPropagation(); setPhotoToDelete({ url, type: 'after' }); }}>
                                 <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M1 1l10 10M11 1L1 11" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
                               </button>
                             )}
@@ -1824,6 +1835,18 @@ export const AppointmentDetailPage: React.FC = () => {
       }}
       disabled={false}
       fixedBottom={true}
+    />
+
+    <ConfirmModal
+      isOpen={photoToDelete !== null}
+      title="Eliminar foto"
+      message={`¿Eliminar esta foto de ${photoToDelete?.type === 'after' ? '«después»' : '«antes»'}? No se puede deshacer.`}
+      details={photoToDelete && <img src={photoToDelete.url} alt="" className="photo-delete-preview" />}
+      confirmLabel="Eliminar foto"
+      loading={isDeletingPhoto}
+      loadingLabel="Eliminando..."
+      onConfirm={handleRemovePhoto}
+      onCancel={() => setPhotoToDelete(null)}
     />
     </>
   );

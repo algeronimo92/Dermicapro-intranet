@@ -219,11 +219,11 @@
    MODAL FORM FIELDS (scoped to commissions modals)
    ============================================================ */
 
-.commissions-page .form-group {
+:is(.commissions-page, .commission-modal) .form-group {
   margin-bottom: var(--spacing-md);
 }
 
-.commissions-page .form-group label {
+:is(.commissions-page, .commission-modal) .form-group label {
   display: block;
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
@@ -233,9 +233,9 @@
   margin-bottom: var(--spacing-xs);
 }
 
-.commissions-page .form-group input,
-.commissions-page .form-group select,
-.commissions-page .form-group textarea {
+:is(.commissions-page, .commission-modal) .form-group input,
+:is(.commissions-page, .commission-modal) .form-group select,
+:is(.commissions-page, .commission-modal) .form-group textarea {
   width: 100%;
   height: var(--control-height);
   padding: 0 var(--spacing-md);
@@ -249,16 +249,16 @@
   transition: border-color var(--transition-base), box-shadow var(--transition-base);
 }
 
-.commissions-page .form-group textarea {
+:is(.commissions-page, .commission-modal) .form-group textarea {
   height: auto;
   padding: var(--spacing-sm) var(--spacing-md);
   resize: vertical;
   min-height: 80px;
 }
 
-.commissions-page .form-group input:focus,
-.commissions-page .form-group select:focus,
-.commissions-page .form-group textarea:focus {
+:is(.commissions-page, .commission-modal) .form-group input:focus,
+:is(.commissions-page, .commission-modal) .form-group select:focus,
+:is(.commissions-page, .commission-modal) .form-group textarea:focus {
   outline: none;
   border-color: var(--color-primary);
   box-shadow: 0 0 0 4px var(--color-primary-alpha-10);
@@ -352,3 +352,13 @@
     margin-right: 0;
   }
 }
+
+/* Datos de la comisión en los modales (vendedor, monto...) */
+.commission-modal__facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--spacing-xs) var(--spacing-md);
+  margin: 0 0 var(--spacing-md);
+}
+.commission-modal__facts dt { color: var(--color-text-tertiary); font-size: var(--font-size-sm); }
+.commission-modal__facts dd { margin: 0; color: var(--color-text-primary); font-weight: var(--font-weight-semibold); }

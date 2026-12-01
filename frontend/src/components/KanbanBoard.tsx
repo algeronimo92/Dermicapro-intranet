@@ -9,6 +9,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { appointmentsService } from '../services/appointments.service';
 import { apiErrorMessage } from '../utils/apiError';
+import { ConfirmModal } from './ConfirmModal';
 import { usersService, StaffUser } from '../services/users.service';
 import { CalendarClock, Hourglass, CheckCircle2, UserX, XCircle, Clock, User as UserIcon, GripVertical, LucideIcon } from 'lucide-react';
 
@@ -61,6 +62,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
   // Attend modal state
   const [pendingAttend, setPendingAttend] = useState<Appointment | null>(null);
+  /** Cambio de estado que pide confirmación antes de aplicarse. */
+  const [pendingMove, setPendingMove] = useState<{ appointment: Appointment; targetStatus: AppointmentStatus; message: string } | null>(null);
   const [staffUsers, setStaffUsers] = useState<StaffUser[]>([]);
   const [selectedAttendees, setSelectedAttendees] = useState<Set<string>>(new Set());
   const [isSubmittingAttend, setIsSubmittingAttend] = useState(false);
@@ -145,6 +148,28 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     setDragOverColumn(status);
   };
 
+  /** Mueve la cita a la columna (Atendida pide antes quiénes atendieron). */
+  const applyMove = async (appointment: Appointment, targetStatus: AppointmentStatus) => {
+    if (targetStatus === AppointmentStatus.attended) {
+      setSelectedAttendees(new Set());
+      setAttendModalError(null);
+      setPendingAttend(appointment);
+      return;
+    }
+    try {
+      await onStatusChange(appointment.id, targetStatus);
+    } catch (err: any) {
+      setErrorMsg(apiErrorMessage(err, err.message || 'Error al cambiar el estado'));
+    }
+  };
+
+  const confirmPendingMove = async () => {
+    if (!pendingMove) return;
+    const { appointment, targetStatus } = pendingMove;
+    setPendingMove(null);
+    await applyMove(appointment, targetStatus);
+  };
+
   const handleTouchEnd = async () => {
     if (!draggingId || !touchDragActiveRef.current) {
       setDraggingId(null);
@@ -177,31 +202,19 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       return;
     }
 
-    if (needsConfirmation(draggingAppointment.status, targetStatus)) {
-      const msg =
-        getConfirmationMessage(draggingAppointment.status, targetStatus) ||
-        '¿Confirmas este cambio de estado?';
-      if (!window.confirm(msg)) {
-        setDraggingId(null);
-        return;
-      }
-    }
-
-    const idToUpdate = draggingAppointment.id;
+    const appointment = draggingAppointment;
     setDraggingId(null);
 
-    if (targetStatus === AppointmentStatus.attended) {
-      setSelectedAttendees(new Set());
-      setAttendModalError(null);
-      setPendingAttend(draggingAppointment);
+    if (needsConfirmation(appointment.status, targetStatus)) {
+      setPendingMove({
+        appointment,
+        targetStatus,
+        message: getConfirmationMessage(appointment.status, targetStatus) || '¿Confirmas este cambio de estado?',
+      });
       return;
     }
 
-    try {
-      await onStatusChange(idToUpdate, targetStatus);
-    } catch (err: any) {
-      setErrorMsg(apiErrorMessage(err, err.message || 'Error al cambiar el estado'));
-    }
+    await applyMove(appointment, targetStatus);
   };
 
   const handleDragOver = (e: React.DragEvent, targetStatus: AppointmentStatus) => {
@@ -234,32 +247,19 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       return;
     }
 
-    if (needsConfirmation(draggingAppointment.status, targetStatus)) {
-      const msg =
-        getConfirmationMessage(draggingAppointment.status, targetStatus) ||
-        '¿Confirmas este cambio de estado?';
-      if (!window.confirm(msg)) {
-        setDraggingId(null);
-        return;
-      }
-    }
-
-    const idToUpdate = draggingAppointment.id;
+    const appointment = draggingAppointment;
     setDraggingId(null);
 
-    // Attended requiere seleccionar asistentes — abre el modal
-    if (targetStatus === AppointmentStatus.attended) {
-      setSelectedAttendees(new Set());
-      setAttendModalError(null);
-      setPendingAttend(draggingAppointment);
+    if (needsConfirmation(appointment.status, targetStatus)) {
+      setPendingMove({
+        appointment,
+        targetStatus,
+        message: getConfirmationMessage(appointment.status, targetStatus) || '¿Confirmas este cambio de estado?',
+      });
       return;
     }
 
-    try {
-      await onStatusChange(idToUpdate, targetStatus);
-    } catch (err: any) {
-      setErrorMsg(apiErrorMessage(err, err.message || 'Error al cambiar el estado'));
-    }
+    await applyMove(appointment, targetStatus);
   };
 
   const handleAttendConfirm = async () => {
@@ -458,6 +458,16 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
           );
         })}
       </div>
+
+      <ConfirmModal
+        isOpen={pendingMove !== null}
+        title="Cambiar estado de la cita"
+        message={pendingMove?.message ?? ''}
+        confirmLabel="Sí, cambiar"
+        variant={pendingMove && [AppointmentStatus.cancelled, AppointmentStatus.no_show].includes(pendingMove.targetStatus) ? 'danger' : 'primary'}
+        onConfirm={confirmPendingMove}
+        onCancel={() => setPendingMove(null)}
+      />
 
       {/* Modal: selección de asistentes antes de marcar como atendida */}
       {pendingAttend && (
