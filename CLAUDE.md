@@ -171,7 +171,7 @@ App.tsx (routing) → Pages → Components
 - `Service` - Treatment services (HIFU, laser, etc.)
 - `ServicePackage` - Purchasable variants of a `Service` (price, number of sessions). `unitPrice` is the price of one session without the package discount ("Precio por sesión sin descuento" in the catalog form): required, `unitPrice * sessions >= price` (API `services/servicePackagePricing.ts` + CHECK), and in a 1-session package it always equals `price`
 - `ServiceInstance` - A package sold to a patient; tracks `totalSessions` vs `completedSessions`. `unitSessionPrice` is a snapshot of the package's `unitPrice` taken when it is sold (`soldPackageSnapshot`, source `sale`; packages sold before the column got the catalog value, source `backfill`). Changing the catalog later does not change it
-- `ServiceInstanceAdjustment` - Insert-only history of what happened to a sold package after the sale (`kind`: `package_change`, `early_conclusion`, `conclusion_reversal`), with before/after of package and payment order and the balance credited. Written by concluding a treatment and by undoing it (`services/packageAdjustment.service.ts`); `package_change` has no writer yet
+- `ServiceInstanceAdjustment` - Insert-only history of what happened to a sold package after the sale (`kind`: `package_change`, `early_conclusion`, `conclusion_reversal`), with before/after of package and payment order and the balance credited. Written by concluding a treatment and undoing it (`services/packageAdjustment.service.ts`) and by changing the package before the first session (`services/packageChange.service.ts`)
 - `BalanceWithdrawal` - Money handed back to the patient against their account balance (cash, transfer, yape, plin; never a `Payment`). Voiding is `voided*` fields. Written by `services/balanceWithdrawal.service.ts` (see "Balance withdrawals"). `services/patientBalance.service.ts` `adjustPatientBalance(tx, patientId, delta)` is the helper new balance movements must use (locks the patient row, 409 if the balance is not enough)
 - `Appointment` - Scheduled visits (can have multiple sessions)
 - `AppointmentAttendee` - Staff assigned to an appointment
@@ -400,6 +400,31 @@ single instance, a consolidated order, creation from a list of
   `direction` (`in`/`out`) and `label` already resolved, including refunds from
   concluded treatments and undone conclusions. Screens paint those; they do not
   infer the sign from the payment.
+
+**Changing the package before the first session (`services/packageChange.service.ts`, button «Cambiar paquete» on each treatment of the appointment detail):**
+- `GET /service-instances/:id/change-package/options?appointmentId=`,
+  `POST .../change-package/preview` `{ appointmentId, newServicePackageId }` and
+  `POST .../change-package` (plus `clientRequestId`, `expectedCreditAmount`,
+  optional `reason`). Roles: admin, sales, medical_staff, assistant
+  (`canChangePackage` in `frontend/src/config/appointmentStates.config.ts`: only
+  with the appointment `reserved` or `in_progress`).
+- Only while the package has no attended session and no binding commission, is
+  not concluded, and no *other* appointment with it is `in_progress`. After the
+  first session there is no change: the treatment is concluded instead.
+- The same `ServiceInstance` is modified in place (never delete + create):
+  `servicePackageId`, `totalSessions` from the catalog, `originalPrice =
+  finalPrice =` the new package's catalog price, `discount = 0` (a negotiated
+  price of the old package is not carried over) and a new `unitSessionPrice`
+  snapshot. The new package must be an active package of the same service.
+- Sessions (`planSessions`): the one in the appointment the change is requested
+  from is always kept; up to the new size, the nearest ones; kept sessions are
+  renumbered 1..N by date; the rest (and every session in a `no_show`
+  appointment) are soft-deleted with «Cambio de paquete»; a `reserved`
+  appointment left empty becomes `cancelled`.
+- The order is recalculated and what was paid above the new total goes to the
+  account balance (`package_change` row in `service_instance_adjustments`). A
+  bigger package only raises the debt. The commission does not exist yet: it is
+  born on the new package when its first session is attended.
 
 **Balance withdrawals (`services/balanceWithdrawal.service.ts`):**
 - `POST /patients/:id/balance-withdrawals` `{ amount, method, note, clientRequestId }`

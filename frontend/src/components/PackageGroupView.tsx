@@ -8,6 +8,8 @@ interface PackageGroupViewProps {
   onRemoveSession: (originalIndex: number) => void;
   onUpdatePackagePrice?: (tempPackageId: string, newPrice: number) => void;
   readOnly?: boolean;
+  /** Acción opcional al pie de cada tratamiento (p. ej. «Cambiar paquete» en el detalle de la cita). */
+  renderGroupAction?: (packageGroup: PackageGroup) => React.ReactNode;
 }
 
 export const PackageGroupView: React.FC<PackageGroupViewProps> = ({
@@ -16,6 +18,7 @@ export const PackageGroupView: React.FC<PackageGroupViewProps> = ({
   onRemoveSession,
   onUpdatePackagePrice,
   readOnly = false,
+  renderGroupAction,
 }) => {
   if (packageGroups.length === 0) return null;
 
@@ -29,6 +32,7 @@ export const PackageGroupView: React.FC<PackageGroupViewProps> = ({
           onRemoveSession={onRemoveSession}
           onUpdatePackagePrice={onUpdatePackagePrice}
           readOnly={readOnly}
+          action={renderGroupAction?.(packageGroup)}
         />
       ))}
     </div>
@@ -41,7 +45,8 @@ const PackageGroupCard: React.FC<{
   onRemoveSession: (originalIndex: number) => void;
   onUpdatePackagePrice?: (tempPackageId: string, newPrice: number) => void;
   readOnly?: boolean;
-}> = ({ packageGroup, services, onRemoveSession, onUpdatePackagePrice, readOnly = false }) => {
+  action?: React.ReactNode;
+}> = ({ packageGroup, services, onRemoveSession, onUpdatePackagePrice, readOnly = false, action }) => {
   const isNewPackage = packageGroup.type === 'new';
   const service = services.find((s) => s.id === packageGroup.servicePackageId);
 
@@ -77,6 +82,7 @@ const PackageGroupCard: React.FC<{
           />
         ))}
       </div>
+      {action && <div className="pkg-group__action" style={{ display: 'flex', justifyContent: 'flex-end', padding: '6px 10px 10px' }}>{action}</div>}
     </div>
   );
 };

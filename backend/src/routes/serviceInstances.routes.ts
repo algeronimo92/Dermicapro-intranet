@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import {
+  changePackage,
+  changePackageOptions,
   conclude,
+  previewChangePackage,
   previewConclude,
   previewRevertConclude,
   revertConclude,
@@ -19,6 +22,12 @@ const canConclude = authorize(ROLES.ADMIN, ROLES.SALES, ROLES.MEDICAL_STAFF, ROL
 
 router.post('/:id/conclude/preview', canConclude, previewConclude);
 router.post('/:id/conclude', canConclude, conclude);
+
+// Cambiar de paquete antes de la primera sesión: quien tiene al paciente
+// delante elige un paquete del catálogo y el servidor calcula el resto.
+router.get('/:id/change-package/options', canConclude, changePackageOptions);
+router.post('/:id/change-package/preview', canConclude, previewChangePackage);
+router.post('/:id/change-package', canConclude, changePackage);
 
 // Deshacer una conclusión descuenta saldo y devuelve el precio: sólo administración.
 router.post('/:id/conclude/revert/preview', authorize(ROLES.ADMIN), previewRevertConclude);

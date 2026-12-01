@@ -154,6 +154,9 @@ it.each(['sales', 'medical_staff', 'assistant'])('%s puede concluir un tratamien
   asRole(role);
   expect((await call('POST', '/service-instances/package/conclude/preview')).status).toBe(200);
   expect((await call('POST', '/service-instances/package/conclude')).status).toBe(200);
+  expect((await call('GET', '/service-instances/package/change-package/options')).status).toBe(200);
+  expect((await call('POST', '/service-instances/package/change-package/preview')).status).toBe(200);
+  expect((await call('POST', '/service-instances/package/change-package')).status).toBe(200);
 });
 it('el personal médico registra retiros de saldo (decisión de la dueña)', async () => {
   asRole('medical_staff');
@@ -169,6 +172,7 @@ it.each(['accountant', 'inventory'])('%s no puede concluir tratamientos', async 
   asRole(role);
   expect((await call('POST', '/service-instances/package/conclude/preview')).status).toBe(403);
   expect((await call('POST', '/service-instances/package/conclude')).status).toBe(403);
+  expect((await call('POST', '/service-instances/package/change-package')).status).toBe(403);
 });
 it('las rutas viejas de concluir y reabrir, sin control de rol, ya no existen', async () => {
   asRole('sales');
