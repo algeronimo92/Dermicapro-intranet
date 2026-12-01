@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { patientsService } from '../services/patients.service';
 import { paymentOrdersService } from '../services/paymentOrders.service';
 import { creditsService } from '../services/credits.service';
-import { Patient, PaymentOrder, PaymentOrderStatus, Order, CreditTransaction, PaymentType, PaymentMethod } from '../types';
+import { Patient, PaymentOrder, PaymentOrderStatus, Order, BalanceMovement } from '../types';
 import { DetailSkeleton } from '../components/ui/Skeleton';
 import { ImageViewer } from '../components/ImageViewer';
 import { RegisterPaymentModal } from '../components/RegisterPaymentModal';
@@ -24,7 +24,7 @@ export const PatientPaymentOrdersPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [selectedPaymentOrder, setSelectedPaymentOrder] = useState<PaymentOrder | null>(null);
   const [patientBalance, setPatientBalance] = useState(0);
-  const [creditHistory, setCreditHistory]   = useState<CreditTransaction[]>([]);
+  const [balanceMovements, setBalanceMovements] = useState<BalanceMovement[]>([]);
   const [viewerImage, setViewerImage] = useState<string | null>(null);
   const [summaryKey, setSummaryKey] = useState(0);
 
@@ -51,7 +51,7 @@ export const PatientPaymentOrdersPage: React.FC = () => {
       setPaymentOrders(paymentOrdersData);
       setOrdersWithoutPaymentOrder(ordersWithoutPaymentOrderData);
       setPatientBalance(creditData.accountBalance);
-      setCreditHistory(creditData.credits);
+      setBalanceMovements(creditData.movements);
       setSummaryKey((k) => k + 1);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Error al cargar datos');
@@ -299,6 +299,11 @@ export const PatientPaymentOrdersPage: React.FC = () => {
                           Pendiente: S/. {pendingAmount.toFixed(2)}
                         </div>
                       )}
+                      {Number(po.refundedNet ?? 0) > 0 && (
+                        <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>
+                          Devuelto a saldo: S/. {Number(po.refundedNet).toFixed(2)}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -374,7 +379,7 @@ export const PatientPaymentOrdersPage: React.FC = () => {
       </div>
 
       {/* ── Historial de movimientos de saldo ── */}
-      {creditHistory.length > 0 && (
+      {balanceMovements.length > 0 && (
         <div className="payment-orders-list-container" style={{ marginTop: 'var(--spacing-xl)' }}>
           <div className="payment-orders-list-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <h3 className="payment-orders-list-title">Movimientos de Saldo a Favor</h3>
@@ -383,25 +388,18 @@ export const PatientPaymentOrdersPage: React.FC = () => {
             </span>
           </div>
           <div style={{ padding: 'var(--spacing-sm) 0' }}>
-            {creditHistory.map(tx => {
-              const isCredit   = tx.paymentType === PaymentType.account_credit;
-              const isReservation = tx.paymentType === PaymentType.reservation;
-              const isUsed     = tx.paymentMethod === PaymentMethod.account_credit;
-              const amount     = Number(tx.amountPaid);
-              const isIncoming = isCredit || isReservation;
+            {balanceMovements.map(movement => {
+              // El sentido y el texto vienen resueltos del servidor: aquí sólo se pintan.
+              const isIncoming = movement.direction === 'in';
               const sign       = isIncoming ? '+' : '−';
               const color      = isIncoming ? 'var(--color-success-dark)' : 'var(--color-error)';
-              const label      = isCredit
-                ? 'Abono de saldo'
-                : isReservation
-                  ? 'Reserva de cita'
-                  : isUsed
-                    ? `Aplicado a orden de pago${tx.paymentOrderId ? ` #${tx.paymentOrderId.slice(0,6).toUpperCase()}` : ''}`
-                    : 'Devolución';
-              const methodLabel = paymentMethodLabel(tx.paymentMethod);
+              const icon       = movement.kind === 'reservation' ? '🗓️'
+                : movement.kind === 'top_up' ? '💰'
+                : movement.kind === 'balance_payment' ? '💳'
+                : '↩️';
 
               return (
-                <div key={tx.id} style={{
+                <div key={movement.id} style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                   padding: 'var(--spacing-sm) var(--spacing-xl)',
                   borderBottom: '1px solid var(--color-border-secondary)',
@@ -409,32 +407,32 @@ export const PatientPaymentOrdersPage: React.FC = () => {
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)', flex: 1, minWidth: 0 }}>
                     {/* Thumbnail del recibo si existe */}
-                    {tx.receiptUrl ? (
+                    {movement.receiptUrl ? (
                       <img
-                        src={tx.receiptUrl}
+                        src={movement.receiptUrl}
                         alt="Comprobante"
-                        onClick={() => setViewerImage(tx.receiptUrl!)}
+                        onClick={() => setViewerImage(movement.receiptUrl!)}
                         style={{ width: 36, height: 36, borderRadius: 'var(--radius-md)', objectFit: 'cover', flexShrink: 0, cursor: 'zoom-in', border: '1.5px solid var(--color-border-secondary)' }}
                       />
                     ) : (
                       <div style={{ width: 32, height: 32, borderRadius: 'var(--radius-lg)', background: isIncoming ? 'var(--color-success-alpha-10)' : 'var(--color-error-alpha-10)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <span style={{ fontSize: 15 }}>{isReservation ? '🗓️' : isCredit ? '💰' : '💳'}</span>
+                        <span style={{ fontSize: 15 }}>{icon}</span>
                       </div>
                     )}
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                        {label}
+                        {movement.label}
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>
-                        {formatDate(tx.paymentDate)}
-                        {(isCredit || isReservation) && ` · via ${methodLabel}`}
-                        {tx.notes && ` · ${tx.notes}`}
-                        {tx.createdBy && ` · ${tx.createdBy.firstName} ${tx.createdBy.lastName}`}
+                        {formatDate(movement.date)}
+                        {movement.paymentMethod && ` · via ${paymentMethodLabel(movement.paymentMethod)}`}
+                        {movement.notes && ` · ${movement.notes}`}
+                        {movement.createdBy && ` · ${movement.createdBy.firstName} ${movement.createdBy.lastName}`}
                       </div>
                     </div>
                   </div>
                   <span style={{ fontWeight: 700, fontSize: 'var(--font-size-base)', color, flexShrink: 0 }}>
-                    {sign}S/. {amount.toFixed(2)}
+                    {sign}S/. {movement.amount.toFixed(2)}
                   </span>
                 </div>
               );
@@ -455,7 +453,7 @@ export const PatientPaymentOrdersPage: React.FC = () => {
             setPaymentOrders(prev => prev.map(inv => inv.id === updated.id ? updated : inv));
             setSelectedPaymentOrder(null);
             creditsService.getCreditHistory(patient.id)
-              .then(d => { setPatientBalance(d.accountBalance); setCreditHistory(d.credits); })
+              .then(d => { setPatientBalance(d.accountBalance); setBalanceMovements(d.movements); })
               .catch(() => {});
           }}
         />

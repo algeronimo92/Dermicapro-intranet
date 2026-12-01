@@ -3,6 +3,7 @@ import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import { parseStartOfDay } from '../utils/dateUtils';
 import { hashPassword } from '../utils/password';
+import { BALANCE_PAYMENTS, getBalanceMovements } from '../services/patientBalanceHistory.service';
 
 export const getAllPatients = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -475,6 +476,16 @@ export const getPatientHistory = async (req: Request, res: Response): Promise<vo
           where: { deletedAt: null },
           include: { appointment: { select: { status: true } } },
         },
+        // La conclusión vigente (la que no se ha deshecho): lo que se cobró y lo devuelto a saldo.
+        adjustments: {
+          where: { kind: 'early_conclusion', revertedBy: { is: null } },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: {
+            attendedSessions: true, unitPriceUsed: true,
+            finalPriceBefore: true, finalPriceAfter: true, balanceDelta: true,
+          },
+        },
       },
       orderBy: { concludedAt: 'desc' },
     });
@@ -513,82 +524,21 @@ export const getCreditHistory = async (req: Request, res: Response): Promise<voi
     if (!patient) { res.status(404).json({ error: 'Paciente no encontrado' }); return; }
 
     const credits = await prisma.payment.findMany({
-      where: {
-        patientId: id,
-        voidedAt: null,
-        OR: [
-          { paymentType: 'account_credit' },
-          { paymentMethod: 'account_credit' },
-          { paymentType: 'reservation' },
-        ],
-      },
+      where: { patientId: id, ...BALANCE_PAYMENTS },
       orderBy: { paymentDate: 'desc' },
       include: {
         createdBy: { select: { id: true, firstName: true, lastName: true } },
         paymentOrder: { select: { id: true } },
       },
     });
+    // `movements` es la lista que pintan las pantallas: incluye lo que mueve el
+    // saldo sin ser un pago (devoluciones por tratamiento concluido) y ya trae
+    // el sentido. `credits` se conserva para quien todavía lo lea.
+    const movements = await getBalanceMovements(prisma, id);
 
-    res.json({ accountBalance: patient.accountBalance, credits });
+    res.json({ accountBalance: patient.accountBalance, credits, movements });
   } catch (error) {
     logUnexpectedError(req, error);
     res.status(500).json({ error: 'Error al obtener historial de crédito' });
-  }
-};
-
-export const closeServiceInstance = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { id: patientId, orderId } = req.params;
-    const { reason } = req.body;
-
-    const order = await prisma.serviceInstance.findFirst({
-      where: { id: orderId, patientId },
-    });
-
-    if (!order) {
-      res.status(404).json({ error: 'Servicio no encontrado para este paciente' });
-      return;
-    }
-    if (order.concludedAt) {
-      res.status(400).json({ error: 'Este tratamiento ya fue concluido' });
-      return;
-    }
-
-    const updated = await prisma.serviceInstance.update({
-      where: { id: orderId },
-      data: {
-        concludedAt: new Date(),
-        concludedById: req.user!.id,
-        concludeReason: reason || 'Concluido anticipadamente',
-      },
-      include: { service: { select: { name: true } } },
-    });
-
-    res.json(updated);
-  } catch (error) {
-    logUnexpectedError(req, error);
-    res.status(500).json({ error: 'Error al concluir tratamiento' });
-  }
-};
-
-export const reopenServiceInstance = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { id: patientId, orderId } = req.params;
-
-    const order = await prisma.serviceInstance.findFirst({
-      where: { id: orderId, patientId },
-    });
-
-    if (!order) { res.status(404).json({ error: 'Servicio no encontrado' }); return; }
-
-    const updated = await prisma.serviceInstance.update({
-      where: { id: orderId },
-      data: { concludedAt: null, concludedById: null, concludeReason: null },
-    });
-
-    res.json(updated);
-  } catch (error) {
-    logUnexpectedError(req, error);
-    res.status(500).json({ error: 'Error al reabrir tratamiento' });
   }
 };

@@ -133,7 +133,7 @@ describe('assertCanSchedule: sesiones nuevas sobre un paquete que el paciente ya
   it('un tratamiento concluido ya no recibe sesiones', () => {
     expect(ask(x3({ concludedAt: new Date() }), [2])).toEqual({
       status: 409,
-      message: '«Hollywood Peel x3» ya fue concluido: no recibe más sesiones',
+      message: '«Hollywood Peel x3» ya fue concluido: no recibe más sesiones. Si fue un error, administración puede deshacer la conclusión',
     });
   });
 

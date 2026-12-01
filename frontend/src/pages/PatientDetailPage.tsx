@@ -1,13 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { patientsService } from '../services/patients.service';
-import { paymentOrdersService } from '../services/paymentOrders.service';
-import { Patient, Sex, Role, CreditTransaction, PaymentType, AppointmentStatus } from '../types';
+import { Patient, Sex, Role, BalanceMovement, AppointmentStatus } from '../types';
 import { Button } from '../components/Button';
 import { DetailSkeleton } from '../components/ui/Skeleton';
 import { Modal } from '../components/Modal';
 import { CreatePatientModal } from '../components/CreatePatientModal';
 import { PatientDebtSummary } from '../components/PatientDebtSummary';
+import { ConcludeTreatmentModal } from '../components/ConcludeTreatmentModal';
+import { RevertConclusionModal } from '../components/RevertConclusionModal';
+import { AdjustmentResult } from '../services/serviceInstances.service';
+import { soles } from '../utils/conclusionSummary';
 import { useAuth } from '../contexts/AuthContext';
 import { formatDate, calculateAge } from '../utils/dateUtils';
 import { creditsService } from '../services/credits.service';
@@ -39,13 +42,21 @@ export const PatientDetailPage: React.FC = () => {
   const [showDeleteModal, setShowDeleteModal]     = useState(false);
   const [isDeleting, setIsDeleting]               = useState(false);
   const [showEditModal, setShowEditModal]         = useState(false);
-  const [creditHistory, setCreditHistory]           = useState<CreditTransaction[]>([]);
+  const [balanceMovements, setBalanceMovements]     = useState<BalanceMovement[]>([]);
   const [concludingOrderId, setConcludingOrderId]   = useState<string | null>(null);
-  const [concludeReason, setConcludeReason]         = useState('');
-  const [isConcluding, setIsConcluding]             = useState(false);
-  const [alsoVoidPaymentOrder, setAlsoVoidPaymentOrder] = useState(false);
+  const [revertingOrderId, setRevertingOrderId]     = useState<string | null>(null);
+  const [notice, setNotice]                         = useState<string | null>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
+  // Cambia cuando se mueve dinero desde esta página, para que el resumen financiero se vuelva a pedir.
+  const [financialsVersion, setFinancialsVersion]   = useState(0);
 
   useEffect(() => { if (id) loadPatient(id); }, [id]);
+
+  // El aviso sale arriba de la ficha y los botones de los tratamientos están
+  // abajo: se lleva a la vista para que quien concluyó vea qué pasó con el saldo.
+  useEffect(() => {
+    if (notice) noticeRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [notice]);
 
   const loadPatient = async (patientId: string) => {
     try {
@@ -56,7 +67,7 @@ export const PatientDetailPage: React.FC = () => {
         creditsService.getCreditHistory(patientId),
       ]);
       setPatient(data);
-      setCreditHistory(creditData.credits);
+      setBalanceMovements(creditData.movements);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Error al cargar paciente');
     } finally {
@@ -64,27 +75,21 @@ export const PatientDetailPage: React.FC = () => {
     }
   };
 
-  const handleConclude = async () => {
-    if (!id || !concludingOrderId) return;
-    const order = (patient?.orders || []).find(o => o.id === concludingOrderId);
-    try {
-      setIsConcluding(true);
-      await patientsService.concludeOrder(id, concludingOrderId, concludeReason.trim() || undefined);
-      if (alsoVoidPaymentOrder && order?.paymentOrder?.id) {
-        await paymentOrdersService.voidPaymentOrder(
-          order.paymentOrder.id,
-          concludeReason.trim() || 'Tratamiento cancelado'
-        );
-      }
-      setConcludingOrderId(null);
-      setConcludeReason('');
-      setAlsoVoidPaymentOrder(false);
-      await loadPatient(id);
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Error al concluir tratamiento');
-    } finally {
-      setIsConcluding(false);
+  /** Tras concluir o deshacer: se recarga la ficha y se dice qué pasó con el saldo. */
+  const afterAdjustment = async (result: AdjustmentResult) => {
+    setConcludingOrderId(null);
+    setRevertingOrderId(null);
+    if (result.kind === 'conclusion_reversal') {
+      setNotice(result.balanceDelta < 0
+        ? `Conclusión deshecha. Se descontaron ${soles(-result.balanceDelta)} del saldo a favor.`
+        : 'Conclusión deshecha. El tratamiento vuelve a estar activo.');
+    } else {
+      setNotice(result.balanceDelta > 0
+        ? `Tratamiento concluido. ${soles(result.balanceDelta)} pasaron al saldo a favor del paciente.`
+        : 'Tratamiento concluido. No había monto por devolver.');
     }
+    setFinancialsVersion(v => v + 1);
+    if (id) await loadPatient(id);
   };
 
   const handleDelete = async () => {
@@ -116,9 +121,10 @@ export const PatientDetailPage: React.FC = () => {
   const sexLabels: Record<Sex, string> = { M: 'Masculino', F: 'Femenino', Other: 'Otro' };
   const sexIcons:  Record<Sex, string> = { M: '♂', F: '♀', Other: '⚧' };
 
-  const canDelete = typeof user?.role === 'string'
-    ? user.role === Role.admin
-    : user?.role?.name === Role.admin;
+  const roleName = typeof user?.role === 'string' ? user.role : user?.role?.name;
+  const canDelete = roleName === Role.admin;
+  // La comisión es información interna: en los resúmenes sólo la ven administración y ventas.
+  const seesCommissions = roleName === Role.admin || roleName === Role.sales;
 
   const age       = calculateAge(patient.dateOfBirth);
   const allOrders = patient.orders || [];
@@ -269,7 +275,16 @@ export const PatientDetailPage: React.FC = () => {
       </div>
 
       {/* ══ RESUMEN FINANCIERO ══════════════════════════════════════════════ */}
+      {notice && (
+        <div ref={noticeRef} className="alert alert-success" role="status" style={{ marginBottom: 'var(--spacing-md)', justifyContent: 'space-between' }}>
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Cerrar aviso"
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}>×</button>
+        </div>
+      )}
+
       <PatientDebtSummary
+        key={financialsVersion}
         patientId={patient.id}
         patientName={patient.firstName}
         variant="full"
@@ -476,28 +491,29 @@ export const PatientDetailPage: React.FC = () => {
             </h2>
           </div>
           <div className="pd-card__body">
-            {creditHistory.length > 0 ? (
+            {balanceMovements.length > 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-xs)' }}>
-                {creditHistory.slice(0, 5).map(tx => {
-                  const isCredit = tx.paymentType === PaymentType.account_credit;
+                {balanceMovements.slice(0, 5).map(movement => {
+                  // El sentido y el texto vienen resueltos del servidor.
+                  const incoming = movement.direction === 'in';
                   return (
-                    <div key={tx.id} style={{
+                    <div key={movement.id} style={{
                       display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)',
                       padding: '8px 12px', background: 'var(--color-bg-secondary)',
                       borderRadius: 'var(--radius-lg)',
-                      borderLeft: `3px solid ${isCredit ? 'var(--color-success)' : 'var(--color-primary)'}`,
+                      borderLeft: `3px solid ${incoming ? 'var(--color-success)' : 'var(--color-primary)'}`,
                     }}>
-                      <span style={{ fontSize: 15, flexShrink: 0 }}>{isCredit ? '💰' : '💳'}</span>
+                      <span style={{ fontSize: 15, flexShrink: 0 }}>{incoming ? '💰' : '💳'}</span>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {isCredit ? 'Abono' : `Usado en orden de pago${tx.paymentOrderId ? ` #${tx.paymentOrderId.slice(0,6).toUpperCase()}` : ''}`}
+                        <div title={movement.label} style={{ fontSize: 'var(--font-size-xs)', fontWeight: 600, color: 'var(--color-text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {movement.label}
                         </div>
                         <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>
-                          {formatDate(tx.paymentDate)}
+                          {formatDate(movement.date)}
                         </div>
                       </div>
-                      <span style={{ fontWeight: 700, fontSize: 'var(--font-size-xs)', color: isCredit ? 'var(--color-success-dark)' : 'var(--color-primary)', flexShrink: 0 }}>
-                        {isCredit ? '+' : '−'}S/. {Number(tx.amountPaid).toFixed(2)}
+                      <span style={{ fontWeight: 700, fontSize: 'var(--font-size-xs)', color: incoming ? 'var(--color-success-dark)' : 'var(--color-primary)', flexShrink: 0 }}>
+                        {incoming ? '+' : '−'}S/. {movement.amount.toFixed(2)}
                       </span>
                     </div>
                   );
@@ -570,7 +586,7 @@ export const PatientDetailPage: React.FC = () => {
                       <div style={{ marginTop: 6, display: 'flex', justifyContent: 'flex-end' }}>
                         <button
                           type="button"
-                          onClick={() => { setConcludingOrderId(order.id); setConcludeReason(''); }}
+                          onClick={() => setConcludingOrderId(order.id)}
                           title={attended > 0 ? 'Concluir este tratamiento anticipadamente' : 'Cancelar este tratamiento'}
                           style={{
                             display: 'inline-flex', alignItems: 'center', gap: 4,
@@ -673,15 +689,29 @@ export const PatientDetailPage: React.FC = () => {
             </div>
             <div className="pd-card__body">
               <div className="pd-completed-list">
-                {completedOrders.slice(0, 4).map(order => (
-                  <div key={order.id} className="pd-completed">
-                    <div className="pd-completed__check">✓</div>
-                    <div>
-                      <div className="pd-completed__name">{order.service?.name || 'Servicio'}</div>
-                      <div className="pd-completed__sessions">{order.totalSessions} sesiones</div>
+                {completedOrders.slice(0, 4).map(order => {
+                  // Concluido antes de terminar: se dice cuántas se hicieron y administración puede deshacerlo.
+                  const endedEarly = !!order.concludedAt && countAttended(order) < order.totalSessions;
+                  return (
+                    <div key={order.id} className="pd-completed">
+                      <div className="pd-completed__check">✓</div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div className="pd-completed__name">{order.service?.name || 'Servicio'}</div>
+                        <div className="pd-completed__sessions">
+                          {endedEarly
+                            ? `Concluido con ${countAttended(order)} de ${order.totalSessions} sesiones`
+                            : `${order.totalSessions} sesiones`}
+                        </div>
+                      </div>
+                      {endedEarly && canDelete && (
+                        <button type="button" className="pd-view-all" style={{ padding: 0, width: 'auto', fontSize: 11 }}
+                          onClick={() => setRevertingOrderId(order.id)}>
+                          Deshacer conclusión
+                        </button>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
                 {completedOrders.length > 4 && (
                   <button className="pd-view-all" onClick={() => navigate(`/patients/${id}/history`)}>
                     Ver todos ({completedOrders.length}) →
@@ -783,114 +813,29 @@ export const PatientDetailPage: React.FC = () => {
         </Modal>
       )}
 
-      {/* ── MODAL CONCLUIR TRATAMIENTO ── */}
+      {/* ── CONCLUIR / CANCELAR TRATAMIENTO ── */}
       {concludingOrderId && (() => {
         const order = activeOrders.find(o => o.id === concludingOrderId);
         if (!order) return null;
-        const attended = countAttended(order);
-        const remaining = order.totalSessions - attended;
-        const isCancellation = attended === 0;
-        const modalTitle = isCancellation ? 'Cancelar tratamiento' : 'Concluir tratamiento';
-        const activePaymentOrder = order.paymentOrder && order.paymentOrder.status !== 'cancelled'
-          ? order.paymentOrder
-          : null;
-        const closeModal = () => { setConcludingOrderId(null); setAlsoVoidPaymentOrder(false); };
         return (
-          <Modal isOpen={true} title={modalTitle} onClose={closeModal}>
-            <div style={{ padding: '4px 0' }}>
-
-              {/* ── Banner de advertencia ── */}
-              <div style={{
-                display: 'flex', gap: 12, alignItems: 'flex-start',
-                padding: 'var(--spacing-md)',
-                background: 'var(--color-error-alpha-10)',
-                border: '2px solid var(--color-error)',
-                borderRadius: 'var(--radius-lg)',
-                marginBottom: 'var(--spacing-md)',
-              }}>
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0, color: 'var(--color-error)', marginTop: 1 }}>
-                  <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                  <line x1="12" y1="9" x2="12" y2="13" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
-                  <line x1="12" y1="17" x2="12.01" y2="17" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
-                </svg>
-                <div>
-                  <div style={{ fontWeight: 700, color: 'var(--color-error)', fontSize: 'var(--font-size-sm)', marginBottom: 3 }}>
-                    Esta acción no se puede deshacer fácilmente
-                  </div>
-                  <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-                    {isCancellation
-                      ? 'Este tratamiento se marcará como cancelado: no podrá agendarse ni facturarse. Solo un administrador puede reabrirlo.'
-                      : <>Las <strong>{remaining} sesión{remaining > 1 ? 'es' : ''} restante{remaining > 1 ? 's' : ''}</strong> del tratamiento quedarán bloqueadas y no podrán agendarse. Solo un administrador puede reabrir el tratamiento.</>
-                    }
-                  </div>
-                </div>
-              </div>
-
-              {/* Info del tratamiento */}
-              <div style={{ padding: 'var(--spacing-sm) var(--spacing-md)', background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border-secondary)', borderRadius: 'var(--radius-lg)', marginBottom: 'var(--spacing-md)' }}>
-                <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', marginBottom: 2 }}>
-                  {order.service?.name || 'Servicio'}
-                </div>
-                <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)' }}>
-                  <span style={{ color: 'var(--color-success-dark)', fontWeight: 600 }}>✓ {attended} completada{attended !== 1 ? 's' : ''}</span>
-                  {remaining > 0 && (
-                    <span style={{ color: 'var(--color-error)', fontWeight: 600 }}>
-                      {' '}· ✕ {remaining} sin completar
-                    </span>
-                  )}
-                  {' '}de {order.totalSessions} sesiones totales
-                </div>
-              </div>
-
-              <div style={{ marginBottom: 'var(--spacing-lg)' }}>
-                <label style={{ display: 'block', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 'var(--spacing-sm)' }}>
-                  Motivo <span style={{ fontWeight: 400, textTransform: 'none', color: 'var(--color-text-disabled)' }}>(opcional)</span>
-                </label>
-                <textarea
-                  className="adet-note-textarea"
-                  value={concludeReason}
-                  onChange={e => setConcludeReason(e.target.value)}
-                  placeholder="Ej: El paciente solicitó no continuar, se realizó devolución parcial..."
-                  rows={3}
-                />
-              </div>
-
-              {canDelete && activePaymentOrder && (
-                <label style={{
-                  display: 'flex', alignItems: 'flex-start', gap: 8,
-                  padding: 'var(--spacing-sm) var(--spacing-md)',
-                  background: 'var(--color-error-alpha-10)',
-                  border: '1.5px solid var(--color-border-primary)',
-                  borderRadius: 'var(--radius-lg)',
-                  marginBottom: 'var(--spacing-lg)',
-                  cursor: 'pointer',
-                }}>
-                  <input
-                    type="checkbox"
-                    checked={alsoVoidPaymentOrder}
-                    onChange={e => setAlsoVoidPaymentOrder(e.target.checked)}
-                    style={{ marginTop: 3 }}
-                  />
-                  <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-                    También anular la orden de pago asociada
-                    (#{activePaymentOrder.id?.slice(0, 8).toUpperCase()}, S/. {Number(activePaymentOrder.totalAmount).toFixed(2)}, estado {activePaymentOrder.status}).
-                    Esto anulará sus pagos registrados y revertirá saldo a favor si corresponde.
-                  </span>
-                </label>
-              )}
-
-              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-                <Button variant="secondary" onClick={closeModal} disabled={isConcluding}>
-                  Cancelar
-                </Button>
-                <Button variant="danger" onClick={handleConclude} disabled={isConcluding}>
-                  {isConcluding ? 'Procesando...' : modalTitle}
-                </Button>
-              </div>
-            </div>
-          </Modal>
+          <ConcludeTreatmentModal
+            serviceInstanceId={order.id}
+            attendedSessions={countAttended(order)}
+            showCommissionNote={seesCommissions}
+            onClose={() => setConcludingOrderId(null)}
+            onConcluded={afterAdjustment}
+          />
         );
       })()}
+
+      {/* ── DESHACER CONCLUSIÓN (sólo administración) ── */}
+      {revertingOrderId && (
+        <RevertConclusionModal
+          serviceInstanceId={revertingOrderId}
+          onClose={() => setRevertingOrderId(null)}
+          onReverted={afterAdjustment}
+        />
+      )}
     </div>
   );
 };

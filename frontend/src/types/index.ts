@@ -106,6 +106,27 @@ export interface CreditTransaction {
   createdAt: string;
 }
 
+/**
+ * Un movimiento del saldo a favor: un abono, una reserva, un pago hecho con
+ * saldo, una devolución por tratamiento concluido... El sentido y el texto
+ * vienen resueltos del servidor; la pantalla sólo los pinta.
+ */
+export interface BalanceMovement {
+  id: string;
+  kind: 'top_up' | 'reservation' | 'balance_payment' | 'conclusion_refund' | 'package_change_refund' | 'conclusion_reversal';
+  /** 'in' suma al saldo a favor, 'out' lo descuenta. */
+  direction: 'in' | 'out';
+  label: string;
+  /** Siempre positivo. */
+  amount: number;
+  date: string;
+  paymentMethod: PaymentMethod | null;
+  paymentOrderId: string | null;
+  receiptUrl: string | null;
+  notes: string | null;
+  createdBy: { id: string; firstName: string; lastName: string } | null;
+}
+
 export interface ServicePackage {
   id: string;
   serviceId: string;

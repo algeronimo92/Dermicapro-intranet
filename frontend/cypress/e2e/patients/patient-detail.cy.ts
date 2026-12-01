@@ -47,3 +47,137 @@ describe("Detalle de paciente", () => {
     cy.contains(/volver|pacientes/i).should("be.visible");
   });
 });
+
+/**
+ * Cancelar un tratamiento ya pagado (ninguna sesión hecha): lo pagado pasa al
+ * saldo a favor del paciente en una sola operación, y administración puede
+ * deshacerlo desde el historial.
+ */
+describe("Concluir tratamiento con devolución a saldo", () => {
+  let patientId: string;
+  let price: number;
+
+  before(() => {
+    cy.getAccessToken(
+      Cypress.env("adminEmail"),
+      Cypress.env("adminPassword"),
+    ).then((token) => {
+      const headers = { Authorization: `Bearer ${token}` };
+      const uniqueSuffix = Date.now().toString().slice(-6);
+      cy.request({
+        method: "POST",
+        url: "/api/patients",
+        headers,
+        body: {
+          firstName: "Concluye",
+          lastName: "TratamientoPrueba",
+          dni: `66${uniqueSuffix}`,
+          dateOfBirth: "1991-07-15",
+          sex: "F",
+          phone: "923456789",
+        },
+      }).then(({ body: patient }) => {
+        patientId = patient.id;
+        cy.request({ method: "GET", url: "/api/services", headers }).then(
+          ({ body: services }) => {
+            const servicePackage = services
+              .flatMap((s: any) => s.packages ?? [])
+              .find((p: any) => Number(p.price) > 0);
+            expect(servicePackage, "el seed debe crear un paquete con precio").to
+              .exist;
+            price = Number(servicePackage.price);
+
+            cy.request({
+              method: "POST",
+              url: "/api/appointments",
+              headers,
+              body: {
+                patientId,
+                scheduledDate: new Date(
+                  Date.now() + 72 * 60 * 60 * 1000,
+                ).toISOString(),
+                services: [
+                  {
+                    servicePackageId: servicePackage.id,
+                    sessionNumber: 1,
+                    tempPackageId: "pkg-test-1",
+                  },
+                ],
+              },
+            }).then(({ body: appointment }) => {
+              const serviceInstanceId =
+                appointment.appointmentServices[0].serviceInstanceId;
+              cy.request({
+                method: "POST",
+                url: "/api/payment-orders",
+                headers,
+                body: { serviceInstanceIds: [serviceInstanceId], patientId },
+              }).then(({ body: paymentOrder }) => {
+                cy.request({
+                  method: "POST",
+                  url: "/api/payments",
+                  headers,
+                  body: {
+                    patientId,
+                    paymentOrderId: paymentOrder.id,
+                    amountPaid: price,
+                    paymentMethod: "cash",
+                    paymentType: "payment_order_payment",
+                  },
+                });
+              });
+            });
+          },
+        );
+      });
+    });
+  });
+
+  it("pasa lo pagado a saldo a favor al cancelar el tratamiento", () => {
+    cy.loginAsAdminAndVisit(`/patients/${patientId}`);
+    cy.contains("button", "Cancelar tratamiento", { timeout: 8000 }).click();
+
+    // El resumen lo calcula el servidor: todo lo pagado vuelve como saldo.
+    cy.get('[data-testid="package-adjustment-summary"]', { timeout: 8000 })
+      .should("contain.text", "Pasa a saldo a favor")
+      .and("contain.text", `S/. ${price.toFixed(2)}`);
+
+    // Sin motivo no se puede confirmar.
+    cy.contains("button", /Confirmar y pasar/).should("be.disabled");
+    cy.get("#conclude-reason").select("patient_declined");
+    cy.contains("button", /Confirmar y pasar/).click();
+    cy.contains("button", "Sí, cancelar").click();
+
+    // El aviso sale arriba de la ficha y la página quedó desplazada hacia los
+    // tratamientos: se lleva a la vista antes de comprobarlo.
+    cy.contains("Tratamiento concluido.", { timeout: 8000 })
+      .scrollIntoView()
+      .should("be.visible");
+    cy.contains("Devolución por tratamiento concluido").should("exist");
+    cy.contains("button", "Cancelar tratamiento").should("not.exist");
+  });
+
+  it("administración deshace la conclusión desde el historial", () => {
+    cy.loginAsAdminAndVisit(`/patients/${patientId}/history`);
+    cy.contains("Tratamiento concluido anticipadamente", { timeout: 8000 }).should(
+      "be.visible",
+    );
+    cy.contains("button", "Deshacer conclusión").click();
+
+    cy.get('[data-testid="revert-conclusion-summary"]', { timeout: 8000 }).should(
+      "contain.text",
+      "Se descuenta del saldo a favor",
+    );
+    cy.get("#revert-reason").type("Prueba automática");
+    cy.contains(".modal-content button", "Deshacer conclusión").click();
+
+    cy.contains("Tratamiento concluido anticipadamente", { timeout: 8000 }).should(
+      "not.exist",
+    );
+    // El tratamiento vuelve a estar activo en la ficha.
+    cy.visit(`/patients/${patientId}`);
+    cy.contains("button", "Cancelar tratamiento", { timeout: 8000 })
+      .scrollIntoView()
+      .should("be.visible");
+  });
+});

@@ -20,6 +20,7 @@ import {
   assertSessionNumbersFit,
   assertStatusChangeAllowed,
   loadPackageSchedules,
+  lockAppointment,
   lockPackagesForScheduling,
   parseSessionNumber,
 } from '../services/appointmentSessions.service';
@@ -27,23 +28,6 @@ import {
 /** Nombre de un paquete del catálogo para los mensajes: «Hollywood Peel x3». */
 function catalogLabel(servicePackage: { label: string | null; service: { name: string } }): string {
   return servicePackage.label ? `${servicePackage.service.name} ${servicePackage.label}` : servicePackage.service.name;
-}
-
-/**
- * Bloquea la cita (FOR UPDATE) y devuelve su estado actual y su paciente,
- * leídos de la base. Atender, deshacer la atención, editar y cancelar pasan así
- * de a uno por cita.
- */
-async function lockAppointment(
-  tx: Prisma.TransactionClient,
-  appointmentId: string,
-): Promise<{ status: string; patientId: string }> {
-  const rows = await tx.$queryRaw<{ status: string; patient_id: string }[]>`
-    SELECT status::text AS status, patient_id FROM appointments WHERE id = ${appointmentId} FOR UPDATE`;
-  if (rows.length === 0) {
-    throw new AppError('Cita no encontrada', 404);
-  }
-  return { status: rows[0].status, patientId: rows[0].patient_id };
 }
 
 async function lockAppointmentStatus(tx: Prisma.TransactionClient, appointmentId: string): Promise<string> {
