@@ -51,7 +51,10 @@ describe('oauthState', () => {
     const [body, sig] = token.split('.');
     const forged = Buffer.from(JSON.stringify({ v: 1, uid: 'admin', n: 'n', exp: 9999999999 })).toString('base64url');
     expect(() => decodeState(`${forged}.${sig}`)).toThrow(InvalidOAuthState);
-    expect(() => decodeState(`${body}.x${sig.slice(1)}`)).toThrow(InvalidOAuthState);
+    // Cambiar el primer carácter por otro distinto: con una 'x' fija, la firma
+    // quedaba igual cuando ya empezaba por 'x' (1 de cada 64 corridas) y el test fallaba.
+    const tampered = (sig[0] === 'A' ? 'B' : 'A') + sig.slice(1);
+    expect(() => decodeState(`${body}.${tampered}`)).toThrow(InvalidOAuthState);
     expect(() => decodeState(token, Date.now() + 11 * 60 * 1000)).toThrow(InvalidOAuthState);
   });
 
