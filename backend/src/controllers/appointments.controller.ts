@@ -13,25 +13,49 @@ import {
 import { soldPackageSnapshot } from '../services/servicePackagePricing';
 import { setNegotiatedPrice } from '../services/serviceInstancePricing.service';
 import { lockPaymentOrder, recalculatePaymentOrder } from '../services/paymentOrderBalance.service';
+import {
+  assertCanRemove,
+  assertCanSchedule,
+  assertNoConcludedPackages,
+  assertSessionNumbersFit,
+  assertStatusChangeAllowed,
+  loadPackageSchedules,
+  lockPackagesForScheduling,
+  parseSessionNumber,
+} from '../services/appointmentSessions.service';
+
+/** Nombre de un paquete del catálogo para los mensajes: «Hollywood Peel x3». */
+function catalogLabel(servicePackage: { label: string | null; service: { name: string } }): string {
+  return servicePackage.label ? `${servicePackage.service.name} ${servicePackage.label}` : servicePackage.service.name;
+}
 
 /**
- * Bloquea la cita (FOR UPDATE) y devuelve su estado actual, leído de la base.
- * Atender, deshacer la atención y cancelar pasan así de a uno por cita.
+ * Bloquea la cita (FOR UPDATE) y devuelve su estado actual y su paciente,
+ * leídos de la base. Atender, deshacer la atención, editar y cancelar pasan así
+ * de a uno por cita.
  */
-async function lockAppointmentStatus(tx: Prisma.TransactionClient, appointmentId: string): Promise<string> {
-  const rows = await tx.$queryRaw<{ status: string }[]>`
-    SELECT status::text AS status FROM appointments WHERE id = ${appointmentId} FOR UPDATE`;
+async function lockAppointment(
+  tx: Prisma.TransactionClient,
+  appointmentId: string,
+): Promise<{ status: string; patientId: string }> {
+  const rows = await tx.$queryRaw<{ status: string; patient_id: string }[]>`
+    SELECT status::text AS status, patient_id FROM appointments WHERE id = ${appointmentId} FOR UPDATE`;
   if (rows.length === 0) {
     throw new AppError('Cita no encontrada', 404);
   }
-  return rows[0].status;
+  return { status: rows[0].status, patientId: rows[0].patient_id };
+}
+
+async function lockAppointmentStatus(tx: Prisma.TransactionClient, appointmentId: string): Promise<string> {
+  return (await lockAppointment(tx, appointmentId)).status;
 }
 
 /**
  * Si una ServiceInstance se queda sin sesiones activas (en ninguna cita), intenta
  * cancelar su PaymentOrder cuando esta no tiene pagos registrados (o recalcula su
  * total si sigue cubriendo otras ServiceInstances). Si la orden de pago ya tiene
- * pagos, no se toca — queda para revisión manual vía cancelPaymentOrder.
+ * pagos, no se toca — queda para revisión manual vía cancelPaymentOrder. Tampoco
+ * se toca la de un paquete concluido o con ajustes.
  */
 async function releaseOrphanedServiceInstanceDebt(
   tx: Prisma.TransactionClient,
@@ -42,10 +66,17 @@ async function releaseOrphanedServiceInstanceDebt(
     include: {
       appointmentServices: { where: { deletedAt: null } },
       paymentOrder: { include: { payments: true, orders: true } },
+      _count: { select: { adjustments: true } },
     },
   });
 
   if (!order || order.appointmentServices.length > 0 || !order.paymentOrder) {
+    return;
+  }
+
+  // Un paquete concluido o con un ajuste se queda en su orden: sobre esa orden
+  // ya se calculó (o se va a calcular) lo que se le devuelve al paciente.
+  if (order.concludedAt || order._count.adjustments > 0) {
     return;
   }
 
@@ -314,10 +345,28 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
       if (!session.servicePackageId || session.sessionNumber === undefined) {
         throw new AppError('Cada sesión debe tener servicePackageId y sessionNumber', 400);
       }
+      session.sessionNumber = parseSessionNumber(session.sessionNumber);
+      if (!session.tempPackageId && !session.orderId) {
+        throw new AppError('Se requiere orderId o tempPackageId para cada sesión', 400);
+      }
     }
 
     // Ejecutar todas las operaciones dentro de una transacción
     const appointment = await prisma.$transaction(async (tx) => {
+      // ============================================
+      // PASO 0: Las sesiones sobre paquetes que el paciente ya tiene caben en
+      // ellos (paquete suyo, no concluido, número libre). Con los paquetes
+      // bloqueados, dos citas no se quedan con la misma sesión.
+      // ============================================
+      const onExistingPackages = services
+        .filter((session: any) => !session.tempPackageId)
+        .map((session: any) => ({ serviceInstanceId: String(session.orderId), sessionNumber: session.sessionNumber }));
+      if (onExistingPackages.length > 0) {
+        const ids = onExistingPackages.map((s: { serviceInstanceId: string }) => s.serviceInstanceId);
+        await lockPackagesForScheduling(tx, ids);
+        assertCanSchedule(await loadPackageSchedules(tx, ids), patientId, onExistingPackages);
+      }
+
       // ============================================
       // PASO 1: Crear el Appointment
       // ============================================
@@ -350,11 +399,18 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
         const firstSession = sessionsInPackage[0];
         const servicePackage = await tx.servicePackage.findUnique({
           where: { id: firstSession.servicePackageId },
+          include: { service: { select: { name: true } } },
         });
 
         if (!servicePackage) {
           throw new AppError(`Paquete de servicio no encontrado: ${firstSession.servicePackageId}`, 404);
         }
+
+        // El tamaño del paquete sale siempre del catálogo.
+        assertSessionNumbersFit(
+          { label: catalogLabel(servicePackage), totalSessions: servicePackage.sessions, occupied: [] },
+          sessionsInPackage.map((s: any) => s.sessionNumber),
+        );
 
         // Determinar precio final: usar customPrice si está disponible, sino el precio del paquete
         const customPrice = firstSession.customPrice;
@@ -373,7 +429,7 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
             patientId,
             serviceId: servicePackage.serviceId,
             servicePackageId: servicePackage.id,
-            totalSessions: servicePackage.sessions || sessionsInPackage.length,
+            totalSessions: servicePackage.sessions,
             originalPrice: servicePackage.price,
             discount,
             finalPrice,
@@ -493,12 +549,18 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
     const { id } = req.params;
     const { scheduledDate, durationMinutes, status, sessionOperations } = req.body;
 
-    console.log('🔍 BACKEND DEBUG: Received sessionOperations =', JSON.stringify(sessionOperations, null, 2));
-    console.log('🔍 BACKEND DEBUG: Full body =', JSON.stringify(req.body, null, 2));
+    const list = (value: unknown): any[] => (Array.isArray(value) ? value : []);
+    const toDelete: string[] = list(sessionOperations?.toDelete).filter((v) => typeof v === 'string');
+    const toCreate = list(sessionOperations?.toCreate).map((session) => ({
+      ...session,
+      sessionNumber: parseSessionNumber(session?.sessionNumber),
+    }));
+    const newOrders = list(sessionOperations?.newOrders);
+    const priceUpdates = list(sessionOperations?.orderPriceUpdates);
 
     // Ejecutar todas las operaciones dentro de una transacción
     const appointment = await prisma.$transaction(async (tx) => {
-      const currentStatus = await lockAppointmentStatus(tx, id);
+      const { status: currentStatus, patientId } = await lockAppointment(tx, id);
 
       // Marcar como atendida solo por /attend: es el camino que valida a los
       // profesionales y genera la comisión del paquete.
@@ -506,30 +568,121 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
         throw new AppError('Para marcar la cita como atendida use el botón Atender', 400);
       }
 
+      // Lo que el cambio de estado exige de los tratamientos de la cita
+      // (paquete concluido, número de sesión reagendado en otra cita).
+      if (typeof status === 'string') {
+        await assertStatusChangeAllowed(tx, id, currentStatus, status);
+      }
+
+      // ============================================
+      // PASO 0: Comprobar los cambios de tratamientos antes de tocar nada
+      // ============================================
+      // Una cita atendida ya generó comisión: primero se deshace la atención
+      // (único punto que la revisa) y recién después se quitan tratamientos.
+      if (toDelete.length > 0 && currentStatus === 'attended') {
+        throw new AppError(
+          'No se pueden quitar tratamientos de una cita atendida. Primero deshaga la atención',
+          400,
+        );
+      }
+
+      // Los tratamientos que la cita tiene hoy: hacen falta para quitar alguno
+      // y, si además se cancela, para saber qué órdenes se van a tocar.
+      const changesSessions = toDelete.length > 0 || toCreate.length > 0;
+      const activeSessions =
+        toDelete.length > 0 || (changesSessions && status === 'cancelled')
+          ? await tx.session.findMany({
+              where: { appointmentId: id, deletedAt: null },
+              select: { id: true, serviceInstanceId: true },
+            })
+          : [];
+      const sessionsToDelete = activeSessions.filter((s) => toDelete.includes(s.id));
+
+      // Una cita sin tratamientos no es una cita: si ya no se hará nada, se cancela.
+      if (
+        sessionsToDelete.length > 0 &&
+        status !== 'cancelled' &&
+        activeSessions.length - sessionsToDelete.length + toCreate.length < 1
+      ) {
+        throw new AppError(
+          'La cita debe quedar con al menos un tratamiento. Si el paciente ya no vendrá, cancele la cita',
+          400,
+        );
+      }
+
+      // Paquetes nuevos que se venden en esta edición, con su tamaño de catálogo.
+      const newPackages = new Map<string, Prisma.ServicePackageGetPayload<{ include: { service: { select: { name: true } } } }>>();
+      for (const newOrder of newOrders) {
+        if (typeof newOrder?.tempPackageId !== 'string' || newPackages.has(newOrder.tempPackageId)) {
+          throw new AppError('Paquete nuevo inválido', 400);
+        }
+        const servicePackage = await tx.servicePackage.findUnique({
+          where: { id: String(newOrder.servicePackageId) },
+          include: { service: { select: { name: true } } },
+        });
+        if (!servicePackage) {
+          throw new AppError(`Paquete de servicio no encontrado: ${newOrder.servicePackageId}`, 404);
+        }
+        newPackages.set(newOrder.tempPackageId, servicePackage);
+      }
+
+      const onExistingPackages: { serviceInstanceId: string; sessionNumber: number }[] = [];
+      const onNewPackages = new Map<string, number[]>();
+      for (const session of toCreate) {
+        if (session.tempPackageId) {
+          if (!newPackages.has(session.tempPackageId)) {
+            throw new AppError('La sesión nueva apunta a un paquete que no viene en la petición', 400);
+          }
+          onNewPackages.set(session.tempPackageId, [...(onNewPackages.get(session.tempPackageId) ?? []), session.sessionNumber]);
+        } else if (typeof session.orderId === 'string' && session.orderId) {
+          onExistingPackages.push({ serviceInstanceId: session.orderId, sessionNumber: session.sessionNumber });
+        } else {
+          throw new AppError('Se requiere orderId para la nueva sesión', 400);
+        }
+      }
+      for (const [tempPackageId, servicePackage] of newPackages) {
+        const numbers = onNewPackages.get(tempPackageId);
+        if (!numbers) {
+          throw new AppError(`«${catalogLabel(servicePackage)}» no trae ninguna sesión para esta cita`, 400);
+        }
+        assertSessionNumbersFit(
+          { label: catalogLabel(servicePackage), totalSessions: servicePackage.sessions, occupied: [] },
+          numbers,
+        );
+      }
+
+      if (sessionsToDelete.length > 0 || onExistingPackages.length > 0) {
+        const involved = [
+          ...sessionsToDelete.map((s) => s.serviceInstanceId),
+          ...onExistingPackages.map((s) => s.serviceInstanceId),
+        ];
+        // Si más abajo se va a tocar alguna orden de pago (precio pactado,
+        // liberar deuda al cancelar), sus órdenes se bloquean antes que los
+        // paquetes: es el orden de bloqueos de todo el sistema.
+        const touchesOrders = priceUpdates.length > 0 || status === 'cancelled';
+        const alsoLocked = touchesOrders
+          ? [
+              ...priceUpdates.map((p) => p?.orderId).filter((v): v is string => typeof v === 'string'),
+              ...activeSessions.map((s) => s.serviceInstanceId),
+            ]
+          : [];
+        await lockPackagesForScheduling(tx, [...involved, ...alsoLocked], { withPaymentOrders: touchesOrders });
+
+        const schedules = await loadPackageSchedules(tx, involved);
+        assertCanSchedule(schedules, patientId, onExistingPackages, new Set(sessionsToDelete.map((s) => s.id)));
+        assertCanRemove(schedules, {
+          removed: sessionsToDelete,
+          added: onExistingPackages,
+          newPackageServiceIds: [...newPackages.values()].map((p) => p.serviceId),
+        });
+      }
+
       // ============================================
       // PASO 1: Soft delete de sesiones marcadas
       // ============================================
-      if (sessionOperations?.toDelete && sessionOperations.toDelete.length > 0) {
-        // Una cita atendida ya generó comisión: primero se deshace la atención
-        // (único punto que la revisa) y recién después se quitan tratamientos.
-        if (currentStatus === 'attended') {
-          throw new AppError(
-            'No se pueden quitar tratamientos de una cita atendida. Primero deshaga la atención',
-            400,
-          );
-        }
-
-        // Obtener las sesiones a eliminar para saber a qué orders pertenecen
-        const sessionsToDelete = await tx.session.findMany({
-          where: { id: { in: sessionOperations.toDelete }, appointmentId: id },
-          select: { id: true, serviceInstanceId: true },
-        });
-
+      if (sessionsToDelete.length > 0) {
         await tx.session.updateMany({
-          where: {
-            id: { in: sessionOperations.toDelete },
-            appointmentId: id,
-          },
+          where: { id: { in: sessionsToDelete.map((s) => s.id) } },
           data: {
             deletedAt: new Date(),
             deletedById: req.user!.id,
@@ -537,28 +690,33 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
           },
         });
 
-        // Si un serviceInstance queda sin sesiones activas Y sin orden de pago → eliminarlo.
-        // Nunca si tiene comisión: su FK es ON DELETE SET NULL y la comisión
-        // quedaría sin paquete, fuera de la regla de una por paquete.
-        const affectedOrderIds = [...new Set(sessionsToDelete.map(s => s.serviceInstanceId).filter(Boolean))];
+        // Si un paquete queda sin sesiones activas y no tiene nada que dependa
+        // de él (orden de pago, comisión, ajuste), se elimina. Nunca si tiene
+        // comisión: su FK es ON DELETE SET NULL y la comisión quedaría sin
+        // paquete, fuera de la regla de una por paquete.
+        const affectedOrderIds = [...new Set(sessionsToDelete.map((s) => s.serviceInstanceId))];
+        const stillUsed = new Set(onExistingPackages.map((s) => s.serviceInstanceId));
         for (const orderId of affectedOrderIds) {
+          if (stillUsed.has(orderId)) continue;
           const order = await tx.serviceInstance.findUnique({
-            where: { id: orderId! },
+            where: { id: orderId },
             include: {
               appointmentServices: { where: { deletedAt: null } },
-              _count: { select: { commissions: true } },
+              _count: { select: { commissions: true, adjustments: true } },
             },
           });
           if (
             order &&
             order.appointmentServices.length === 0 &&
             !order.paymentOrderId &&
-            order._count.commissions === 0
+            !order.concludedAt &&
+            order._count.commissions === 0 &&
+            order._count.adjustments === 0
           ) {
             // Eliminar primero TODAS las sesiones (incluidas soft-deleted) para liberar el FK
-            await tx.session.deleteMany({ where: { serviceInstanceId: orderId! } });
+            await tx.session.deleteMany({ where: { serviceInstanceId: orderId } });
             // Ahora eliminar el serviceInstance
-            await tx.serviceInstance.delete({ where: { id: orderId! } });
+            await tx.serviceInstance.delete({ where: { id: orderId } });
           }
         }
       }
@@ -568,97 +726,54 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
       // ============================================
       const newOrdersMap = new Map<string, string>(); // tempPackageId → orderId real
 
-      if (sessionOperations?.newOrders && sessionOperations.newOrders.length > 0) {
-        for (const newOrder of sessionOperations.newOrders) {
-          const servicePackage = await tx.servicePackage.findUnique({
-            where: { id: newOrder.servicePackageId },
-          });
+      for (const [tempPackageId, servicePackage] of newPackages) {
+        const createdOrder = await tx.serviceInstance.create({
+          data: {
+            patientId,
+            serviceId: servicePackage.serviceId,
+            servicePackageId: servicePackage.id,
+            // El tamaño del paquete sale siempre del catálogo, no de la petición.
+            totalSessions: servicePackage.sessions,
+            originalPrice: servicePackage.price,
+            discount: 0,
+            finalPrice: servicePackage.price,
+            ...soldPackageSnapshot(servicePackage),
+            createdById: req.user!.id,
+          },
+        });
 
-          if (!servicePackage) {
-            throw new AppError(`Paquete de servicio no encontrado: ${newOrder.servicePackageId}`, 404);
-          }
-
-          // Obtener el paciente de la cita
-          const apt = await tx.appointment.findUnique({
-            where: { id },
-            select: { patientId: true },
-          });
-
-          if (!apt) {
-            throw new AppError('Cita no encontrada', 404);
-          }
-
-          // Crear el nuevo Order
-          const createdOrder = await tx.serviceInstance.create({
-            data: {
-              patientId: apt.patientId,
-              serviceId: servicePackage.serviceId,
-              servicePackageId: servicePackage.id,
-              totalSessions: newOrder.totalSessions,
-              originalPrice: servicePackage.price,
-              discount: 0,
-              finalPrice: servicePackage.price,
-              ...soldPackageSnapshot(servicePackage),
-              createdById: req.user!.id,
-            },
-          });
-
-          // Mapear tempPackageId → orderId real
-          newOrdersMap.set(newOrder.tempPackageId, createdOrder.id);
-        }
+        // Mapear tempPackageId → orderId real
+        newOrdersMap.set(tempPackageId, createdOrder.id);
       }
 
       // ============================================
       // PASO 3: Crear nuevas sesiones
       // ============================================
-      if (sessionOperations?.toCreate && sessionOperations.toCreate.length > 0) {
-        for (const newSession of sessionOperations.toCreate) {
-          let finalOrderId = newSession.orderId;
+      for (const newSession of toCreate) {
+        const serviceInstanceId = newSession.tempPackageId
+          ? newOrdersMap.get(newSession.tempPackageId)!
+          : (newSession.orderId as string);
 
-          // Si tiene tempPackageId, usar el orderId real recién creado
-          if (newSession.tempPackageId) {
-            finalOrderId = newOrdersMap.get(newSession.tempPackageId);
-
-            if (!finalOrderId) {
-              throw new AppError(
-                `Orden no encontrada para tempPackageId: ${newSession.tempPackageId}`,
-                500
-              );
-            }
-          }
-
-          if (!finalOrderId) {
-            throw new AppError('Se requiere orderId para la nueva sesión', 400);
-          }
-
-          // Crear AppointmentService
-          await tx.session.create({
-            data: {
-              appointmentId: id,
-              serviceInstanceId: finalOrderId,
-              sessionNumber: newSession.sessionNumber,
-            },
-          });
-        }
+        await tx.session.create({
+          data: {
+            appointmentId: id,
+            serviceInstanceId,
+            sessionNumber: newSession.sessionNumber,
+          },
+        });
       }
 
       // ============================================
       // PASO 3.5: Actualizar precios de paquetes existentes
       // ============================================
-      if (sessionOperations?.orderPriceUpdates && sessionOperations.orderPriceUpdates.length > 0) {
-        // Precio pactado antes de empezar: sólo mientras el paquete no tenga
-        // pagos, sesiones realizadas ni comisión, y siempre del mismo paciente.
-        const priced = await tx.appointment.findUnique({ where: { id }, select: { patientId: true } });
-        if (!priced) {
-          throw new AppError('Cita no encontrada', 404);
-        }
-        for (const priceUpdate of sessionOperations.orderPriceUpdates) {
-          await setNegotiatedPrice(tx, {
-            serviceInstanceId: priceUpdate.orderId,
-            patientId: priced.patientId,
-            finalPrice: priceUpdate.finalPrice,
-          });
-        }
+      // Precio pactado antes de empezar: sólo mientras el paquete no tenga
+      // pagos, sesiones realizadas ni comisión, y siempre del mismo paciente.
+      for (const priceUpdate of priceUpdates) {
+        await setNegotiatedPrice(tx, {
+          serviceInstanceId: priceUpdate?.orderId,
+          patientId,
+          finalPrice: priceUpdate?.finalPrice,
+        });
       }
 
       // ============================================
@@ -839,6 +954,9 @@ export const markAsAttended = async (req: Request, res: Response): Promise<void>
       if (attendeeCount === 0) {
         throw new AppError('Debe agregar al menos un profesional antes de marcar como atendida', 400);
       }
+
+      // Un tratamiento concluido ya no recibe sesiones.
+      await assertNoConcludedPackages(tx, id);
 
       // Marcar como attended — attendedById es audit trail inmutable de quién presionó el botón
       const updatedAppointment = await tx.appointment.update({

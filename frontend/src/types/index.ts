@@ -141,7 +141,10 @@ export interface Order {
   serviceId: string;
   servicePackageId: string;
   totalSessions: number;
+  /** Columna que nunca se escribe (siempre 0). Para mostrar, usar `attendedSessions`. */
   completedSessions: number;
+  /** Sesiones realizadas, contadas de las citas atendidas. Viene en las respuestas de órdenes de pago. */
+  attendedSessions?: number;
   originalPrice: number;
   discount: number;
   finalPrice: number;

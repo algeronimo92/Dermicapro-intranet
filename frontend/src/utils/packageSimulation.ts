@@ -9,6 +9,8 @@
  * @pattern Value Object - Immutable domain objects
  */
 
+import { nextFreeSessionNumber, occupiedSessionNumbers, occupiedSessions } from './sessionOccupancy';
+
 // ============================================
 // DOMAIN TYPES (Value Objects)
 // ============================================
@@ -101,14 +103,9 @@ class ExistingPackageStrategy implements SessionNumberStrategy {
       throw new Error('Order is required for existing package strategy');
     }
 
-    // Calculate next available session number in existing package
-    const appointmentServices = order.appointmentServices || [];
-    const nonCancelledAppointments = appointmentServices.filter(
-      (a) => a.appointment?.status !== 'cancelled'
-    );
-    const occupiedNumbers = new Set(
-      nonCancelledAppointments.map((a) => a.sessionNumber).filter(Boolean)
-    );
+    // Primer número libre del paquete: las citas canceladas y «no asistió»
+    // liberan el suyo (misma regla que aplica el servidor al guardar).
+    const occupiedNumbers = occupiedSessionNumbers(order.appointmentServices);
 
     // Add numbers from previous sessions in this group
     previousSessions.forEach((s) => {
@@ -117,12 +114,7 @@ class ExistingPackageStrategy implements SessionNumberStrategy {
       }
     });
 
-    let nextNumber = 1;
-    while (occupiedNumbers.has(nextNumber)) {
-      nextNumber++;
-    }
-
-    return nextNumber;
+    return nextFreeSessionNumber(occupiedNumbers);
   }
 }
 
@@ -212,12 +204,11 @@ class PackageGroupFactory {
         return as.appointment?.status === 'attended' && !sessionsInFormIds.has((as as any).id);
       }).length;
 
-      // Todas las sesiones activas en OTRAS citas (para el counter del header)
-      scheduledElsewhere = appointmentServices.filter((as) => {
-        const s = as.appointment?.status;
-        const isActive = s === 'attended' || s === 'reserved' || s === 'in_progress';
-        return isActive && !sessionsInFormIds.has((as as any).id);
-      }).length;
+      // Todas las sesiones ocupadas en OTRAS citas (para el counter del header)
+      const occupiedElsewhere = occupiedSessions(appointmentServices).filter(
+        (as) => !sessionsInFormIds.has((as as any).id)
+      );
+      scheduledElsewhere = occupiedElsewhere.length;
 
       // Count cancelled sessions
       cancelledSessions = appointmentServices.filter(
@@ -229,11 +220,10 @@ class PackageGroupFactory {
         (as) => as.appointment?.status === 'reserved' && !sessionsInFormIds.has((as as any).id)
       );
 
-      // Check if package is complete (all sessions scheduled, excluding cancelled)
-      const nonCancelledSessions = appointmentServices.filter(
-        (as) => as.appointment?.status !== 'cancelled'
-      ).length;
-      isComplete = nonCancelledSessions + sessionsWithNumbers.length >= totalSessions;
+      // El paquete está completo cuando todas sus sesiones están ocupadas, entre
+      // las de otras citas y las de este formulario (sin contar dos veces las
+      // de esta cita, ni las de citas canceladas o «no asistió»).
+      isComplete = occupiedElsewhere.length + sessionsWithNumbers.length >= totalSessions;
     }
 
     // Determinar el precio final: prioridad a precio personalizado, luego order.finalPrice, luego service.price

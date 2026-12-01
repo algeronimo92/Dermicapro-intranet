@@ -22,6 +22,7 @@ jest.mock('../../config/database', () => ({
   default: { $transaction: jest.fn() },
 }));
 jest.mock('../../services/commission.service', () => ({
+  BINDING_COMMISSIONS: {},
   ensurePackageCommission: jest.fn(),
   lockPackageCommissions: jest.fn(),
   releasePackageCommissions: jest.fn(),
@@ -32,6 +33,8 @@ const catalogPackage = {
   id: 'pkg-x3',
   serviceId: 'svc1',
   sessions: 3,
+  label: 'x3',
+  service: { name: 'Hollywood Peel' },
   price: new Prisma.Decimal('400.00'),
   unitPrice: new Prisma.Decimal('180.00'),
 };
@@ -85,6 +88,21 @@ describe('POST /appointments: vender un paquete al crear la cita', () => {
     });
   });
 
+  it('no agenda la sesión 4 de un paquete nuevo de 3, ni dos veces la misma', async () => {
+    const over = await run(createAppointment, body({ sessionNumber: 4 }));
+    expect(over.status).toHaveBeenCalledWith(400);
+
+    const twice = await run(createAppointment, {
+      ...body(),
+      services: [
+        { servicePackageId: 'pkg-x3', sessionNumber: 1, tempPackageId: 'tmp1' },
+        { servicePackageId: 'pkg-x3', sessionNumber: 1, tempPackageId: 'tmp1' },
+      ],
+    });
+    expect(twice.status).toHaveBeenCalledWith(400);
+    expect(tx.serviceInstance.create).not.toHaveBeenCalled();
+  });
+
   it('un precio pactado a mano rebaja el paquete, no la sesión suelta', async () => {
     await run(createAppointment, body({ customPrice: 360 }));
 
@@ -99,7 +117,7 @@ describe('POST /appointments: vender un paquete al crear la cita', () => {
 
 describe('PUT /appointments/:id: vender un paquete al editar la cita', () => {
   it('el paquete vendido guarda el precio por sesión del catálogo, tomado en la venta', async () => {
-    tx.$queryRaw.mockResolvedValue([{ status: 'reserved' }]);
+    tx.$queryRaw.mockResolvedValue([{ status: 'reserved', patient_id: 'pat1' }]);
 
     const res = await run(updateAppointment, {
       sessionOperations: {
@@ -115,5 +133,46 @@ describe('PUT /appointments/:id: vender un paquete al editar la cita', () => {
       unitSessionPrice: catalogPackage.unitPrice,
       unitSessionPriceSource: 'sale',
     });
+  });
+
+  it('el tamaño del paquete sale del catálogo, no de lo que diga la petición', async () => {
+    tx.$queryRaw.mockResolvedValue([{ status: 'reserved', patient_id: 'pat1' }]);
+
+    await run(updateAppointment, {
+      sessionOperations: {
+        newOrders: [{ tempPackageId: 'tmp1', servicePackageId: 'pkg-x3', totalSessions: 10 }],
+        toCreate: [{ tempPackageId: 'tmp1', sessionNumber: 1 }],
+      },
+    }, { id: 'apt1' });
+
+    expect(soldPackage().totalSessions).toBe(3);
+  });
+
+  it('no vende un paquete que no trae ninguna sesión para la cita', async () => {
+    tx.$queryRaw.mockResolvedValue([{ status: 'reserved', patient_id: 'pat1' }]);
+
+    const res = await run(updateAppointment, {
+      sessionOperations: { newOrders: [{ tempPackageId: 'tmp1', servicePackageId: 'pkg-x3' }] },
+    }, { id: 'apt1' });
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(tx.serviceInstance.create).not.toHaveBeenCalled();
+  });
+
+  it('no agenda la sesión 4 de un paquete nuevo de 3', async () => {
+    tx.$queryRaw.mockResolvedValue([{ status: 'reserved', patient_id: 'pat1' }]);
+
+    const res = await run(updateAppointment, {
+      sessionOperations: {
+        newOrders: [{ tempPackageId: 'tmp1', servicePackageId: 'pkg-x3' }],
+        toCreate: [{ tempPackageId: 'tmp1', sessionNumber: 4 }],
+      },
+    }, { id: 'apt1' });
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({
+      error: '«Hollywood Peel x3» es de 3 sesiones: no se puede agendar la sesión 4',
+    });
+    expect(tx.serviceInstance.create).not.toHaveBeenCalled();
   });
 });

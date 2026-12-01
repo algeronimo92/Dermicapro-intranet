@@ -19,7 +19,7 @@ const tx = {
   appointment: { findUnique: jest.fn(), update: jest.fn() },
   appointmentAttendee: { count: jest.fn() },
   session: { findMany: jest.fn(), updateMany: jest.fn(), deleteMany: jest.fn() },
-  serviceInstance: { findUnique: jest.fn(), delete: jest.fn() },
+  serviceInstance: { findUnique: jest.fn(), findMany: jest.fn(), delete: jest.fn() },
 };
 
 jest.mock('../../config/database', () => ({
@@ -27,6 +27,7 @@ jest.mock('../../config/database', () => ({
   default: { $transaction: jest.fn() },
 }));
 jest.mock('../../services/commission.service', () => ({
+  BINDING_COMMISSIONS: {},
   ensurePackageCommission: jest.fn(),
   lockPackageCommissions: jest.fn(),
   releasePackageCommissions: jest.fn(),
@@ -61,6 +62,7 @@ beforeEach(() => {
   (prisma.$transaction as jest.Mock).mockImplementation((fn: (client: typeof tx) => unknown) => fn(tx));
   tx.appointment.update.mockResolvedValue({ id: 'apt1' });
   tx.session.findMany.mockResolvedValue([]);
+  tx.serviceInstance.findMany.mockResolvedValue([]);
 });
 
 describe('PUT /appointments/:id', () => {
@@ -92,10 +94,16 @@ describe('PUT /appointments/:id', () => {
   });
 
   it('no borra físicamente un paquete que quedó sin sesiones si tiene comisión', async () => {
-    storedStatus('reserved');
-    tx.session.findMany.mockResolvedValue([{ id: 's1', serviceInstanceId: 'si1' }]);
+    // Cita «no asistió» con dos tratamientos: sus sesiones no ocupaban nada, así
+    // que quitar una se permite; el paquete con comisión se queda.
+    storedStatus('no_show');
+    tx.session.findMany.mockResolvedValue([
+      { id: 's1', serviceInstanceId: 'si1' },
+      { id: 's2', serviceInstanceId: 'si2' },
+    ]);
     tx.serviceInstance.findUnique.mockResolvedValue({
-      id: 'si1', appointmentServices: [], paymentOrderId: null, _count: { commissions: 1 },
+      id: 'si1', appointmentServices: [], paymentOrderId: null, concludedAt: null,
+      _count: { commissions: 1, adjustments: 0 },
     });
     await run(updateAppointment, { sessionOperations: { toDelete: ['s1'] } });
 

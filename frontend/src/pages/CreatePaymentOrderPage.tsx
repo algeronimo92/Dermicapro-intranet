@@ -222,7 +222,7 @@ const CreatePaymentOrderPage: React.FC = () => {
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div className="cinv-order__name">{order.service?.name || 'Servicio'}</div>
                       <div className="cinv-order__meta">
-                        {order.totalSessions} {order.totalSessions === 1 ? 'sesión' : 'sesiones'} · {order.completedSessions} completadas
+                        {order.totalSessions} {order.totalSessions === 1 ? 'sesión' : 'sesiones'} · {order.attendedSessions ?? 0} {(order.attendedSessions ?? 0) === 1 ? 'realizada' : 'realizadas'}
                       </div>
                     </div>
 
