@@ -1,12 +1,17 @@
 import { PaymentOrder, PaymentOrderStatus, ServiceInstance } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import prisma from '../config/database';
+import { lockPaymentOrder, recalculatePaymentOrder } from './paymentOrderBalance.service';
+import { assertOrderHasNoRefund, voidPaymentInTx } from './payments.service';
+import { setNegotiatedPrice } from './serviceInstancePricing.service';
 
 interface CreatePaymentOrderDto {
   serviceInstanceIds: string[];
   patientId: string;
   createdById: string;
   dueDate?: Date;
+  /** Precios pactados al generar la orden (sólo los que cambian). */
+  priceOverrides?: { id: string; finalPrice: unknown }[];
 }
 
 interface PaymentOrderWithServiceInstances extends PaymentOrder {
@@ -21,74 +26,70 @@ export class PaymentOrderService {
    * @returns La orden de pago creada con sus órdenes asociadas
    */
   async createPaymentOrder(dto: CreatePaymentOrderDto): Promise<PaymentOrderWithServiceInstances> {
-    const { serviceInstanceIds, patientId, createdById, dueDate } = dto;
+    const { serviceInstanceIds, patientId, createdById, dueDate, priceOverrides = [] } = dto;
 
     // Validar que se proporcionaron órdenes
     if (!serviceInstanceIds || serviceInstanceIds.length === 0) {
       throw new AppError('Debe seleccionar al menos una orden para generar la orden de pago', 400);
     }
-
-    // Obtener todas las órdenes con sus servicios
-    const orders = await prisma.serviceInstance.findMany({
-      where: {
-        id: { in: serviceInstanceIds },
-      },
-      include: {
-        service: true,
-        patient: true,
-      },
-    });
-
-    // Validar que todas las órdenes existen
-    if (orders.length !== serviceInstanceIds.length) {
-      throw new AppError('Una o más órdenes no existen', 404);
+    const ids = [...new Set(serviceInstanceIds)];
+    if (priceOverrides.some((override) => !ids.includes(override.id))) {
+      throw new AppError('Sólo se puede cambiar el precio de los tratamientos incluidos en la orden de pago', 400);
     }
 
-    // Validar que todas las órdenes pertenecen al mismo paciente
-    const differentPatients = orders.some(order => order.patientId !== patientId);
-    if (differentPatients) {
-      throw new AppError('Todas las órdenes deben pertenecer al mismo paciente', 400);
-    }
-
-    // Validar que ninguna orden ya tiene orden de pago
-    const alreadyBilled = orders.filter(order => order.paymentOrderId !== null);
-    if (alreadyBilled.length > 0) {
-      const billedServiceNames = alreadyBilled
-        .map(o => o.service?.name || `Orden ${o.id.slice(0, 8)}`)
-        .join(', ');
-      throw new AppError(
-        `Las siguientes órdenes ya tienen orden de pago: ${billedServiceNames}`,
-        400
-      );
-    }
-
-    // Calcular el monto total sumando los precios finales de todas las órdenes
-    const totalAmount = orders.reduce((sum, order) => {
-      return sum + Number(order.finalPrice);
-    }, 0);
-
-    // Crear la orden de pago en una transacción
+    // Todo en una transacción: los precios pactados, la orden y su vínculo con
+    // los paquetes se guardan juntos o no se guarda nada.
     const paymentOrder = await prisma.$transaction(async (tx) => {
-      // Crear la orden de pago
+      const orders = await tx.serviceInstance.findMany({
+        where: { id: { in: ids } },
+        include: { service: true },
+      });
+
+      // Validar que todas las órdenes existen
+      if (orders.length !== ids.length) {
+        throw new AppError('Una o más órdenes no existen', 404);
+      }
+
+      // Validar que todas las órdenes pertenecen al mismo paciente
+      if (orders.some((order) => order.patientId !== patientId)) {
+        throw new AppError('Todas las órdenes deben pertenecer al mismo paciente', 400);
+      }
+
+      // Validar que ninguna orden ya tiene orden de pago
+      const alreadyBilled = orders.filter((order) => order.paymentOrderId !== null);
+      if (alreadyBilled.length > 0) {
+        const billedServiceNames = alreadyBilled
+          .map((o) => o.service?.name || `Orden ${o.id.slice(0, 8)}`)
+          .join(', ');
+        throw new AppError(`Las siguientes órdenes ya tienen orden de pago: ${billedServiceNames}`, 400);
+      }
+
+      // Precio pactado antes de empezar: con sus candados (ver setNegotiatedPrice).
+      for (const override of priceOverrides) {
+        await setNegotiatedPrice(tx, { serviceInstanceId: override.id, patientId, finalPrice: override.finalPrice });
+      }
+
       const newPaymentOrder = await tx.paymentOrder.create({
         data: {
           patientId,
-          totalAmount,
+          totalAmount: 0, // lo fija el recálculo, con los precios ya guardados
           status: PaymentOrderStatus.pending,
           dueDate: dueDate || null,
           createdById,
         },
       });
 
-      // Asociar todas las órdenes con la orden de pago
-      await tx.serviceInstance.updateMany({
-        where: {
-          id: { in: serviceInstanceIds },
-        },
-        data: {
-          paymentOrderId: newPaymentOrder.id,
-        },
+      // Sólo se vinculan los paquetes que siguen sin orden: si otra persona
+      // generó una orden con alguno a la vez, no se factura dos veces.
+      const linked = await tx.serviceInstance.updateMany({
+        where: { id: { in: ids }, paymentOrderId: null },
+        data: { paymentOrderId: newPaymentOrder.id },
       });
+      if (linked.count !== ids.length) {
+        throw new AppError('Alguno de los tratamientos ya tiene orden de pago. Actualice la página', 409);
+      }
+
+      await recalculatePaymentOrder(tx, newPaymentOrder.id);
 
       // Retornar la orden de pago con sus órdenes
       return await tx.paymentOrder.findUnique({
@@ -213,45 +214,11 @@ export class PaymentOrderService {
   }
 
   /**
-   * Actualiza el estado de una orden de pago basándose en los pagos registrados
+   * Deja el total y el estado de la orden como corresponde a sus paquetes y a
+   * lo pagado (recálculo único) y la devuelve completa.
    */
   async updatePaymentOrderStatus(paymentOrderId: string): Promise<PaymentOrder> {
-    const paymentOrder = await prisma.paymentOrder.findUnique({
-      where: { id: paymentOrderId },
-      include: {
-        payments: true,
-      },
-    });
-
-    if (!paymentOrder) {
-      throw new AppError('Orden de pago no encontrada', 404);
-    }
-
-    // Calcular total pagado
-    const totalPaid = paymentOrder.payments.reduce((sum, payment) => {
-      return sum + Number(payment.amountPaid);
-    }, 0);
-
-    const totalAmount = Number(paymentOrder.totalAmount);
-
-    // Determinar el nuevo estado
-    let newStatus: PaymentOrderStatus;
-    if (totalPaid === 0) {
-      newStatus = PaymentOrderStatus.pending;
-    } else if (totalPaid >= totalAmount) {
-      newStatus = PaymentOrderStatus.paid;
-    } else {
-      newStatus = PaymentOrderStatus.partial;
-    }
-
-    // Actualizar el estado si cambió y devolver siempre el paymentOrder completo
-    if (newStatus !== paymentOrder.status) {
-      await prisma.paymentOrder.update({
-        where: { id: paymentOrderId },
-        data: { status: newStatus },
-      });
-    }
-
+    await prisma.$transaction((tx) => recalculatePaymentOrder(tx, paymentOrderId));
     return this.getPaymentOrderById(paymentOrderId);
   }
 
@@ -280,35 +247,21 @@ export class PaymentOrderService {
    * Cancela una orden de pago (solo si no tiene pagos registrados)
    */
   async cancelPaymentOrder(paymentOrderId: string): Promise<PaymentOrder> {
-    const paymentOrder = await prisma.paymentOrder.findUnique({
-      where: { id: paymentOrderId },
-      include: {
-        payments: true,
-        orders: true,
-      },
-    });
-
-    if (!paymentOrder) {
-      throw new AppError('Orden de pago no encontrada', 404);
-    }
-
-    if (paymentOrder.payments.length > 0) {
-      throw new AppError(
-        'No se puede cancelar una orden de pago con pagos registrados',
-        400
-      );
-    }
-
-    // Usar transacción para cancelar orden de pago y desasociar órdenes
     return await prisma.$transaction(async (tx) => {
+      // Con la orden bloqueada: no puede entrarle un pago entre la comprobación
+      // y la cancelación.
+      const order = await lockPaymentOrder(tx, paymentOrderId);
+      if (order.status === PaymentOrderStatus.cancelled) {
+        throw new AppError('La orden de pago ya está cancelada', 400);
+      }
+      if ((await tx.payment.count({ where: { paymentOrderId } })) > 0) {
+        throw new AppError('No se puede cancelar una orden de pago con pagos registrados', 400);
+      }
+
       // Desasociar las órdenes de la orden de pago
       await tx.serviceInstance.updateMany({
-        where: {
-          paymentOrderId: paymentOrder.id,
-        },
-        data: {
-          paymentOrderId: null,
-        },
+        where: { paymentOrderId },
+        data: { paymentOrderId: null },
       });
 
       // Marcar la orden de pago como cancelada
@@ -329,45 +282,22 @@ export class PaymentOrderService {
     adminUserId: string,
     reason: string
   ): Promise<PaymentOrder> {
-    const paymentOrder = await prisma.paymentOrder.findUnique({
-      where: { id: paymentOrderId },
-      include: {
-        payments: { where: { voidedAt: null } },
-      },
-    });
-
-    if (!paymentOrder) {
-      throw new AppError('Orden de pago no encontrada', 404);
-    }
-
-    if (paymentOrder.status === PaymentOrderStatus.cancelled) {
-      throw new AppError('La orden de pago ya está cancelada', 400);
-    }
-
     return await prisma.$transaction(async (tx) => {
-      for (const payment of paymentOrder.payments) {
-        await tx.payment.update({
-          where: { id: payment.id },
-          data: {
-            voidedAt: new Date(),
-            voidedById: adminUserId,
-            voidReason: reason,
-          },
-        });
+      // Todo se lee con la orden ya bloqueada: un pago o una devolución a saldo
+      // simultáneos esperan y no quedan a medias.
+      const order = await lockPaymentOrder(tx, paymentOrderId);
+      if (order.status === PaymentOrderStatus.cancelled) {
+        throw new AppError('La orden de pago ya está cancelada', 400);
+      }
+      await assertOrderHasNoRefund(tx, paymentOrderId);
 
-        if (payment.paymentType === 'reservation') {
-          await tx.patient.update({
-            where: { id: payment.patientId },
-            data: { accountBalance: { decrement: Number(payment.amountPaid) } },
-          });
-        }
-
-        if (payment.paymentMethod === 'account_credit') {
-          await tx.patient.update({
-            where: { id: payment.patientId },
-            data: { accountBalance: { increment: Number(payment.amountPaid) } },
-          });
-        }
+      const payments = await tx.payment.findMany({
+        where: { paymentOrderId, voidedAt: null },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+      });
+      for (const payment of payments) {
+        await voidPaymentInTx(tx, payment.id, adminUserId, reason);
       }
 
       await tx.serviceInstance.updateMany({

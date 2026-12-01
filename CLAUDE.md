@@ -293,6 +293,36 @@ Uses factory pattern in `services/paymentOrder.factory.ts`, with methods for a
 single instance, a consolidated order, creation from a list of
 `ServiceInstance` ids, and creation with an automatic payment date.
 
+**PaymentOrder total, paid and status (one definition, `services/paymentOrderBalance.service.ts`):**
+- "Paid" of an order = its `payment_order_payment` payments that are not voided,
+  minus what the order already refunded to the patient's balance
+  (`getOrderPaidNet`, or `orderBalance(...)` over payments already loaded). Never
+  sum `payments` by hand: voided ones must not count. `balance` is never
+  negative (an overpaid order does not reduce another order's debt).
+- `recalculatePaymentOrder(tx, id)` is the only place that writes
+  `totalAmount` (sum of `finalPrice` of its packages) and `status`. Status is
+  derived, never set by hand; a cancelled order never revives. Call it inside
+  the transaction that changed payments or prices.
+- Lock order everywhere: payment order (`lockPaymentOrder`) → package → patient
+  (`adjustPatientBalance`).
+- `POST /payments` (`services/payments.service.ts` `validateNewPayment`) only
+  takes order payments (`payment_order_payment` with `paymentOrderId`),
+  `service_payment`, and `penalty`/`other` without an order and not paid with
+  balance. Balance top-ups only through `POST /patients/:id/add-credit`,
+  reservations only through the appointment.
+- Voiding a payment (`voidPayment`) runs locked inside the transaction, moves
+  the balance (a voided top-up or reservation takes its balance back: 409 if it
+  was already spent) and is rejected if the order already refunded money.
+- The negotiated price of a sold package (`setNegotiatedPrice`, used by
+  `orderPriceUpdates` in Editar cita and `priceOverrides` when creating the
+  order) can only change while the package has no attended session, commission,
+  adjustment, conclusion or payment in its order; `discount` is always
+  `originalPrice - finalPrice`.
+- `PUT /payment-orders/:id/status` and `POST /payment-orders/:id/cancel` are
+  admin only; the first one only recalculates.
+- A Postgres CHECK violation (`23514`) becomes a 409 `DB_CHECK_VIOLATION`
+  through `middlewares/dbPrivilegeErrors.ts` (same mechanism as `42501`).
+
 **Analytics System:**
 Complex analytics architecture in `services/analytics/`:
 - `sales.analytics.service.ts` - Revenue, conversion metrics
@@ -425,7 +455,7 @@ make migrate-reset
 1. **Appointment Conflicts:** No validation to prevent double-booking the same time slot
 2. **Session Validation:** No validation that `sessionNumber <= ServiceInstance.totalSessions`. A Postgres CHECK cannot express it (it spans two tables); the `dermicapro_sessions_over_package` metric detects violations after the fact.
 3. **Service Permissions:** Some service endpoints should be admin-only but currently allow all authenticated users
-4. **Payment Workflow:** Payment creation is implemented but PaymentOrder status updates could be more automated
+4. **Overpayment:** `POST /payments` does not reject paying more than the order's balance; the order stays `paid` and the surplus is not moved to the patient's balance
 
 ## Code Conventions
 

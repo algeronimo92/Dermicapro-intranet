@@ -14,6 +14,7 @@ import { VoidPaymentOrderModal } from '../components/VoidPaymentOrderModal';
 import { useAuth } from '../contexts/AuthContext';
 import '../styles/patient-payment-orders.css';
 import { paymentMethodIcon, paymentMethodLabel } from '../utils/paymentMethods';
+import { orderFigures } from '../utils/paymentOrderBalance';
 
 const getReceiptUrl = (url: string | null | undefined): string | null => {
   if (!url) return null;
@@ -94,8 +95,8 @@ export const PaymentOrderDetailPage: React.FC = () => {
     );
   }
 
-  const totalPaid = paymentOrder.payments?.reduce((s, p) => s + Number(p.amountPaid), 0) || 0;
-  const balance   = Number(paymentOrder.totalAmount) - totalPaid;
+  // Pagado y pendiente con la cuenta única (sin pagos anulados).
+  const { totalPaid, balance } = orderFigures(paymentOrder);
   const pct       = Number(paymentOrder.totalAmount) > 0 ? Math.min((totalPaid / Number(paymentOrder.totalAmount)) * 100, 100) : 0;
 
   return (
@@ -268,7 +269,14 @@ export const PaymentOrderDetailPage: React.FC = () => {
         {paymentOrder.payments && paymentOrder.payments.length > 0 ? (
           <div className="adet-notes-list">
             {paymentOrder.payments.map(payment => (
-              <div key={payment.id} className="adet-note-item" style={{ borderLeftColor: 'var(--color-success)' }}>
+              // Un pago anulado se sigue viendo, pero tachado: no cuenta en lo pagado.
+              <div
+                key={payment.id}
+                className="adet-note-item"
+                style={payment.voidedAt
+                  ? { borderLeftColor: 'var(--color-border-secondary)', opacity: 0.6 }
+                  : { borderLeftColor: 'var(--color-success)' }}
+              >
                 <div className="adet-note-item__header">
                   <div>
                     <span className="adet-note-item__author">
@@ -277,8 +285,16 @@ export const PaymentOrderDetailPage: React.FC = () => {
                     {payment.createdBy && (
                       <span className="adet-note-item__role"> · {payment.createdBy.firstName} {payment.createdBy.lastName}</span>
                     )}
+                    {payment.voidedAt && <span className="adet-note-item__role"> · Anulado</span>}
                   </div>
-                  <span style={{ fontSize: 'var(--font-size-base)', fontWeight: 'var(--font-weight-bold)', color: 'var(--color-success-dark)' }}>
+                  <span
+                    style={{
+                      fontSize: 'var(--font-size-base)',
+                      fontWeight: 'var(--font-weight-bold)',
+                      color: payment.voidedAt ? 'var(--color-text-tertiary)' : 'var(--color-success-dark)',
+                      textDecoration: payment.voidedAt ? 'line-through' : undefined,
+                    }}
+                  >
                     +S/. {Number(payment.amountPaid).toFixed(2)}
                   </span>
                 </div>
