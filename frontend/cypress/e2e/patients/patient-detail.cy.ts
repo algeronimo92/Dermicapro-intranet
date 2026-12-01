@@ -148,7 +148,11 @@ describe("Concluir tratamiento con devolución a saldo", () => {
     cy.contains("button", /Confirmar y pasar/).click();
     cy.contains("button", "Sí, cancelar").click();
 
-    cy.contains("Tratamiento concluido.", { timeout: 8000 }).should("be.visible");
+    // El aviso sale arriba de la ficha y la página quedó desplazada hacia los
+    // tratamientos: se lleva a la vista antes de comprobarlo.
+    cy.contains("Tratamiento concluido.", { timeout: 8000 })
+      .scrollIntoView()
+      .should("be.visible");
     cy.contains("Devolución por tratamiento concluido").should("exist");
     cy.contains("button", "Cancelar tratamiento").should("not.exist");
   });
@@ -172,8 +176,8 @@ describe("Concluir tratamiento con devolución a saldo", () => {
     );
     // El tratamiento vuelve a estar activo en la ficha.
     cy.visit(`/patients/${patientId}`);
-    cy.contains("button", "Cancelar tratamiento", { timeout: 8000 }).should(
-      "be.visible",
-    );
+    cy.contains("button", "Cancelar tratamiento", { timeout: 8000 })
+      .scrollIntoView()
+      .should("be.visible");
   });
 });

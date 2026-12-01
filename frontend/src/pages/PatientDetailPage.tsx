@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { patientsService } from '../services/patients.service';
 import { Patient, Sex, Role, BalanceMovement, AppointmentStatus } from '../types';
@@ -46,10 +46,17 @@ export const PatientDetailPage: React.FC = () => {
   const [concludingOrderId, setConcludingOrderId]   = useState<string | null>(null);
   const [revertingOrderId, setRevertingOrderId]     = useState<string | null>(null);
   const [notice, setNotice]                         = useState<string | null>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
   // Cambia cuando se mueve dinero desde esta página, para que el resumen financiero se vuelva a pedir.
   const [financialsVersion, setFinancialsVersion]   = useState(0);
 
   useEffect(() => { if (id) loadPatient(id); }, [id]);
+
+  // El aviso sale arriba de la ficha y los botones de los tratamientos están
+  // abajo: se lleva a la vista para que quien concluyó vea qué pasó con el saldo.
+  useEffect(() => {
+    if (notice) noticeRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [notice]);
 
   const loadPatient = async (patientId: string) => {
     try {
@@ -269,7 +276,7 @@ export const PatientDetailPage: React.FC = () => {
 
       {/* ══ RESUMEN FINANCIERO ══════════════════════════════════════════════ */}
       {notice && (
-        <div className="alert alert-success" role="status" style={{ marginBottom: 'var(--spacing-md)', justifyContent: 'space-between' }}>
+        <div ref={noticeRef} className="alert alert-success" role="status" style={{ marginBottom: 'var(--spacing-md)', justifyContent: 'space-between' }}>
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)} aria-label="Cerrar aviso"
             style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}>×</button>
