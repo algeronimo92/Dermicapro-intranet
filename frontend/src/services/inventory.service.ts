@@ -83,15 +83,7 @@ export const RETURN_STATUS_LABELS: Record<SupplierReturnStatus, string> = {
   rejected: 'No la reconoció',
 };
 
-/**
- * Identificador de un registro (compra, devolución, conteo) que se genera al
- * abrir el formulario y viaja en cada intento: si la respuesta no llegó y la
- * persona vuelve a pulsar, el servidor devuelve el mismo registro.
- */
-export const newClientRequestId = (): string =>
-  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+export { newClientRequestId } from '../utils/clientRequestId';
 
 /**
  * El servidor ya tenía registrado este formulario (mismo clientRequestId) pero

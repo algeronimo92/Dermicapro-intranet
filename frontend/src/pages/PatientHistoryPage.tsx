@@ -4,7 +4,9 @@ import { patientsService } from '../services/patients.service';
 import { Button } from '../components/Button';
 import { DetailSkeleton } from '../components/ui/Skeleton';
 import { ImageViewer } from '../components/ImageViewer';
-import { AppointmentStatus } from '../types';
+import { AppointmentStatus, Role } from '../types';
+import { RevertConclusionModal } from '../components/RevertConclusionModal';
+import { useAuth } from '../contexts/AuthContext';
 import { formatDate, formatDateTime } from '../utils/dateUtils';
 import '../styles/patient-history.css';
 
@@ -36,6 +38,14 @@ interface PatientHistory {
     concludedBy: { id: string; firstName: string; lastName: string } | null;
     appointmentServices: Array<{
       appointment?: { status: string } | null;
+    }>;
+    /** La conclusión vigente, si movió precio o dinero (las anteriores a este registro no la tienen). */
+    adjustments?: Array<{
+      attendedSessions: number;
+      unitPriceUsed: string | number | null;
+      finalPriceBefore: string | number;
+      finalPriceAfter: string | number;
+      balanceDelta: string | number;
     }>;
   }>;
   appointments: Array<{
@@ -94,6 +104,9 @@ export const PatientHistoryPage: React.FC = () => {
   const [showAll, setShowAll] = useState(false);
   const [viewerImages, setViewerImages] = useState<string[]>([]);
   const [viewerIndex, setViewerIndex] = useState(0);
+  const [revertingOrderId, setRevertingOrderId] = useState<string | null>(null);
+  const { user } = useAuth();
+  const isAdmin = (typeof user?.role === 'string' ? user.role : user?.role?.name) === Role.admin;
 
   const openViewer = (images: string[], index = 0) => {
     setViewerImages(images);
@@ -253,6 +266,7 @@ export const PatientHistoryPage: React.FC = () => {
                 const order = event.order;
                 const attended = order.appointmentServices.filter(as => as.appointment?.status === 'attended').length;
                 const remaining = order.totalSessions - attended;
+                const adjustment = order.adjustments?.[0];
                 return (
                   <div key={`concluded-${order.id}`} className="timeline-item">
                     <div className="timeline-marker" style={{ background: 'var(--color-warning)', color: '#fff', fontSize: 13, fontWeight: 700 }}>
@@ -291,7 +305,24 @@ export const PatientHistoryPage: React.FC = () => {
                             Motivo: "{order.concludeReason}"
                           </div>
                         )}
+                        {adjustment && (
+                          <div style={{ marginTop: 6, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', borderTop: '1px solid var(--color-border-secondary)', paddingTop: 6 }}>
+                            {Number(adjustment.finalPriceAfter) < Number(adjustment.finalPriceBefore) && (
+                              <div>Precio: S/. {Number(adjustment.finalPriceBefore).toFixed(2)} → S/. {Number(adjustment.finalPriceAfter).toFixed(2)}</div>
+                            )}
+                            <div style={{ fontWeight: 600 }}>
+                              Devuelto a saldo: S/. {Number(adjustment.balanceDelta).toFixed(2)}
+                            </div>
+                          </div>
+                        )}
                       </div>
+                      {isAdmin && (
+                        <div style={{ marginTop: 'var(--spacing-sm)', display: 'flex', justifyContent: 'flex-end' }}>
+                          <Button variant="secondary" size="small" onClick={() => setRevertingOrderId(order.id)}>
+                            Deshacer conclusión
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -468,6 +499,18 @@ export const PatientHistoryPage: React.FC = () => {
 
       {viewerImages.length > 0 && (
         <ImageViewer images={viewerImages} initialIndex={viewerIndex} onClose={closeViewer} />
+      )}
+
+      {/* Deshacer una conclusión (sólo administración) */}
+      {revertingOrderId && (
+        <RevertConclusionModal
+          serviceInstanceId={revertingOrderId}
+          onClose={() => setRevertingOrderId(null)}
+          onReverted={() => {
+            setRevertingOrderId(null);
+            if (id) loadHistory(id);
+          }}
+        />
       )}
     </div>
   );

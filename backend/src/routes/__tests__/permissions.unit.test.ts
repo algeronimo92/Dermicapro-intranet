@@ -12,6 +12,7 @@ import paymentsRoutes from '../payments.routes';
 import patientsRoutes from '../patients.routes';
 import rolesRoutes from '../roles.routes';
 import settingsRoutes from '../settings.routes';
+import serviceInstancesRoutes from '../serviceInstances.routes';
 
 // El rol de PostgreSQL de cada empleado se prueba aparte; aquí sólo importa la
 // autorización de la API.
@@ -71,6 +72,10 @@ jest.mock('../../controllers/settings.controller', () => new Proxy({}, {
   get: (_target, key) => key === '__esModule' ? true : (_req: unknown, res: express.Response) => res.json({ executed: true }),
 }));
 
+jest.mock('../../controllers/serviceInstances.controller', () => new Proxy({}, {
+  get: (_target, key) => key === '__esModule' ? true : (_req: unknown, res: express.Response) => res.json({ executed: true }),
+}));
+
 jest.mock('../../controllers/appointments.controller', () => new Proxy({}, {
   get: (_target, key) => key === '__esModule' ? true : (_req: unknown, res: express.Response) => res.json({ executed: true }),
 }));
@@ -82,7 +87,8 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   for (const [name, routes] of Object.entries({ appointments: appointmentsRoutes, users: usersRoutes, services: servicesRoutes, commissions: commissionsRoutes,
-    analytics: analyticsRoutes, payments: paymentsRoutes, patients: patientsRoutes, roles: rolesRoutes, settings: settingsRoutes })) {
+    analytics: analyticsRoutes, payments: paymentsRoutes, patients: patientsRoutes, roles: rolesRoutes, settings: settingsRoutes,
+    'service-instances': serviceInstancesRoutes })) {
     app.use(`/api/${name}`, routes);
   }
   server = await new Promise<Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
@@ -113,6 +119,8 @@ const adminActions = [
   ['GET', '/analytics/sales'], ['GET', '/analytics/customers'], ['GET', '/analytics/services'],
   ['GET', '/payments'], ['PUT', '/payments/payment'], ['POST', '/payments/payment/void'],
   ['DELETE', '/appointments/appointment'], ['DELETE', '/patients/patient'], ['PATCH', '/settings'],
+  // Deshacer una conclusión descuenta saldo y devuelve el precio: sólo administración.
+  ['POST', '/service-instances/package/conclude/revert/preview'], ['POST', '/service-instances/package/conclude/revert'],
 ];
 describe.each(['sales', 'medical_staff', 'assistant', 'accountant'])('peticiones directas como %s', role => {
   it.each(adminActions)('deniega %s %s', async (method, path) => {
@@ -134,6 +142,21 @@ it.each(['sales', 'medical_staff', 'assistant'])('conserva directorio y foto pro
   expect((await call('POST', '/users/self/photo')).status).toBe(200);
   expect((await call('POST', '/users/other/photo')).status).toBe(403);
   expect((await call('GET', '/services')).status).toBe(200);
+});
+it.each(['sales', 'medical_staff', 'assistant'])('%s puede concluir un tratamiento (el monto lo calcula el servidor)', async role => {
+  asRole(role);
+  expect((await call('POST', '/service-instances/package/conclude/preview')).status).toBe(200);
+  expect((await call('POST', '/service-instances/package/conclude')).status).toBe(200);
+});
+it.each(['accountant', 'inventory'])('%s no puede concluir tratamientos', async role => {
+  asRole(role);
+  expect((await call('POST', '/service-instances/package/conclude/preview')).status).toBe(403);
+  expect((await call('POST', '/service-instances/package/conclude')).status).toBe(403);
+});
+it('las rutas viejas de concluir y reabrir, sin control de rol, ya no existen', async () => {
+  asRole('sales');
+  expect((await call('PATCH', '/patients/patient/orders/package/conclude')).status).toBe(404);
+  expect((await call('PATCH', '/patients/patient/orders/package/reopen')).status).toBe(404);
 });
 it.each([null, 'unknown'])('rechaza cuentas sin rol válido: %s', async role => {
   asRole(role);

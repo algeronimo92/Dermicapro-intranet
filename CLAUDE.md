@@ -171,7 +171,7 @@ App.tsx (routing) → Pages → Components
 - `Service` - Treatment services (HIFU, laser, etc.)
 - `ServicePackage` - Purchasable variants of a `Service` (price, number of sessions). `unitPrice` is the price of one session without the package discount ("Precio por sesión sin descuento" in the catalog form): required, `unitPrice * sessions >= price` (API `services/servicePackagePricing.ts` + CHECK), and in a 1-session package it always equals `price`
 - `ServiceInstance` - A package sold to a patient; tracks `totalSessions` vs `completedSessions`. `unitSessionPrice` is a snapshot of the package's `unitPrice` taken when it is sold (`soldPackageSnapshot`, source `sale`; packages sold before the column got the catalog value, source `backfill`). Changing the catalog later does not change it
-- `ServiceInstanceAdjustment` - Insert-only history of what happened to a sold package after the sale (`kind`: `package_change`, `early_conclusion`, `conclusion_reversal`), with before/after of package and payment order and the balance credited. Table and CHECKs exist; nothing writes it yet
+- `ServiceInstanceAdjustment` - Insert-only history of what happened to a sold package after the sale (`kind`: `package_change`, `early_conclusion`, `conclusion_reversal`), with before/after of package and payment order and the balance credited. Written by concluding a treatment and by undoing it (`services/packageAdjustment.service.ts`); `package_change` has no writer yet
 - `BalanceWithdrawal` - Money handed back to the patient against their account balance (cash, transfer, yape, plin; never a `Payment`). Voiding is `voided*` fields. Table and CHECKs exist; nothing writes it yet. `services/patientBalance.service.ts` `adjustPatientBalance(tx, patientId, delta)` is the helper new balance movements must use (locks the patient row, 409 if the balance is not enough)
 - `Appointment` - Scheduled visits (can have multiple sessions)
 - `AppointmentAttendee` - Staff assigned to an appointment
@@ -338,7 +338,8 @@ single instance, a consolidated order, creation from a list of
   derived, never set by hand; a cancelled order never revives. Call it inside
   the transaction that changed payments or prices.
 - Lock order everywhere: appointment (when the operation starts from one,
-  `lockAppointment`) → payment order (`lockPaymentOrder`) → package
+  `lockAppointment`; concluding a treatment locks every appointment that has a
+  session of the package, in id order) → payment order (`lockPaymentOrder`) → package
   (`lockPackageCommissions`, an advisory lock) → patient (`adjustPatientBalance`).
 - `POST /payments` (`services/payments.service.ts` `validateNewPayment`) only
   takes order payments (`payment_order_payment` with `paymentOrderId`),
@@ -357,6 +358,48 @@ single instance, a consolidated order, creation from a list of
   admin only; the first one only recalculates.
 - A Postgres CHECK violation (`23514`) becomes a 409 `DB_CHECK_VIOLATION`
   through `middlewares/dbPrivilegeErrors.ts` (same mechanism as `42501`).
+
+**Concluding a treatment (`services/packageAdjustment.service.ts`, routes `/api/service-instances/:id/conclude...`):**
+- One operation, amount calculated by the server (`calculateConclusion`):
+  `consumed = attended sessions × unitSessionPrice`, `finalPrice = min(finalPrice, consumed)`,
+  `credit = max(0, order paid net − new order total)`. The price never goes up
+  and the patient never ends up owing more. What was paid is measured over the
+  whole payment order, not per package (an order with another treatment covers
+  that one first). The credit goes to the patient's account balance, never out
+  as money (handing money back is a balance withdrawal, a different record).
+- `POST .../conclude/preview` saves nothing and returns the summary (figures,
+  `noCreditReason`, sessions that will be removed, `blockers`). `POST .../conclude`
+  takes `{ reason, note?, clientRequestId, expectedCreditAmount }`: `reason` is a
+  code of `CONCLUDE_REASONS` (`other` requires `note`); if the amount no longer
+  matches the preview it answers 409 «Los montos cambiaron» and saves nothing.
+  Roles: admin, sales, medical_staff, assistant.
+- Effects: `finalPrice`/`discount` and `concludedAt`/`concludedById`/`concludeReason`
+  on the package (`totalSessions` is never touched); sessions in `reserved` and
+  `no_show` appointments are soft-deleted (`deleteReason` «Tratamiento concluido»)
+  and a `reserved` appointment left empty becomes `cancelled`; an `in_progress`
+  appointment with the package blocks the operation; the order is recalculated,
+  and if its total drops to 0 it is cancelled with audit fields **without voiding
+  its payments or unlinking the package**; one `early_conclusion` row in
+  `service_instance_adjustments`. The commission never changes.
+- Undo (`POST .../conclude/revert`, admin only, `{ reason, clientRequestId }`):
+  restores price and discount from the adjustment, takes the credited amount back
+  from the balance (409 «El saldo devuelto ya se usó» if it is not there any
+  more), clears the conclusion, and writes a `conclusion_reversal` row pointing to
+  the original (`revertsAdjustmentId`, unique). The order that the conclusion
+  itself cancelled is revived (the only exception to "a cancelled order never
+  revives"). Removed sessions and cancelled appointments are not restored. A
+  conclusion older than this history (only the date was set) is undone without
+  an adjustment row.
+- Retries: same `clientRequestId` by the same user returns the saved adjustment
+  (200, `replayed`); used for something else it is 409.
+- A concluded package without a payment order is still pending billing when it
+  has done sessions (`PENDING_BILLING` in `services/paymentOrder.service.ts`):
+  what was done is still owed at the price the conclusion left.
+- `GET /patients/:id/credit-history` returns `movements`
+  (`services/patientBalanceHistory.service.ts`): every balance movement with its
+  `direction` (`in`/`out`) and `label` already resolved, including refunds from
+  concluded treatments and undone conclusions. Screens paint those; they do not
+  infer the sign from the payment.
 
 **Analytics System:**
 Complex analytics architecture in `services/analytics/`:

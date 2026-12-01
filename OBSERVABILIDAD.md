@@ -338,6 +338,21 @@ acaba de corregirse:
 {container=~"dermicapro-backend.*"} |= "payment_order_recalculated" | json
 ```
 
+### Tratamientos concluidos y conclusiones deshechas
+
+Concluir un tratamiento antes de terminar
+([packageAdjustment.service.ts](backend/src/services/packageAdjustment.service.ts))
+emite `event="package_concluded"` con el paquete, su orden de pago, las
+sesiones realizadas, el precio de antes y de después, lo acreditado al saldo a
+favor (`credited`) y cuántas sesiones y citas se dieron de baja. Deshacerlo
+(sólo administración) emite `event="package_conclusion_reverted"` con lo
+descontado del saldo (`debited`) y el motivo. Lo mismo queda, con más detalle,
+en la tabla `service_instance_adjustments`.
+
+```logql
+{container=~"dermicapro-backend.*"} |~ "package_concluded|package_conclusion_reverted" | json
+```
+
 ## Lectura de facturas con IA
 
 Leer una factura con Google Gemini (Inventario → Registrar compra y Facturas)

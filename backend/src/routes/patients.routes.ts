@@ -8,8 +8,6 @@ import {
   resetPatientPassword,
   getPatientHistory,
   getCreditHistory,
-  closeServiceInstance,
-  reopenServiceInstance,
 } from '../controllers/patients.controller';
 import { addCredit } from '../controllers/payments.controller';
 import { authenticate, authorize } from '../middlewares/auth';
@@ -28,7 +26,5 @@ router.get('/:id/history', getPatientHistory);
 router.get('/:id/credit-history', getCreditHistory);
 router.post('/:id/add-credit', addCredit);
 router.patch('/:id/password', resetPatientPassword);
-router.patch('/:id/orders/:orderId/conclude', closeServiceInstance);
-router.patch('/:id/orders/:orderId/reopen', reopenServiceInstance);
 
 export default router;

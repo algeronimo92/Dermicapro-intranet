@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
-import { paymentOrderService } from '../services/paymentOrder.service';
+import { PENDING_BILLING, paymentOrderService } from '../services/paymentOrder.service';
 import { PaymentOrderFactory } from '../services/paymentOrder.factory';
 import { parseStartOfDay } from '../utils/dateUtils';
 import { getRefundedNetByOrder, orderBalance } from '../services/paymentOrderBalance.service';
@@ -191,7 +191,7 @@ export const getPaymentOrderSummary = async (req: Request, res: Response): Promi
         select: { accountBalance: true },
       }),
       prisma.serviceInstance.findMany({
-        where: { patientId, paymentOrderId: null, concludedAt: null },
+        where: { patientId, ...PENDING_BILLING },
         include: { service: { select: { id: true, name: true } } },
         orderBy: { createdAt: 'desc' },
       }),
