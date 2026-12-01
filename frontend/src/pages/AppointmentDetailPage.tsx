@@ -12,6 +12,8 @@ import { UploadPhotosModal } from '../components/UploadPhotosModal';
 import { BodyMeasurementsModal } from '../components/BodyMeasurementsModal';
 import { StateTransitionSelector } from '../components/StateTransitionSelector';
 import { PackageGroupView } from '../components/PackageGroupView';
+import { ChangePackageModal } from '../components/ChangePackageModal';
+import { soles } from '../utils/conclusionSummary';
 import { ImageViewer } from '../components/ImageViewer';
 import { PatientDebtSummary } from '../components/PatientDebtSummary';
 import { useAuth } from '../contexts/AuthContext';
@@ -41,6 +43,9 @@ export const AppointmentDetailPage: React.FC = () => {
   const [patientData, setPatientData] = useState<Patient | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Tratamiento (paquete vendido) cuyo paquete se está cambiando, y el aviso de lo que pasó.
+  const [changingPackageId, setChangingPackageId] = useState<string | null>(null);
+  const [packageNotice, setPackageNotice] = useState<string | null>(null);
   const [showAttendModal, setShowAttendModal] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState(false);
@@ -372,6 +377,11 @@ export const AppointmentDetailPage: React.FC = () => {
   const canEdit = hasPermission(appointment.status, 'canEdit', userRole);
   const canMarkAttended = hasPermission(appointment.status, 'canMarkAttended', userRole);
   const canEditAttendees = hasPermission(appointment.status, 'canManageAttendees', userRole);
+  // «Cambiar paquete»: sólo con la cita reservada o en atención (el servidor
+  // comprueba además que el tratamiento no haya empezado).
+  const canChangePackage = hasPermission(appointment.status, 'canChangePackage', userRole);
+  const roleName = typeof userRole === 'string' ? userRole : userRole?.name;
+  const seesCommissions = roleName === Role.admin || roleName === Role.sales;
 
   // Calcular datos de pago - Sistema dual de pagos
   // INCLUYE TODAS LAS ÓRDENES DEL PACIENTE, NO SOLO LAS DE ESTA CITA
@@ -860,6 +870,14 @@ export const AppointmentDetailPage: React.FC = () => {
               <h2>Servicios de esta Cita</h2>
             </div>
 
+            {packageNotice && (
+              <div className="alert alert-success" role="status" style={{ justifyContent: 'space-between' }}>
+                <span>{packageNotice}</span>
+                <button type="button" onClick={() => setPackageNotice(null)} aria-label="Cerrar aviso"
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}>×</button>
+              </div>
+            )}
+
             <p className="services-subtitle">
               {appointment.appointmentServices.length} sesión{appointment.appointmentServices.length > 1 ? 'es' : ''} incluida{appointment.appointmentServices.length > 1 ? 's' : ''}
             </p>
@@ -870,6 +888,20 @@ export const AppointmentDetailPage: React.FC = () => {
               services={uniqueServices}
               onRemoveSession={() => {}}
               readOnly={true}
+              renderGroupAction={canChangePackage ? (group) => group.orderId && (
+                <button
+                  type="button"
+                  data-testid="change-package-button"
+                  style={{
+                    padding: '4px 12px', borderRadius: 'var(--radius-md)', background: 'transparent', cursor: 'pointer',
+                    border: '1.5px solid var(--color-border-primary)', color: 'var(--color-text-secondary)',
+                    fontFamily: 'inherit', fontSize: 12, fontWeight: 600,
+                  }}
+                  onClick={() => setChangingPackageId(group.orderId!)}
+                >
+                  Cambiar paquete
+                </button>
+              ) : undefined}
             />
 
             {/* Total: mostrar estado real según si está pagado o pendiente */}
@@ -1747,6 +1779,24 @@ export const AppointmentDetailPage: React.FC = () => {
         <ImageViewer images={viewerImages} initialIndex={viewerIndex} onClose={closeViewer} />
       )}
     </div>
+
+    {changingPackageId && (
+      <ChangePackageModal
+        serviceInstanceId={changingPackageId}
+        appointmentId={appointment.id}
+        patientId={appointment.patientId}
+        showCommissionNote={seesCommissions}
+        onClose={() => setChangingPackageId(null)}
+        onGoToPatient={(patientId) => navigate(`/patients/${patientId}`)}
+        onChanged={async (result) => {
+          setChangingPackageId(null);
+          setPackageNotice(result.balanceDelta > 0
+            ? `Paquete cambiado. ${soles(result.balanceDelta)} pasaron al saldo a favor del paciente.`
+            : 'Paquete cambiado.');
+          await loadAppointment(appointment.id, true);
+        }}
+      />
+    )}
 
     {/* Barra de estado sticky — siempre visible al fondo del área de contenido, fuera del detalle */}
     <StateTransitionSelector
