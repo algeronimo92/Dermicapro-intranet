@@ -68,6 +68,29 @@ export interface ActivityMetrics {
   };
 }
 
+/**
+ * La caja de hoy: cobrado, retiros de saldo y neto, y cada retiro con su autor.
+ * Por método, cobrado y retirado van por separado (no se restan).
+ */
+export interface CashBoxDay {
+  date: string; // día de la clínica, YYYY-MM-DD
+  collected: number;
+  withdrawn: number;
+  net: number;
+  byMethod: Array<{ method: string; collected: number; withdrawn: number }>;
+  withdrawals: Array<{
+    id: string;
+    createdAt: string;
+    amount: number;
+    method: string;
+    note: string;
+    voided: boolean;
+    patientId: string;
+    patientName: string;
+    createdByName: string;
+  }>;
+}
+
 // ============================================
 // Admin Dashboard — visión global del negocio
 // ============================================
@@ -107,6 +130,7 @@ export interface AdminDashboardData {
     granularity: 'day' | 'month';
   };
   activity: ActivityMetrics;
+  cashToday: CashBoxDay;
 }
 
 // ============================================

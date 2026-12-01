@@ -3,7 +3,9 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { patientsService } from '../services/patients.service';
 import { paymentOrdersService } from '../services/paymentOrders.service';
 import { creditsService } from '../services/credits.service';
-import { Patient, PaymentOrder, PaymentOrderStatus, Order, BalanceMovement } from '../types';
+import { Patient, PaymentOrder, PaymentOrderStatus, Order, BalanceMovement, Role } from '../types';
+import { VoidWithdrawalModal } from '../components/VoidWithdrawalModal';
+import { useAuth } from '../contexts/AuthContext';
 import { DetailSkeleton } from '../components/ui/Skeleton';
 import { ImageViewer } from '../components/ImageViewer';
 import { RegisterPaymentModal } from '../components/RegisterPaymentModal';
@@ -27,6 +29,9 @@ export const PatientPaymentOrdersPage: React.FC = () => {
   const [balanceMovements, setBalanceMovements] = useState<BalanceMovement[]>([]);
   const [viewerImage, setViewerImage] = useState<string | null>(null);
   const [summaryKey, setSummaryKey] = useState(0);
+  const [voidingWithdrawal, setVoidingWithdrawal] = useState<BalanceMovement | null>(null);
+  const { user } = useAuth();
+  const isAdmin = (typeof user?.role === 'string' ? user.role : user?.role?.name) === Role.admin;
 
   useEffect(() => {
     if (id) {
@@ -396,7 +401,10 @@ export const PatientPaymentOrdersPage: React.FC = () => {
               const icon       = movement.kind === 'reservation' ? '🗓️'
                 : movement.kind === 'top_up' ? '💰'
                 : movement.kind === 'balance_payment' ? '💳'
+                : movement.kind === 'withdrawal' ? '💵'
                 : '↩️';
+              // Un retiro anulado se sigue mostrando, tachado: su anulación es otro movimiento.
+              const struck = movement.kind === 'withdrawal' && movement.voided;
 
               return (
                 <div key={movement.id} style={{
@@ -420,8 +428,8 @@ export const PatientPaymentOrdersPage: React.FC = () => {
                       </div>
                     )}
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                        {movement.label}
+                      <div style={{ fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)', textDecoration: struck ? 'line-through' : 'none' }}>
+                        {movement.label}{struck && ' (anulado)'}
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>
                         {formatDate(movement.date)}
@@ -431,7 +439,12 @@ export const PatientPaymentOrdersPage: React.FC = () => {
                       </div>
                     </div>
                   </div>
-                  <span style={{ fontWeight: 700, fontSize: 'var(--font-size-base)', color, flexShrink: 0 }}>
+                  {isAdmin && movement.kind === 'withdrawal' && !movement.voided && movement.withdrawalId && (
+                    <button type="button" className="pds-card__action" onClick={() => setVoidingWithdrawal(movement)}>
+                      Anular
+                    </button>
+                  )}
+                  <span style={{ fontWeight: 700, fontSize: 'var(--font-size-base)', color, flexShrink: 0, textDecoration: struck ? 'line-through' : 'none' }}>
                     {sign}S/. {movement.amount.toFixed(2)}
                   </span>
                 </div>
@@ -455,6 +468,18 @@ export const PatientPaymentOrdersPage: React.FC = () => {
             creditsService.getCreditHistory(patient.id)
               .then(d => { setPatientBalance(d.accountBalance); setBalanceMovements(d.movements); })
               .catch(() => {});
+          }}
+        />
+      )}
+
+      {voidingWithdrawal?.withdrawalId && id && (
+        <VoidWithdrawalModal
+          withdrawalId={voidingWithdrawal.withdrawalId}
+          amount={voidingWithdrawal.amount}
+          onClose={() => setVoidingWithdrawal(null)}
+          onVoided={() => {
+            setVoidingWithdrawal(null);
+            loadData(id);
           }}
         />
       )}

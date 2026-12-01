@@ -4,6 +4,7 @@ import {
   DashboardFilters,
 } from '../../../types/dashboard.types';
 import { ActivityMetricsService } from '../activity.metrics';
+import { CashBoxMetricsService } from '../cashBox.metrics';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { COLLECTED_PAYMENTS } from '../../collectedPayments';
 import { EARNED_COMMISSION_STATUSES } from '../../commission.service';
@@ -15,10 +16,12 @@ type Decimal = Prisma.Decimal;
  */
 export class AdminDashboardStrategy extends BaseDashboardStrategy {
   private activityMetrics: ActivityMetricsService;
+  private cashBoxMetrics: CashBoxMetricsService;
 
   constructor(prisma: PrismaClient) {
     super(prisma);
     this.activityMetrics = new ActivityMetricsService(prisma);
+    this.cashBoxMetrics = new CashBoxMetricsService(prisma);
   }
 
   async execute(
@@ -28,7 +31,7 @@ export class AdminDashboardStrategy extends BaseDashboardStrategy {
     const dateRange = this.getDateRange(filters?.period);
 
     // Ejecutar todas las queries en paralelo para mejor performance
-    const [financials, appointments, sales, commissions, patients, activity] =
+    const [financials, appointments, sales, commissions, patients, activity, cashToday] =
       await Promise.all([
         this.getFinancials(dateRange),
         this.getAppointments(dateRange),
@@ -36,6 +39,7 @@ export class AdminDashboardStrategy extends BaseDashboardStrategy {
         this.getCommissions(dateRange),
         this.getPatients(dateRange, filters?.period),
         this.activityMetrics.getActivity(filters?.period),
+        this.cashBoxMetrics.getToday(),
       ]);
 
     return {
@@ -45,6 +49,7 @@ export class AdminDashboardStrategy extends BaseDashboardStrategy {
       commissions,
       patients,
       activity,
+      cashToday,
     };
   }
 
