@@ -34,11 +34,25 @@ export const OCCUPIED_SESSIONS = {
   appointment: { status: { in: [...OCCUPYING_STATUSES] } },
 } satisfies Prisma.SessionWhereInput;
 
+export const CONCLUDED_MESSAGE =
+  'ya fue concluido: no recibe más sesiones. Si fue un error, administración puede deshacer la conclusión';
+
 /**
- * La pantalla todavía no ofrece deshacer una conclusión; cuando lo haga, este
- * mensaje dirá además a quién pedírselo.
+ * Bloquea la cita (FOR UPDATE) y devuelve su estado actual y su paciente,
+ * leídos de la base. Atender, deshacer la atención, editar, cancelar y concluir
+ * un tratamiento pasan así de a uno por cita.
  */
-export const CONCLUDED_MESSAGE = 'ya fue concluido: no recibe más sesiones';
+export async function lockAppointment(
+  tx: Prisma.TransactionClient,
+  appointmentId: string,
+): Promise<{ status: string; patientId: string }> {
+  const rows = await tx.$queryRaw<{ status: string; patient_id: string }[]>`
+    SELECT status::text AS status, patient_id FROM appointments WHERE id = ${appointmentId} FOR UPDATE`;
+  if (rows.length === 0) {
+    throw new AppError('Cita no encontrada', 404);
+  }
+  return { status: rows[0].status, patientId: rows[0].patient_id };
+}
 
 /** `sessionNumber` tal como llega en la petición: entero de 1 en adelante. */
 export function parseSessionNumber(value: unknown): number {

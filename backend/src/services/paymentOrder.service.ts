@@ -1,9 +1,28 @@
-import { PaymentOrder, PaymentOrderStatus, ServiceInstance } from '@prisma/client';
+import { PaymentOrder, PaymentOrderStatus, Prisma, ServiceInstance } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import prisma from '../config/database';
 import { lockPaymentOrder, recalculatePaymentOrder } from './paymentOrderBalance.service';
 import { assertOrderHasNoRefund, voidPaymentInTx } from './payments.service';
 import { setNegotiatedPrice } from './serviceInstancePricing.service';
+
+/**
+ * Paquetes vendidos que todavía no están en ninguna orden de pago y hay que
+ * cobrar: los que siguen abiertos y los concluidos con sesiones hechas (lo ya
+ * realizado se sigue debiendo, al precio que dejó la conclusión). Un
+ * tratamiento cancelado sin sesiones queda en S/ 0 y no se cobra. Los
+ * concluidos antes de que la conclusión ajustara el precio (sin registro en el
+ * historial de ajustes) siguen fuera, como estaban.
+ */
+export const PENDING_BILLING = {
+  paymentOrderId: null,
+  OR: [
+    { concludedAt: null },
+    {
+      finalPrice: { gt: 0 },
+      adjustments: { some: { kind: 'early_conclusion', revertedBy: { is: null } } },
+    },
+  ],
+} satisfies Prisma.ServiceInstanceWhereInput;
 
 interface CreatePaymentOrderDto {
   serviceInstanceIds: string[];
@@ -227,11 +246,7 @@ export class PaymentOrderService {
    */
   async getOrdersWithoutPaymentOrder(patientId: string): Promise<ServiceInstance[]> {
     const orders = await prisma.serviceInstance.findMany({
-      where: {
-        patientId,
-        paymentOrderId: null,
-        concludedAt: null,
-      },
+      where: { patientId, ...PENDING_BILLING },
       include: {
         service: true,
       },

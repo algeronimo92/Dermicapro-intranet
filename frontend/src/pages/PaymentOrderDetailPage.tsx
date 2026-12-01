@@ -97,6 +97,8 @@ export const PaymentOrderDetailPage: React.FC = () => {
 
   // Pagado y pendiente con la cuenta única (sin pagos anulados).
   const { totalPaid, balance } = orderFigures(paymentOrder);
+  // Lo que la orden ya devolvió a saldo a favor (por un tratamiento concluido).
+  const refundedNet = Number(paymentOrder.refundedNet ?? 0);
   const pct       = Number(paymentOrder.totalAmount) > 0 ? Math.min((totalPaid / Number(paymentOrder.totalAmount)) * 100, 100) : 0;
 
   return (
@@ -151,7 +153,11 @@ export const PaymentOrderDetailPage: React.FC = () => {
         <div className="summary-card summary-card-paid">
           <div className="summary-label">Total Pagado</div>
           <div className="summary-amount">S/. {totalPaid.toFixed(2)}</div>
-          <div className="summary-subtitle">{pct.toFixed(0)}% completado</div>
+          <div className="summary-subtitle">
+            {refundedNet > 0
+              ? `Cobrado S/. ${(totalPaid + refundedNet).toFixed(2)} · Devuelto a saldo S/. ${refundedNet.toFixed(2)}`
+              : `${pct.toFixed(0)}% completado`}
+          </div>
         </div>
         <div className="summary-card summary-card-pending">
           <div className="summary-label">{balance > 0 ? 'Saldo Pendiente' : 'Sin Deuda'}</div>

@@ -1,0 +1,212 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import axios from 'axios';
+import { Modal } from './Modal';
+import { Button } from './Button';
+import { PackageAdjustmentSummary } from './PackageAdjustmentSummary';
+import {
+  AdjustmentResult,
+  CONCLUDE_REASONS,
+  ConcludeReason,
+  ConclusionSummary,
+  serviceInstancesService,
+} from '../services/serviceInstances.service';
+import { apiErrorMessage } from '../utils/apiError';
+import { newClientRequestId } from '../utils/clientRequestId';
+import {
+  cancelledAppointments,
+  confirmLabel,
+  isCancellation,
+  needsSecondConfirmation,
+  soles,
+} from '../utils/conclusionSummary';
+
+interface Props {
+  serviceInstanceId: string;
+  /** Sesiones realizadas según la ficha, sólo para el título mientras carga el resumen. */
+  attendedSessions: number;
+  /** La comisión es información interna: sólo la ven administración y ventas. */
+  showCommissionNote: boolean;
+  onClose: () => void;
+  onConcluded: (result: AdjustmentResult) => void;
+}
+
+const label: React.CSSProperties = {
+  display: 'block', fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-secondary)',
+  textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 'var(--spacing-sm)',
+};
+
+/**
+ * Concluir (o cancelar, si no se hizo ninguna sesión) un tratamiento: muestra
+ * lo que calculó el servidor, pide el motivo y confirma en una sola llamada.
+ */
+export const ConcludeTreatmentModal: React.FC<Props> = ({
+  serviceInstanceId, attendedSessions, showCommissionNote, onClose, onConcluded,
+}) => {
+  const [summary, setSummary] = useState<ConclusionSummary | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reason, setReason] = useState<ConcludeReason | ''>('');
+  const [note, setNote] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Uno por formulario: si la respuesta se pierde y se vuelve a pulsar, el
+  // servidor devuelve lo que ya guardó en vez de concluir dos veces.
+  const [clientRequestId] = useState(newClientRequestId);
+
+  const loadSummary = useCallback(async () => {
+    try {
+      setLoadError(null);
+      setSummary(await serviceInstancesService.previewConclusion(serviceInstanceId));
+    } catch (err) {
+      setSummary(null);
+      setLoadError(apiErrorMessage(err, 'No se pudo calcular el resumen. Inténtelo de nuevo.'));
+    }
+  }, [serviceInstanceId]);
+
+  useEffect(() => { loadSummary(); }, [loadSummary]);
+
+  const title = (summary ? isCancellation(summary) : attendedSessions === 0) ? 'Cancelar tratamiento' : 'Concluir tratamiento';
+  const noteRequired = reason === 'other';
+  const blocked = !summary || summary.blockers.length > 0;
+  const formReady = !blocked && reason !== '' && (!noteRequired || note.trim() !== '');
+
+  const submit = async () => {
+    if (!summary || reason === '') return;
+    try {
+      setSaving(true);
+      setError(null);
+      const result = await serviceInstancesService.conclude(serviceInstanceId, {
+        reason,
+        note: note.trim() || undefined,
+        clientRequestId,
+        expectedCreditAmount: summary.creditAmount,
+      });
+      onConcluded(result);
+    } catch (err) {
+      if (axios.isAxiosError(err) && !err.response) {
+        // No llegó respuesta: puede que sí se haya guardado. Se deja todo como
+        // está para volver a pulsar; con el mismo identificador el servidor
+        // devuelve lo guardado y no concluye dos veces.
+        setError('No llegó la respuesta del servidor. Vuelva a pulsar el botón: si ya se había guardado, no se repetirá.');
+        return;
+      }
+      setError(apiErrorMessage(err, 'No se pudo concluir el tratamiento. Inténtelo de nuevo.'));
+      setConfirming(false);
+      // El servidor lo rechazó: algo cambió (un pago, una cita) y el resumen se vuelve a pedir.
+      await loadSummary();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onConfirmClick = () => {
+    if (!summary) return;
+    if (needsSecondConfirmation(summary) && !confirming) {
+      setConfirming(true);
+      return;
+    }
+    submit();
+  };
+
+  const cancelled = summary ? cancelledAppointments(summary) : 0;
+
+  return (
+    <Modal isOpen={true} title={title} onClose={saving ? () => undefined : onClose}>
+      <div style={{ padding: '4px 0' }}>
+        {error && <div className="alert alert-error" style={{ marginBottom: 'var(--spacing-md)' }}>{error}</div>}
+
+        {loadError && (
+          <>
+            <div className="alert alert-error" style={{ marginBottom: 'var(--spacing-md)' }}>{loadError}</div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <Button variant="secondary" onClick={onClose}>Cerrar</Button>
+            </div>
+          </>
+        )}
+
+        {!summary && !loadError && (
+          <p style={{ color: 'var(--color-text-tertiary)', fontSize: 'var(--font-size-sm)' }}>Calculando el resumen…</p>
+        )}
+
+        {summary && !confirming && (
+          <>
+            <PackageAdjustmentSummary summary={summary} showCommissionNote={showCommissionNote} />
+
+            <div style={{ marginBottom: 'var(--spacing-md)' }}>
+              <label style={label} htmlFor="conclude-reason">Motivo</label>
+              <select
+                id="conclude-reason"
+                className="form-select"
+                value={reason}
+                onChange={(e) => setReason(e.target.value as ConcludeReason | '')}
+                disabled={saving}
+                style={{ width: '100%' }}
+              >
+                <option value="">Seleccione un motivo…</option>
+                {CONCLUDE_REASONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ marginBottom: 'var(--spacing-lg)' }}>
+              <label style={label} htmlFor="conclude-note">
+                Nota{' '}
+                <span style={{ fontWeight: 400, textTransform: 'none', color: 'var(--color-text-disabled)' }}>
+                  {noteRequired ? '(obligatoria con «Otro»)' : '(opcional)'}
+                </span>
+              </label>
+              <textarea
+                id="conclude-note"
+                className="adet-note-textarea"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                maxLength={500}
+                rows={2}
+                disabled={saving}
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <Button variant="secondary" onClick={onClose} disabled={saving}>Volver</Button>
+              <Button variant="danger" onClick={onConfirmClick} disabled={!formReady || saving}>
+                {saving ? 'Procesando…' : confirmLabel(summary)}
+              </Button>
+            </div>
+          </>
+        )}
+
+        {summary && confirming && (
+          <>
+            <div style={{
+              padding: 'var(--spacing-md)', background: 'var(--color-error-alpha-10)', border: '2px solid var(--color-error)',
+              borderRadius: 'var(--radius-lg)', marginBottom: 'var(--spacing-lg)',
+            }}>
+              <p style={{ fontWeight: 700, color: 'var(--color-error)', margin: '0 0 8px' }}>
+                ¿Confirmar? Sólo administración puede deshacerlo.
+              </p>
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)', lineHeight: 1.6 }}>
+                <li>
+                  {summary.serviceName} queda {isCancellation(summary) ? 'cancelado' : 'concluido'} con{' '}
+                  {summary.attendedSessions} de {summary.totalSessions} sesiones.
+                </li>
+                {summary.creditAmount > 0 && (
+                  <li>Pasan <strong>{soles(summary.creditAmount)}</strong> al saldo a favor del paciente.</li>
+                )}
+                {cancelled > 0 && (
+                  <li>Se {cancelled === 1 ? 'cancela 1 cita' : `cancelan ${cancelled} citas`} que estaba{cancelled === 1 ? '' : 'n'} reservada{cancelled === 1 ? '' : 's'}.</li>
+                )}
+              </ul>
+            </div>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <Button variant="secondary" onClick={() => setConfirming(false)} disabled={saving}>Volver</Button>
+              <Button variant="danger" onClick={submit} disabled={saving}>
+                {saving ? 'Procesando…' : `Sí, ${isCancellation(summary) ? 'cancelar' : 'concluir'}`}
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+};
