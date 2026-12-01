@@ -172,7 +172,7 @@ App.tsx (routing) → Pages → Components
 - `ServicePackage` - Purchasable variants of a `Service` (price, number of sessions). `unitPrice` is the price of one session without the package discount ("Precio por sesión sin descuento" in the catalog form): required, `unitPrice * sessions >= price` (API `services/servicePackagePricing.ts` + CHECK), and in a 1-session package it always equals `price`
 - `ServiceInstance` - A package sold to a patient; tracks `totalSessions` vs `completedSessions`. `unitSessionPrice` is a snapshot of the package's `unitPrice` taken when it is sold (`soldPackageSnapshot`, source `sale`; packages sold before the column got the catalog value, source `backfill`). Changing the catalog later does not change it
 - `ServiceInstanceAdjustment` - Insert-only history of what happened to a sold package after the sale (`kind`: `package_change`, `early_conclusion`, `conclusion_reversal`), with before/after of package and payment order and the balance credited. Written by concluding a treatment and by undoing it (`services/packageAdjustment.service.ts`); `package_change` has no writer yet
-- `BalanceWithdrawal` - Money handed back to the patient against their account balance (cash, transfer, yape, plin; never a `Payment`). Voiding is `voided*` fields. Table and CHECKs exist; nothing writes it yet. `services/patientBalance.service.ts` `adjustPatientBalance(tx, patientId, delta)` is the helper new balance movements must use (locks the patient row, 409 if the balance is not enough)
+- `BalanceWithdrawal` - Money handed back to the patient against their account balance (cash, transfer, yape, plin; never a `Payment`). Voiding is `voided*` fields. Written by `services/balanceWithdrawal.service.ts` (see "Balance withdrawals"). `services/patientBalance.service.ts` `adjustPatientBalance(tx, patientId, delta)` is the helper new balance movements must use (locks the patient row, 409 if the balance is not enough)
 - `Appointment` - Scheduled visits (can have multiple sessions)
 - `AppointmentAttendee` - Staff assigned to an appointment
 - `AppointmentNote` - Notes attached to appointments
@@ -400,6 +400,25 @@ single instance, a consolidated order, creation from a list of
   `direction` (`in`/`out`) and `label` already resolved, including refunds from
   concluded treatments and undone conclusions. Screens paint those; they do not
   infer the sign from the payment.
+
+**Balance withdrawals (`services/balanceWithdrawal.service.ts`):**
+- `POST /patients/:id/balance-withdrawals` `{ amount, method, note, clientRequestId }`
+  (admin and medical_staff only, owner's decision): hands money back against the
+  account balance. `method` is cash, transfer, yape or plin; `note` (who got the
+  money and the reference) is required. The balance is checked with the patient
+  row locked (`adjustPatientBalance`): more than the balance is 409 «El saldo
+  disponible es S/ X». Same `clientRequestId` returns the saved withdrawal (200
+  `replayed`); with a different patient, amount or method it is 409.
+- `POST /balance-withdrawals/:id/void` `{ reason }` (admin only) gives the money
+  back to the balance; the row keeps who voided it and why. Never deleted.
+- Giving money back is always two records: first the money becomes balance
+  (concluding a treatment, changing package) and then it is withdrawn here.
+- Cash: `services/dashboard/cashBox.metrics.ts` → `cashToday` in the admin
+  dashboard: collected, withdrawn and net of the clinic day, by method in
+  separate columns (never netted per method), and today's withdrawals with their
+  author (voided ones are listed but do not add up). Historical analytics still
+  show "Cobrado" only.
+- Balance movements include withdrawals (`out`) and their voiding (`in`).
 
 **Analytics System:**
 Complex analytics architecture in `services/analytics/`:

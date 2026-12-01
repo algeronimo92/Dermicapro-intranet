@@ -113,7 +113,8 @@ export interface CreditTransaction {
  */
 export interface BalanceMovement {
   id: string;
-  kind: 'top_up' | 'reservation' | 'balance_payment' | 'conclusion_refund' | 'package_change_refund' | 'conclusion_reversal';
+  kind: 'top_up' | 'reservation' | 'balance_payment' | 'conclusion_refund' | 'package_change_refund'
+    | 'conclusion_reversal' | 'withdrawal' | 'withdrawal_void';
   /** 'in' suma al saldo a favor, 'out' lo descuenta. */
   direction: 'in' | 'out';
   label: string;
@@ -125,6 +126,12 @@ export interface BalanceMovement {
   receiptUrl: string | null;
   notes: string | null;
   createdBy: { id: string; firstName: string; lastName: string } | null;
+  /** Saldo a favor que quedó tras el movimiento (retiros y sus anulaciones). */
+  balanceAfter?: number | null;
+  /** El retiro al que corresponde el movimiento, para poder anularlo. */
+  withdrawalId?: string | null;
+  /** En un retiro: ya fue anulado. */
+  voided?: boolean;
 }
 
 export interface ServicePackage {

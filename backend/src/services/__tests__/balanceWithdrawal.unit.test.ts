@@ -1,0 +1,161 @@
+import { PrismaClient } from '@prisma/client';
+import { AppError } from '../../middlewares/errorHandler';
+import { parseWithdrawalInput } from '../balanceWithdrawal.service';
+import { CashBoxMetricsService } from '../dashboard/cashBox.metrics';
+import { toBalanceMovements } from '../patientBalanceHistory.service';
+
+/**
+ * Retiro de saldo a favor, sin base de datos: qué se acepta en la petición,
+ * cómo aparece en los movimientos del saldo y cómo se suma en la caja del día.
+ * Los bloqueos y el saldo se prueban en
+ * __integration__/balanceWithdrawals.integration.test.ts.
+ */
+
+jest.mock('../../config/database', () => ({ __esModule: true, default: {} }));
+
+const valid = { amount: 40, method: 'yape', note: 'Entregado a la paciente', clientRequestId: 'req-12345678' };
+
+const rejection = (body: unknown) => {
+  try {
+    parseWithdrawalInput(body);
+    return null;
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error;
+    return { status: error.statusCode, message: error.message };
+  }
+};
+
+describe('lo que llega al registrar un retiro', () => {
+  it('acepta monto con céntimos, método de entrega y nota', () => {
+    const input = parseWithdrawalInput({ ...valid, amount: '40.50', note: '  Entregado en recepción  ' });
+    expect(input.amount.toNumber()).toBe(40.5);
+    expect(input).toMatchObject({ method: 'yape', note: 'Entregado en recepción', clientRequestId: 'req-12345678' });
+  });
+
+  it.each([0, -5, 'abc', 10.001, NaN, null, undefined, {}])('rechaza el monto %p', (amount) => {
+    expect(rejection({ ...valid, amount })?.status).toBe(400);
+  });
+
+  it.each(['cash', 'transfer', 'yape', 'plin'])('se entrega por %s', (method) => {
+    expect(parseWithdrawalInput({ ...valid, method }).method).toBe(method);
+  });
+
+  it.each(['account_credit', 'card', '', undefined, 'bitcoin'])('no se entrega por %p', (method) => {
+    expect(rejection({ ...valid, method })).toEqual({
+      status: 400, message: 'El dinero se entrega en efectivo, Yape, Plin o transferencia',
+    });
+  });
+
+  it.each([undefined, '', '   ', 5])('la nota es obligatoria: %p', (note) => {
+    expect(rejection({ ...valid, note })).toEqual({
+      status: 400, message: 'Escriba a quién se entregó el dinero y la referencia de la operación',
+    });
+  });
+
+  it.each([undefined, 'corto', 'con espacios 123', 'x'.repeat(65)])('rechaza el identificador %p', (clientRequestId) => {
+    expect(rejection({ ...valid, clientRequestId })?.status).toBe(400);
+  });
+});
+
+describe('retiros en los movimientos del saldo', () => {
+  const who = { id: 'u1', firstName: 'Diego', lastName: 'Aguilar' };
+  const admin = { id: 'u2', firstName: 'Ana', lastName: 'Admin' };
+  const withdrawal = (overrides: Record<string, unknown> = {}) => ({
+    id: 'w1', amount: 40, method: 'yape', balanceAfter: 0, note: 'Entregado en recepción',
+    createdAt: new Date('2026-12-02T15:00:00Z'), createdBy: who,
+    voidedAt: null, voidReason: null, voidBalanceAfter: null, voidedBy: null,
+    ...overrides,
+  });
+
+  it('un retiro es una salida, con el método, la nota, quién lo registró y el saldo que quedó', () => {
+    const [movement] = toBalanceMovements([], [], [withdrawal()]);
+    expect(movement).toMatchObject({
+      id: 'withdrawal:w1', kind: 'withdrawal', direction: 'out', amount: 40,
+      label: 'Dinero devuelto al paciente (Yape)', notes: 'Entregado en recepción',
+      createdBy: who, balanceAfter: 0, withdrawalId: 'w1', voided: false,
+    });
+  });
+
+  it('un retiro anulado son dos movimientos: la salida (marcada) y la entrada de la anulación', () => {
+    const movements = toBalanceMovements([], [], [withdrawal({
+      voidedAt: new Date('2026-12-02T16:00:00Z'), voidReason: 'Monto equivocado', voidBalanceAfter: 40, voidedBy: admin,
+    })]);
+    expect(movements.map((m) => [m.kind, m.direction, m.amount, m.voided])).toEqual([
+      ['withdrawal_void', 'in', 40, true],
+      ['withdrawal', 'out', 40, true],
+    ]);
+    expect(movements[0]).toMatchObject({ label: 'Retiro anulado', notes: 'Monto equivocado', createdBy: admin, balanceAfter: 40 });
+  });
+
+  it('la suma con signo sigue dando el saldo', () => {
+    const top = {
+      id: 'p1', amountPaid: 100, paymentType: 'account_credit', paymentMethod: 'cash', paymentOrderId: null,
+      receiptUrl: null, notes: null, createdBy: who, paymentDate: new Date('2026-12-01T15:00:00Z'),
+    };
+    const movements = toBalanceMovements([top], [], [
+      withdrawal({ id: 'w1', amount: 30 }),
+      withdrawal({ id: 'w2', amount: 20, voidedAt: new Date('2026-12-03T15:00:00Z'), voidReason: 'x', voidBalanceAfter: 70, voidedBy: admin }),
+    ]);
+    const balance = movements.reduce((sum, m) => sum + (m.direction === 'in' ? m.amount : -m.amount), 0);
+    expect(balance).toBe(70);
+  });
+});
+
+describe('caja de hoy', () => {
+  const NOW = new Date('2026-08-10T15:00:00.000Z'); // 10:00 en la clínica
+  beforeAll(() => { jest.useFakeTimers().setSystemTime(NOW); });
+  afterAll(() => { jest.useRealTimers(); });
+
+  const person = { firstName: 'Diego', lastName: 'Aguilar' };
+  const patient = { id: 'pat1', firstName: 'María', lastName: 'Pérez' };
+  const build = (collected: Array<{ paymentMethod: string; amount: number }>, withdrawals: Array<Record<string, unknown>>) => {
+    const prisma = {
+      payment: { groupBy: jest.fn().mockResolvedValue(collected.map((c) => ({ paymentMethod: c.paymentMethod, _sum: { amountPaid: c.amount } }))) },
+      balanceWithdrawal: { findMany: jest.fn().mockResolvedValue(withdrawals) },
+    };
+    return { prisma, service: new CashBoxMetricsService(prisma as unknown as PrismaClient) };
+  };
+  const out = (id: string, amount: number, method: string, voidedAt: Date | null = null) => ({
+    id, amount, method, note: 'Entregado', createdAt: NOW, voidedAt, patient, createdBy: person,
+  });
+
+  it('muestra cobrado, retiros y neto, sin restar por método', async () => {
+    const { service } = build(
+      [{ paymentMethod: 'card', amount: 400 }, { paymentMethod: 'cash', amount: 100 }],
+      [out('w1', 150, 'cash')],
+    );
+    const cash = await service.getToday();
+    expect(cash).toMatchObject({ date: '2026-08-10', collected: 500, withdrawn: 150, net: 350 });
+    // El efectivo no queda «en negativo»: cobrado 100, retirado 150, en columnas separadas.
+    expect(cash.byMethod).toEqual([
+      { method: 'cash', collected: 100, withdrawn: 150 },
+      { method: 'card', collected: 400, withdrawn: 0 },
+    ]);
+    expect(cash.withdrawals).toEqual([expect.objectContaining({
+      id: 'w1', amount: 150, method: 'cash', voided: false, patientName: 'María Pérez', createdByName: 'Diego Aguilar',
+    })]);
+  });
+
+  it('un retiro anulado se lista pero no cuenta como salida', async () => {
+    const { service } = build([{ paymentMethod: 'yape', amount: 200 }], [out('w1', 50, 'yape', NOW), out('w2', 30, 'plin')]);
+    const cash = await service.getToday();
+    expect(cash).toMatchObject({ collected: 200, withdrawn: 30, net: 170 });
+    expect(cash.withdrawals.map((w) => [w.id, w.voided])).toEqual([['w1', true], ['w2', false]]);
+    expect(cash.byMethod).toEqual([
+      { method: 'yape', collected: 200, withdrawn: 0 },
+      { method: 'plin', collected: 0, withdrawn: 30 },
+    ]);
+  });
+
+  it('consulta el día de la clínica y sólo el dinero que entró de verdad', async () => {
+    const { prisma, service } = build([], []);
+    const cash = await service.getToday();
+    expect(cash).toMatchObject({ collected: 0, withdrawn: 0, net: 0, byMethod: [], withdrawals: [] });
+    const where = prisma.payment.groupBy.mock.calls[0][0].where;
+    expect(where.paymentDate.gte.toISOString()).toBe('2026-08-10T05:00:00.000Z');
+    expect(where.paymentDate.lt.toISOString()).toBe('2026-08-11T05:00:00.000Z');
+    expect(where.voidedAt).toBeNull();
+    expect(where.paymentMethod).toEqual({ not: 'account_credit' });
+    expect(prisma.balanceWithdrawal.findMany.mock.calls[0][0].where.createdAt.gte.toISOString()).toBe('2026-08-10T05:00:00.000Z');
+  });
+});

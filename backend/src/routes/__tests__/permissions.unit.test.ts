@@ -13,6 +13,7 @@ import patientsRoutes from '../patients.routes';
 import rolesRoutes from '../roles.routes';
 import settingsRoutes from '../settings.routes';
 import serviceInstancesRoutes from '../serviceInstances.routes';
+import balanceWithdrawalsRoutes from '../balanceWithdrawals.routes';
 
 // El rol de PostgreSQL de cada empleado se prueba aparte; aquí sólo importa la
 // autorización de la API.
@@ -72,6 +73,10 @@ jest.mock('../../controllers/settings.controller', () => new Proxy({}, {
   get: (_target, key) => key === '__esModule' ? true : (_req: unknown, res: express.Response) => res.json({ executed: true }),
 }));
 
+jest.mock('../../controllers/balanceWithdrawals.controller', () => new Proxy({}, {
+  get: (_target, key) => key === '__esModule' ? true : (_req: unknown, res: express.Response) => res.json({ executed: true }),
+}));
+
 jest.mock('../../controllers/serviceInstances.controller', () => new Proxy({}, {
   get: (_target, key) => key === '__esModule' ? true : (_req: unknown, res: express.Response) => res.json({ executed: true }),
 }));
@@ -88,7 +93,7 @@ beforeAll(async () => {
   app.use(express.json());
   for (const [name, routes] of Object.entries({ appointments: appointmentsRoutes, users: usersRoutes, services: servicesRoutes, commissions: commissionsRoutes,
     analytics: analyticsRoutes, payments: paymentsRoutes, patients: patientsRoutes, roles: rolesRoutes, settings: settingsRoutes,
-    'service-instances': serviceInstancesRoutes })) {
+    'service-instances': serviceInstancesRoutes, 'balance-withdrawals': balanceWithdrawalsRoutes })) {
     app.use(`/api/${name}`, routes);
   }
   server = await new Promise<Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
@@ -121,6 +126,8 @@ const adminActions = [
   ['DELETE', '/appointments/appointment'], ['DELETE', '/patients/patient'], ['PATCH', '/settings'],
   // Deshacer una conclusión descuenta saldo y devuelve el precio: sólo administración.
   ['POST', '/service-instances/package/conclude/revert/preview'], ['POST', '/service-instances/package/conclude/revert'],
+  // Anular un retiro de saldo reintegra el dinero: sólo administración.
+  ['POST', '/balance-withdrawals/withdrawal/void'],
 ];
 describe.each(['sales', 'medical_staff', 'assistant', 'accountant'])('peticiones directas como %s', role => {
   it.each(adminActions)('deniega %s %s', async (method, path) => {
@@ -147,6 +154,16 @@ it.each(['sales', 'medical_staff', 'assistant'])('%s puede concluir un tratamien
   asRole(role);
   expect((await call('POST', '/service-instances/package/conclude/preview')).status).toBe(200);
   expect((await call('POST', '/service-instances/package/conclude')).status).toBe(200);
+});
+it('el personal médico registra retiros de saldo (decisión de la dueña)', async () => {
+  asRole('medical_staff');
+  expect((await call('POST', '/patients/patient/balance-withdrawals')).status).toBe(200);
+});
+it.each(['sales', 'assistant', 'accountant', 'inventory'])('%s no puede registrar retiros de saldo', async role => {
+  asRole(role);
+  const res = await call('POST', '/patients/patient/balance-withdrawals');
+  expect(res.status).toBe(403);
+  expect(await res.json()).not.toHaveProperty('executed');
 });
 it.each(['accountant', 'inventory'])('%s no puede concluir tratamientos', async role => {
   asRole(role);

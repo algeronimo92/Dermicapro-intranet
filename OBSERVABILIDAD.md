@@ -353,6 +353,19 @@ en la tabla `service_instance_adjustments`.
 {container=~"dermicapro-backend.*"} |~ "package_concluded|package_conclusion_reverted" | json
 ```
 
+### Retiros de saldo a favor
+
+Entregar dinero a un paciente contra su saldo
+([balanceWithdrawal.service.ts](backend/src/services/balanceWithdrawal.service.ts))
+emite `event="balance_withdrawn"` con el retiro, el paciente, el monto, el
+método y el saldo que quedó. Anularlo (sólo administración) emite
+`event="balance_withdrawal_voided"` con el motivo. Los de hoy, con su autor,
+están también en «Caja de Hoy» del panel de administración.
+
+```logql
+{container=~"dermicapro-backend.*"} |~ "balance_withdrawn|balance_withdrawal_voided" | json
+```
+
 ## Lectura de facturas con IA
 
 Leer una factura con Google Gemini (Inventario → Registrar compra y Facturas)

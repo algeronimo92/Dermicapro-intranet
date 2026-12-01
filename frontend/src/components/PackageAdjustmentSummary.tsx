@@ -87,8 +87,9 @@ export const PackageAdjustmentSummary: React.FC<Props> = ({ summary, showCommiss
               <span>{soles(summary.creditAmount)}</span>
             </div>
             <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', marginTop: 4, lineHeight: 1.5 }}>
-              Saldo a favor del paciente: {soles(summary.balanceBefore)} → {soles(summary.balanceAfter)}. No se entrega
-              dinero: queda como saldo y puede usarlo para pagar otra orden.
+              Saldo a favor del paciente: {soles(summary.balanceBefore)} → {soles(summary.balanceAfter)}. El dinero queda
+              como saldo a favor. Para entregarlo en efectivo, Yape, Plin o transferencia use «Devolver dinero al
+              paciente» en la tarjeta de saldo.
             </div>
           </>
         ) : (
