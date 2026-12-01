@@ -11,6 +11,7 @@ import { RevenueChart } from './widgets/RevenueChart';
 import { PieChartWidget } from './widgets/PieChartWidget';
 import { NewPatientsChart } from './widgets/NewPatientsChart';
 import { ActivityChart } from './widgets/ActivityChart';
+import { CashBoxToday } from './widgets/CashBoxToday';
 import { DashboardSkeleton } from '../ui/Skeleton';
 import { useChartTheme, formatPEN, formatPENTick } from './widgets/chartTheme';
 import { paymentMethodLabel } from '../../utils/paymentMethods';
@@ -178,6 +179,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
           )}
         </div>
       </section>
+
+      {/* ── Caja de hoy: cobrado, retiros de saldo y neto ── */}
+      {data.cashToday && (
+        <section className="dashboard__section">
+          <h2 className="dashboard__section-title">Caja de Hoy</h2>
+          <CashBoxToday cash={data.cashToday} />
+        </section>
+      )}
 
       {/* ── Ritmo diario y semanal ── */}
       {activity && (

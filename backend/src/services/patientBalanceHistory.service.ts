@@ -18,7 +18,9 @@ export type BalanceMovementKind =
   | 'balance_payment' // pago hecho con saldo a favor
   | 'conclusion_refund' // devolución por tratamiento concluido
   | 'package_change_refund' // devolución por cambio de paquete
-  | 'conclusion_reversal'; // conclusión deshecha: el saldo devuelto se descuenta
+  | 'conclusion_reversal' // conclusión deshecha: el saldo devuelto se descuenta
+  | 'withdrawal' // dinero entregado al paciente contra su saldo
+  | 'withdrawal_void'; // retiro anulado: el dinero vuelve al saldo
 
 export interface BalanceMovement {
   id: string;
@@ -35,6 +37,12 @@ export interface BalanceMovement {
   receiptUrl: string | null;
   notes: string | null;
   createdBy: { id: string; firstName: string; lastName: string } | null;
+  /** Saldo a favor que quedó tras el movimiento (sólo en retiros y sus anulaciones). */
+  balanceAfter: number | null;
+  /** El retiro al que corresponde el movimiento, para poder anularlo. */
+  withdrawalId: string | null;
+  /** En un retiro: ya fue anulado (se muestra, pero no se puede anular otra vez). */
+  voided: boolean;
 }
 
 type Person = { id: string; firstName: string; lastName: string } | null;
@@ -75,6 +83,9 @@ function fromPayment(payment: BalancePaymentRow): BalanceMovement | null {
     receiptUrl: payment.receiptUrl,
     notes: payment.notes,
     createdBy: payment.createdBy,
+    balanceAfter: null,
+    withdrawalId: null,
+    voided: false,
   };
   if (payment.paymentType === 'account_credit') {
     return { ...base, kind: 'top_up', direction: 'in', label: 'Abono de saldo', paymentMethod: payment.paymentMethod };
@@ -112,15 +123,78 @@ function fromAdjustment(adjustment: BalanceAdjustmentRow): BalanceMovement | nul
     receiptUrl: null,
     notes: adjustment.note,
     createdBy: adjustment.createdBy,
+    balanceAfter: null,
+    withdrawalId: null,
+    voided: false,
   };
 }
 
-/** Pagos y ajustes convertidos en movimientos, del más reciente al más antiguo. */
+export interface BalanceWithdrawalRow {
+  id: string;
+  amount: Decimal | number | string;
+  method: string;
+  balanceAfter: Decimal | number | string;
+  note: string;
+  createdAt: Date;
+  createdBy: Person;
+  voidedAt: Date | null;
+  voidReason: string | null;
+  voidBalanceAfter: Decimal | number | string | null;
+  voidedBy: Person;
+}
+
+const METHOD_LABELS: Record<string, string> = {
+  cash: 'Efectivo', transfer: 'Transferencia', yape: 'Yape', plin: 'Plin', card: 'Tarjeta',
+};
+
+/** Un retiro es una salida; si se anuló, además una entrada en la fecha de la anulación. */
+function fromWithdrawal(withdrawal: BalanceWithdrawalRow): BalanceMovement[] {
+  const amount = new Prisma.Decimal(withdrawal.amount).toNumber();
+  const voided = withdrawal.voidedAt !== null;
+  const movements: BalanceMovement[] = [{
+    id: `withdrawal:${withdrawal.id}`,
+    kind: 'withdrawal',
+    direction: 'out',
+    label: `Dinero devuelto al paciente (${METHOD_LABELS[withdrawal.method] ?? withdrawal.method})`,
+    amount,
+    date: withdrawal.createdAt,
+    paymentMethod: withdrawal.method,
+    paymentOrderId: null,
+    receiptUrl: null,
+    notes: withdrawal.note,
+    createdBy: withdrawal.createdBy,
+    balanceAfter: new Prisma.Decimal(withdrawal.balanceAfter).toNumber(),
+    withdrawalId: withdrawal.id,
+    voided,
+  }];
+  if (withdrawal.voidedAt) {
+    movements.push({
+      id: `withdrawal-void:${withdrawal.id}`,
+      kind: 'withdrawal_void',
+      direction: 'in',
+      label: 'Retiro anulado',
+      amount,
+      date: withdrawal.voidedAt,
+      paymentMethod: null,
+      paymentOrderId: null,
+      receiptUrl: null,
+      notes: withdrawal.voidReason,
+      createdBy: withdrawal.voidedBy,
+      balanceAfter: withdrawal.voidBalanceAfter === null ? null : new Prisma.Decimal(withdrawal.voidBalanceAfter).toNumber(),
+      withdrawalId: withdrawal.id,
+      voided: true,
+    });
+  }
+  return movements;
+}
+
+/** Pagos, ajustes y retiros convertidos en movimientos, del más reciente al más antiguo. */
 export function toBalanceMovements(
   payments: readonly BalancePaymentRow[],
   adjustments: readonly BalanceAdjustmentRow[],
+  withdrawals: readonly BalanceWithdrawalRow[] = [],
 ): BalanceMovement[] {
-  return [...payments.map(fromPayment), ...adjustments.map(fromAdjustment)]
+  return [...payments.map(fromPayment), ...adjustments.map(fromAdjustment), ...withdrawals.flatMap(fromWithdrawal)]
     .filter((movement): movement is BalanceMovement => movement !== null)
     .sort((a, b) => b.date.getTime() - a.date.getTime());
 }
@@ -139,7 +213,7 @@ const PERSON = { select: { id: true, firstName: true, lastName: true } } as cons
 
 /** Movimientos del saldo a favor de un paciente. */
 export async function getBalanceMovements(
-  db: Pick<Prisma.TransactionClient, 'payment' | 'serviceInstanceAdjustment'>,
+  db: Pick<Prisma.TransactionClient, 'payment' | 'serviceInstanceAdjustment' | 'balanceWithdrawal'>,
   patientId: string,
 ): Promise<BalanceMovement[]> {
   const payments = await db.payment.findMany({
@@ -157,5 +231,12 @@ export async function getBalanceMovements(
       createdBy: PERSON,
     },
   });
-  return toBalanceMovements(payments, adjustments);
+  const withdrawals = await db.balanceWithdrawal.findMany({
+    where: { patientId },
+    select: {
+      id: true, amount: true, method: true, balanceAfter: true, note: true, createdAt: true, createdBy: PERSON,
+      voidedAt: true, voidReason: true, voidBalanceAfter: true, voidedBy: PERSON,
+    },
+  });
+  return toBalanceMovements(payments, adjustments, withdrawals);
 }

@@ -181,3 +181,78 @@ describe("Concluir tratamiento con devolución a saldo", () => {
       .should("be.visible");
   });
 });
+
+/**
+ * Devolver dinero al paciente: el retiro descuenta el saldo a favor y queda en
+ * los movimientos; administración puede anularlo y el dinero vuelve al saldo.
+ */
+describe("Retiro de saldo a favor", () => {
+  let patientId: string;
+
+  before(() => {
+    cy.getAccessToken(
+      Cypress.env("adminEmail"),
+      Cypress.env("adminPassword"),
+    ).then((token) => {
+      const headers = { Authorization: `Bearer ${token}` };
+      const uniqueSuffix = Date.now().toString().slice(-6);
+      cy.request({
+        method: "POST",
+        url: "/api/patients",
+        headers,
+        body: {
+          firstName: "Retira",
+          lastName: "SaldoPrueba",
+          dni: `44${uniqueSuffix}`,
+          dateOfBirth: "1988-02-11",
+          sex: "M",
+          phone: "934567123",
+        },
+      }).then(({ body: patient }) => {
+        patientId = patient.id;
+        cy.request({
+          method: "POST",
+          url: `/api/patients/${patientId}/add-credit`,
+          headers,
+          body: { amount: 75, paymentMethod: "cash" },
+        });
+      });
+    });
+  });
+
+  it("registra la entrega de todo el saldo y lo deja en cero", () => {
+    cy.loginAsAdminAndVisit(`/patients/${patientId}`);
+    cy.contains("button", "Devolver dinero al paciente", { timeout: 8000 })
+      .scrollIntoView()
+      .click();
+
+    // Sin monto y sin nota no se puede registrar.
+    cy.contains("button", "Registrar retiro").should("be.disabled");
+    cy.contains("button", "Todo el saldo").click();
+    cy.get("#withdraw-amount").should("have.value", "75.00");
+    cy.get('[data-method="yape"]').click();
+    cy.get("#withdraw-note").type("Entregado al paciente · prueba automática");
+    cy.contains("button", "Registrar retiro").click();
+    cy.contains("button", /Sí, entregué S\/\. 75\.00 \(Yape\)/).click();
+
+    // Con el saldo en cero ya no se ofrece devolver dinero.
+    cy.contains("button", "Devolver dinero al paciente", { timeout: 8000 }).should(
+      "not.exist",
+    );
+    cy.contains("Dinero devuelto al paciente (Yape)").should("exist");
+  });
+
+  it("administración anula el retiro y el dinero vuelve al saldo", () => {
+    cy.loginAsAdminAndVisit(`/patients/${patientId}/payment-orders`);
+    cy.contains("Dinero devuelto al paciente (Yape)", { timeout: 8000 }).should(
+      "exist",
+    );
+    cy.contains("button", "Anular").scrollIntoView().click();
+    cy.get("#void-withdrawal-reason").type("Prueba automática");
+    cy.contains("button", "Anular retiro").click();
+
+    cy.contains("Retiro anulado", { timeout: 8000 }).should("exist");
+    cy.contains("Balance actual: S/. 75.00").should("exist");
+  });
+});
+

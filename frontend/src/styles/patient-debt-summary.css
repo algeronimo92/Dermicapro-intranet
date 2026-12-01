@@ -110,6 +110,33 @@
 .pds-card__sub--credit-active { color: var(--color-primary-text); }
 .pds-card__sub--credit-empty  { color: var(--color-text-tertiary); font-weight: 400; }
 
+/* Acciones de la tarjeta de saldo: agregar saldo / devolver dinero */
+.pds-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.pds-card__action {
+  padding: 4px 10px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--color-border-primary);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pds-card__action:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary-text);
+}
+.pds-card__action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* ── SECCIÓN COBROS PENDIENTES (variant full) ───────────────── */
 .pds-cobros {
   background: var(--color-bg-primary);

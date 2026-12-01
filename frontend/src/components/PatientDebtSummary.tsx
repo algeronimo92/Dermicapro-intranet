@@ -2,6 +2,9 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePatientFinancials } from '../hooks/usePatientFinancials';
 import { AddCreditModal } from './AddCreditModal';
+import { WithdrawBalanceModal } from './WithdrawBalanceModal';
+import { useAuth } from '../contexts/AuthContext';
+import { Role } from '../types';
 import { formatDate } from '../utils/dateUtils';
 import '../styles/patient-debt-summary.css';
 
@@ -10,7 +13,7 @@ interface Props {
   patientName?: string;
   /** compact: 3 cards only. full: cards + cobros pendientes list. */
   variant: 'compact' | 'full';
-  /** Called after credit is added so the parent can refresh its own state. */
+  /** Called after the balance changes here (credit added or money handed back) so the parent can refresh. */
   onCreditAdded?: () => void;
 }
 
@@ -23,6 +26,11 @@ export const PatientDebtSummary: React.FC<Props> = ({
   const navigate = useNavigate();
   const financials = usePatientFinancials(patientId);
   const [showCreditModal, setShowCreditModal] = useState(false);
+  const [showWithdrawModal, setShowWithdrawModal] = useState(false);
+  const { user } = useAuth();
+  const roleName = typeof user?.role === 'string' ? user.role : user?.role?.name;
+  // Entregar dinero contra el saldo: administración y personal médico (decisión de la dueña).
+  const canWithdraw = roleName === Role.admin || roleName === Role.medical_staff;
 
   const {
     totalPending,
@@ -116,11 +124,8 @@ export const PatientDebtSummary: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Saldo a Favor */}
-        <div
-          className={`pds-card pds-card--clickable ${accountBalance > 0 ? 'pds-card--credit-active' : ''}`}
-          onClick={() => setShowCreditModal(true)}
-        >
+        {/* Saldo a Favor: agregar saldo o devolver dinero al paciente */}
+        <div className={`pds-card ${accountBalance > 0 ? 'pds-card--credit-active' : ''}`}>
           <div className="pds-card__header">
             <span className={`pds-card__label pds-card__label--${creditState}`}>Saldo a favor</span>
             <span className={`pds-card__icon pds-card__icon--${creditState}`}>
@@ -133,9 +138,27 @@ export const PatientDebtSummary: React.FC<Props> = ({
           <div className={`pds-card__amount pds-card__amount--${creditState}`}>
             S/. {accountBalance.toFixed(2)}
           </div>
-          <div className={`pds-card__sub pds-card__sub--${creditState}`}>
-            {accountBalance > 0 ? 'Clic para agregar más' : 'Clic para agregar saldo'}
+          <div className="pds-card__actions">
+            <button type="button" className="pds-card__action" onClick={() => setShowCreditModal(true)}>
+              Agregar saldo
+            </button>
+            {accountBalance > 0 && (
+              <button
+                type="button"
+                className="pds-card__action"
+                onClick={() => setShowWithdrawModal(true)}
+                disabled={!canWithdraw}
+                title={canWithdraw ? 'Registrar dinero entregado al paciente' : 'Lo registra el médico o administración'}
+              >
+                Devolver dinero al paciente
+              </button>
+            )}
           </div>
+          {accountBalance > 0 && !canWithdraw && (
+            <div className={`pds-card__sub pds-card__sub--credit-empty`}>
+              Devolver dinero lo registra el médico o administración
+            </div>
+          )}
         </div>
       </div>
 
@@ -245,6 +268,21 @@ export const PatientDebtSummary: React.FC<Props> = ({
           onCreditAdded?.();
         }}
       />
+
+      {showWithdrawModal && (
+        <WithdrawBalanceModal
+          patientId={patientId}
+          patientName={patientName}
+          currentBalance={accountBalance}
+          onClose={() => setShowWithdrawModal(false)}
+          onWithdrawn={() => {
+            setShowWithdrawModal(false);
+            financials.refresh();
+            // El padre recarga sus movimientos de saldo igual que tras un abono.
+            onCreditAdded?.();
+          }}
+        />
+      )}
     </>
   );
 };
