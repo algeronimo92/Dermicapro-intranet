@@ -134,7 +134,9 @@ pnpm-lock.yaml
 # ================================
 # Claude Code
 # ================================
-.claude/
+# Se versionan solo los agentes del equipo (.claude/agents); lo demás es local.
+.claude/*
+!.claude/agents/
 
 # ================================
 # Superpowers Plans

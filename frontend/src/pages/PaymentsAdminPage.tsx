@@ -317,7 +317,7 @@ export function PaymentsAdminPage() {
               <thead>
                 <tr style={{ background: 'var(--color-bg-secondary)', borderBottom: '2px solid var(--color-border-secondary)' }}>
                   {['Fecha', 'Paciente', 'Monto', 'Método', 'Tipo', 'Orden de pago', 'Registrado por', 'Estado', 'Acciones'].map(h => (
-                    <th key={h} style={{ padding: '10px var(--spacing-md)', textAlign: 'left', fontSize: 'var(--font-size-xs)', fontWeight: 'var(--font-weight-bold)', color: 'var(--color-text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap' }}>
+                    <th key={h} className={h === 'Paciente' ? 'sticky-col' : undefined} style={{ padding: '10px var(--spacing-md)', textAlign: 'left', fontSize: 'var(--font-size-xs)', fontWeight: 'var(--font-weight-bold)', color: 'var(--color-text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap' }}>
                       {h}
                     </th>
                   ))}
@@ -551,7 +551,7 @@ function PaymentRow({ payment: p, striped, onVoid }: { payment: Payment; striped
       <td style={{ padding: '12px var(--spacing-md)', whiteSpace: 'nowrap', color: 'var(--color-text-secondary)', fontSize: 'var(--font-size-xs)', fontFamily: 'var(--font-family-mono)', ...textStyle }}>
         {formatDate(p.paymentDate)}
       </td>
-      <td style={{ padding: '12px var(--spacing-md)', minWidth: 160 }}>
+      <td className="sticky-col" style={{ padding: '12px var(--spacing-md)', minWidth: 160 }}>
         <div style={{ fontWeight: 'var(--font-weight-semibold)', color: isVoided ? 'var(--color-text-disabled)' : 'var(--color-text-primary)', lineHeight: 1.3, textDecoration: isVoided ? 'line-through' : undefined }}>
           {patientName}
         </div>

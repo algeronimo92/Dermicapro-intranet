@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { Check, ChevronLeft, Circle } from 'lucide-react';
 import { usePatientAuth } from '../../contexts/PatientAuthContext';
-import './PatientChangePasswordPage.css';
+import { apiErrorMessage } from '../../utils/apiError';
+import { PatientPortalLayout } from '../../components/patient/PatientPortalLayout';
+import { Button } from '../../components/Button';
 
 const PatientChangePasswordPage: React.FC = () => {
   const { changePassword } = usePatientAuth();
@@ -22,6 +25,14 @@ const PatientChangePasswordPage: React.FC = () => {
   const passwordsMatch = newPassword === confirmNewPassword && newPassword !== '';
 
   const isValidPassword = hasMinLength && hasUppercase && hasLowercase && hasNumber && passwordsMatch;
+
+  const requirements = [
+    { ok: hasMinLength, text: 'Mínimo 8 caracteres' },
+    { ok: hasUppercase, text: 'Al menos una mayúscula' },
+    { ok: hasLowercase, text: 'Al menos una minúscula' },
+    { ok: hasNumber, text: 'Al menos un número' },
+    { ok: passwordsMatch, text: 'Las contraseñas coinciden' },
+  ];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,122 +57,92 @@ const PatientChangePasswordPage: React.FC = () => {
       setNewPassword('');
       setConfirmNewPassword('');
 
-      // Redirigir al dashboard después de 2 segundos
+      // Volver al inicio después de 2 segundos
       setTimeout(() => {
         navigate('/patient/dashboard');
       }, 2000);
-    } catch (err: any) {
-      const errorMessage = err.response?.data?.error || 'Error al cambiar la contraseña';
-      setError(errorMessage);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Error al cambiar la contraseña'));
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="patient-change-password-page">
-      <div className="patient-change-password-container">
-        <button
-          type="button"
-          className="patient-change-password-back"
-          onClick={() => navigate('/patient/dashboard')}
-        >
-          Volver al Dashboard
-        </button>
+    <PatientPortalLayout>
+      <Link to="/patient/dashboard" className="portal-back">
+        <ChevronLeft size={16} aria-hidden /> Volver al inicio
+      </Link>
 
-        <h1 className="patient-change-password-title">Cambiar Contraseña</h1>
-        <p className="patient-change-password-subtitle">
-          Ingresa tu contraseña actual y define una nueva contraseña segura.
-        </p>
+      <header className="portal-page-header">
+        <h1 className="portal-title">Cambiar contraseña</h1>
+        <p className="portal-subtitle">Ingresa tu contraseña actual y define una nueva contraseña segura.</p>
+      </header>
 
-        <form onSubmit={handleSubmit} className="patient-change-password-form">
-          <div className="patient-change-password-form-group">
-            <label className="patient-change-password-label">
-              Contraseña Actual
-            </label>
-            <input
-              type="password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              required
-              className="patient-change-password-input"
-              placeholder="Ingresa tu contraseña actual"
-            />
-          </div>
+      <form onSubmit={handleSubmit} className="portal-card portal-form" noValidate>
+        <div className="portal-field">
+          <label htmlFor="portal-current-password" className="portal-label">Contraseña actual</label>
+          <input
+            id="portal-current-password"
+            type="password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            required
+            autoComplete="current-password"
+            className="portal-input"
+          />
+        </div>
 
-          <div className="patient-change-password-form-group">
-            <label className="patient-change-password-label">
-              Nueva Contraseña
-            </label>
-            <input
-              type="password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              required
-              className="patient-change-password-input"
-              placeholder="Ingresa tu nueva contraseña"
-            />
-          </div>
+        <div className="portal-field">
+          <label htmlFor="portal-new-password" className="portal-label">Nueva contraseña</label>
+          <input
+            id="portal-new-password"
+            type="password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            required
+            autoComplete="new-password"
+            aria-describedby="portal-password-rules"
+            className="portal-input"
+          />
+        </div>
 
-          <div className="patient-change-password-form-group">
-            <label className="patient-change-password-label">
-              Confirmar Nueva Contraseña
-            </label>
-            <input
-              type="password"
-              value={confirmNewPassword}
-              onChange={(e) => setConfirmNewPassword(e.target.value)}
-              required
-              className="patient-change-password-input"
-              placeholder="Confirma tu nueva contraseña"
-            />
-          </div>
+        <div className="portal-field">
+          <label htmlFor="portal-confirm-password" className="portal-label">Confirmar nueva contraseña</label>
+          <input
+            id="portal-confirm-password"
+            type="password"
+            value={confirmNewPassword}
+            onChange={(e) => setConfirmNewPassword(e.target.value)}
+            required
+            autoComplete="new-password"
+            className="portal-input"
+          />
+        </div>
 
-          <div className="patient-change-password-requirements">
-            <p className="patient-change-password-requirements-title">
-              Requisitos de la contraseña:
-            </p>
-            <ul className="patient-change-password-requirements-list">
-              <li className={hasMinLength ? 'valid' : ''}>
-                {hasMinLength ? '✓' : '○'} Mínimo 8 caracteres
+        <div className="portal-rules" id="portal-password-rules">
+          <p className="portal-rules__title">La nueva contraseña debe tener:</p>
+          <ul className="portal-rules__list">
+            {requirements.map(({ ok, text }) => (
+              <li key={text} className={ok ? 'is-ok' : undefined}>
+                {ok ? <Check size={14} strokeWidth={3} aria-hidden /> : <Circle size={14} aria-hidden />}
+                {text}
+                <span className="sr-only">{ok ? ' (cumplido)' : ' (pendiente)'}</span>
               </li>
-              <li className={hasUppercase ? 'valid' : ''}>
-                {hasUppercase ? '✓' : '○'} Al menos una mayúscula
-              </li>
-              <li className={hasLowercase ? 'valid' : ''}>
-                {hasLowercase ? '✓' : '○'} Al menos una minúscula
-              </li>
-              <li className={hasNumber ? 'valid' : ''}>
-                {hasNumber ? '✓' : '○'} Al menos un número
-              </li>
-              <li className={passwordsMatch ? 'valid' : ''}>
-                {passwordsMatch ? '✓' : '○'} Las contraseñas coinciden
-              </li>
-            </ul>
-          </div>
+            ))}
+          </ul>
+        </div>
 
-          {error && (
-            <div className="patient-change-password-error">
-              {error}
-            </div>
-          )}
+        {error && <div className="alert alert-error" role="alert">{error}</div>}
+        {success && <div className="alert alert-success" role="status">{success}</div>}
 
-          {success && (
-            <div className="patient-change-password-success">
-              {success}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            className="patient-change-password-submit-btn"
-            disabled={isSubmitting || !isValidPassword}
-          >
-            {isSubmitting ? 'Cambiando...' : 'Cambiar Contraseña'}
-          </button>
-        </form>
-      </div>
-    </div>
+        <div className="portal-form__actions">
+          <Button type="submit" variant="primary" disabled={isSubmitting || !isValidPassword}>
+            {isSubmitting ? 'Cambiando...' : 'Cambiar contraseña'}
+          </Button>
+        </div>
+      </form>
+    </PatientPortalLayout>
   );
 };
 
