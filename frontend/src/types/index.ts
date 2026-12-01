@@ -278,6 +278,14 @@ export interface PaymentOrder {
   createdBy?: Partial<User>;
   cancelledBy?: Partial<User> | null;
   payments?: Payment[];
+  /** Pagado neto (pagos de orden no anulados menos lo devuelto a saldo). Lo calcula el backend. */
+  totalPaid?: number;
+  /** Lo que falta pagar; nunca negativo. Lo calcula el backend. */
+  balance?: number;
+  /** Lo que la orden ya devolvió a saldo a favor. */
+  refundedNet?: number;
+  /** Lo pagado por encima del total, si lo hay. */
+  overpaid?: number;
 }
 
 export interface Payment {

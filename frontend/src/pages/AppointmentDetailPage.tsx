@@ -24,6 +24,7 @@ import {
 } from '../config/appointmentStates.config';
 import '../styles/appointment-detail.css';
 import '../styles/state-transitions.css';
+import { orderFigures } from '../utils/paymentOrderBalance';
 
 const getReceiptUrl = (path: string | null | undefined): string | null => {
   if (!path) return null;
@@ -387,7 +388,7 @@ export const AppointmentDetailPage: React.FC = () => {
     const allOrders = ordersToProcess.map(order => {
       const finalPrice = Number(order.finalPrice || 0);
       const paymentOrder = order.paymentOrder;
-      const amountPaid = paymentOrder?.payments?.reduce((sum, p) => sum + Number(p.amountPaid), 0) || 0;
+      const amountPaid = orderFigures(paymentOrder).totalPaid; // sin pagos anulados
       const status = paymentOrder?.status || 'pending';
       const isPending = status === 'pending' || status === 'partial';
       const isInCurrentAppointment = currentAppointmentOrderIds.has(order.id); // order.id is the ServiceInstance ID

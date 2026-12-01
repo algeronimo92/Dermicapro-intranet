@@ -5,6 +5,7 @@ import { CameraCapture } from './CameraCapture';
 import { ImageViewer } from './ImageViewer';
 import { PaymentOrder, PaymentMethod } from '../types';
 import { paymentOrdersService } from '../services/paymentOrders.service';
+import { orderFigures } from '../utils/paymentOrderBalance';
 
 interface RegisterPaymentModalProps {
   isOpen: boolean;
@@ -35,8 +36,8 @@ export const RegisterPaymentModal: React.FC<RegisterPaymentModalProps> = ({
   onSuccess,
 }) => {
   const totalAmount    = Number(paymentOrder.totalAmount || 0);
-  const paidSoFar      = paymentOrder.payments?.reduce((s, p) => s + Number(p.amountPaid), 0) || 0;
-  const pendingAmount  = totalAmount - paidSoFar;
+  // Pagado y pendiente con la cuenta única (sin pagos anulados).
+  const { totalPaid: paidSoFar, balance: pendingAmount } = orderFigures(paymentOrder);
 
   const [amount, setAmount]           = useState('');
   const [method, setMethod]           = useState<PaymentMethod>(PaymentMethod.yape);

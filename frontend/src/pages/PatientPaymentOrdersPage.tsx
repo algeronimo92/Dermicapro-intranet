@@ -11,6 +11,7 @@ import { PatientDebtSummary } from '../components/PatientDebtSummary';
 import { formatDate } from '../utils/dateUtils';
 import '../styles/patient-payment-orders.css';
 import { paymentMethodLabel } from '../utils/paymentMethods';
+import { orderFigures } from '../utils/paymentOrderBalance';
 
 export const PatientPaymentOrdersPage: React.FC = () => {
   const navigate = useNavigate();
@@ -234,10 +235,10 @@ export const PatientPaymentOrdersPage: React.FC = () => {
             {paymentOrders.map((po) => {
               const poOrders = po.orders || [];
               const poStatus = po.status;
-              const amountPaid = po.payments?.reduce((sum, p) => sum + Number(p.amountPaid), 0) || 0;
+              // Pagado y pendiente con la cuenta única (sin pagos anulados).
+              const { totalPaid: amountPaid, balance: pendingAmount } = orderFigures(po);
               const totalPoAmount = Number(po.totalAmount || 0);
-              const pendingAmount = totalPoAmount - amountPaid;
-              const paymentCount = po.payments?.length || 0;
+              const paymentCount = po.payments?.filter((p) => !p.voidedAt).length || 0;
 
               return (
                 <div
@@ -328,11 +329,20 @@ export const PatientPaymentOrdersPage: React.FC = () => {
                         Historial de Pagos
                       </div>
                       {po.payments.map((payment) => (
-                        <div key={payment.id} className="payment-history-item">
+                        // Un pago anulado se sigue viendo, pero tachado: no cuenta en lo pagado.
+                        <div
+                          key={payment.id}
+                          className="payment-history-item"
+                          style={payment.voidedAt ? { opacity: 0.55 } : undefined}
+                        >
                           <span>
                             {formatDate(payment.paymentDate)} • {payment.paymentMethod.toUpperCase()}
+                            {payment.voidedAt && ' • Anulado'}
                           </span>
-                          <span className="payment-history-amount">
+                          <span
+                            className="payment-history-amount"
+                            style={payment.voidedAt ? { textDecoration: 'line-through', color: 'var(--color-text-tertiary)' } : undefined}
+                          >
                             +S/. {Number(payment.amountPaid).toFixed(2)}
                           </span>
                         </div>

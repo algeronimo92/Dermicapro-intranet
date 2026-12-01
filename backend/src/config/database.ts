@@ -1,7 +1,23 @@
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool, PoolClient } from 'pg';
-import { currentDbRole, dbRoleContext, INSUFFICIENT_PRIVILEGE, markPrivilegeDenied } from './dbRoleContext';
+import {
+  CHECK_VIOLATION,
+  currentDbRole,
+  dbRoleContext,
+  DbRoleStore,
+  INSUFFICIENT_PRIVILEGE,
+  markCheckViolation,
+  markPrivilegeDenied,
+} from './dbRoleContext';
+
+interface PgError { code?: string; message?: string; constraint?: string }
+
+/** Deja anotado en la petición por qué PostgreSQL rechazó la consulta. */
+function noteDbError(store: DbRoleStore | undefined, error: PgError | null | undefined): void {
+  if (error?.code === INSUFFICIENT_PRIVILEGE) markPrivilegeDenied(store, error.message ?? '');
+  if (error?.code === CHECK_VIOLATION) markCheckViolation(store, error);
+}
 
 // Rol que tiene cada conexión física en este momento (null = dueño). Evita
 // repetir SET ROLE cuando la conexión ya está en el rol correcto.
@@ -53,6 +69,7 @@ class RoleAwarePool extends Pool {
 
   // Anota en el contexto de la petición qué tabla rechazó PostgreSQL, para que
   // la respuesta diga "tu rol no tiene privilegios sobre X" en vez de un 500.
+  // Igual con un CHECK incumplido: la respuesta es un 409 explicado.
   private instrument(client: PoolClient): void {
     if (instrumented.has(client)) return;
     instrumented.add(client);
@@ -62,16 +79,16 @@ class RoleAwarePool extends Pool {
       // pool.query() llama a client.query() con callback; las transacciones, sin él.
       const last = args[args.length - 1];
       if (typeof last === 'function') {
-        args[args.length - 1] = (error: { code?: string; message?: string } | null, ...rest: unknown[]) => {
-          if (error?.code === INSUFFICIENT_PRIVILEGE) markPrivilegeDenied(store, error.message ?? '');
+        args[args.length - 1] = (error: PgError | null, ...rest: unknown[]) => {
+          noteDbError(store, error);
           return (last as (...a: unknown[]) => unknown)(error, ...rest);
         };
         return original(...args);
       }
       const result = original(...args);
       if (result && typeof (result as Promise<unknown>).catch === 'function') {
-        (result as Promise<unknown>).catch((error: { code?: string; message?: string }) => {
-          if (error?.code === INSUFFICIENT_PRIVILEGE) markPrivilegeDenied(store, error.message ?? '');
+        (result as Promise<unknown>).catch((error: PgError) => {
+          noteDbError(store, error);
         });
       }
       return result;

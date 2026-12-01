@@ -4,6 +4,7 @@ import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import { paymentOrderService } from '../services/paymentOrder.service';
 import { PaymentOrderFactory } from '../services/paymentOrder.factory';
 import { parseStartOfDay } from '../utils/dateUtils';
+import { getRefundedNetByOrder, orderBalance } from '../services/paymentOrderBalance.service';
 
 export const getAllPaymentOrders = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -55,6 +56,7 @@ export const getAllPaymentOrders = async (req: Request, res: Response): Promise<
               paymentMethod: true,
               paymentType: true,
               paymentDate: true,
+              voidedAt: true,
             },
           },
           createdBy: {
@@ -70,20 +72,12 @@ export const getAllPaymentOrders = async (req: Request, res: Response): Promise<
       prisma.paymentOrder.count({ where }),
     ]);
 
-    // Calcular balance para cada orden de pago
-    const paymentOrdersWithBalance = paymentOrders.map((paymentOrder) => {
-      const totalPaid = paymentOrder.payments.reduce(
-        (sum, payment) => sum + parseFloat(payment.amountPaid.toString()),
-        0
-      );
-      const balance = parseFloat(paymentOrder.totalAmount.toString()) - totalPaid;
-
-      return {
-        ...paymentOrder,
-        totalPaid,
-        balance,
-      };
-    });
+    // Pagado y saldo pendiente de cada orden, con la cuenta única.
+    const refunded = await getRefundedNetByOrder(prisma, paymentOrders.map((po) => po.id));
+    const paymentOrdersWithBalance = paymentOrders.map((paymentOrder) => ({
+      ...paymentOrder,
+      ...orderBalance(paymentOrder.totalAmount, paymentOrder.payments, refunded.get(paymentOrder.id)),
+    }));
 
     res.json({
       data: paymentOrdersWithBalance,
@@ -105,18 +99,11 @@ export const getPaymentOrderById = async (req: Request, res: Response): Promise<
     const { id } = req.params;
 
     const paymentOrder = await paymentOrderService.getPaymentOrderById(id);
-
-    // Calcular total pagado y balance
-    const totalPaid = paymentOrder.payments?.reduce(
-      (sum, payment) => sum + parseFloat(payment.amountPaid.toString()),
-      0
-    ) || 0;
-    const balance = parseFloat(paymentOrder.totalAmount.toString()) - totalPaid;
+    const refunded = await getRefundedNetByOrder(prisma, [id]);
 
     res.json({
       ...paymentOrder,
-      totalPaid,
-      balance,
+      ...orderBalance(paymentOrder.totalAmount, paymentOrder.payments ?? [], refunded.get(id)),
     });
   } catch (error) {
     logUnexpectedError(req, error);
@@ -128,6 +115,12 @@ export const getPaymentOrderById = async (req: Request, res: Response): Promise<
   }
 };
 
+/**
+ * PUT /payment-orders/:id/status (solo admin). El estado de una orden ya no se
+ * fija a mano: sale de sus paquetes y de lo pagado. Esta ruta lo vuelve a
+ * calcular; si el estado pedido no es el que corresponde, lo dice y no cambia
+ * nada. Para cancelar una orden están /cancel y /void.
+ */
 export const updatePaymentOrderStatus = async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
@@ -137,19 +130,14 @@ export const updatePaymentOrderStatus = async (req: Request, res: Response): Pro
       throw new AppError('Estado inválido. Debe ser uno de: pending, partial, paid, cancelled', 400);
     }
 
-    const paymentOrder = await prisma.paymentOrder.update({
-      where: { id },
-      data: { status },
-      include: {
-        patient: true,
-        orders: {
-          include: {
-            service: true,
-          },
-        },
-        payments: true,
-      },
-    });
+    const paymentOrder = await paymentOrderService.updatePaymentOrderStatus(id);
+    if (paymentOrder.status !== status) {
+      throw new AppError(
+        `El estado de una orden se calcula de sus pagos: a esta le corresponde «${paymentOrder.status}». ` +
+        'Para cancelarla use cancelar o anular la orden',
+        409,
+      );
+    }
 
     res.json(paymentOrder);
   } catch (error) {
@@ -168,20 +156,12 @@ export const getPaymentOrdersByPatient = async (req: Request, res: Response): Pr
 
     const paymentOrders = await paymentOrderService.getPatientPaymentOrders(patientId);
 
-    // Calcular balance para cada orden de pago
-    const paymentOrdersWithBalance = paymentOrders.map((paymentOrder) => {
-      const totalPaid = paymentOrder.payments?.reduce(
-        (sum, payment) => sum + parseFloat(payment.amountPaid.toString()),
-        0
-      ) || 0;
-      const balance = parseFloat(paymentOrder.totalAmount.toString()) - totalPaid;
-
-      return {
-        ...paymentOrder,
-        totalPaid,
-        balance,
-      };
-    });
+    // Pagado y saldo pendiente de cada orden, con la cuenta única.
+    const refunded = await getRefundedNetByOrder(prisma, paymentOrders.map((po) => po.id));
+    const paymentOrdersWithBalance = paymentOrders.map((paymentOrder) => ({
+      ...paymentOrder,
+      ...orderBalance(paymentOrder.totalAmount, paymentOrder.payments ?? [], refunded.get(paymentOrder.id)),
+    }));
 
     res.json(paymentOrdersWithBalance);
   } catch (error) {
@@ -219,13 +199,16 @@ export const getPaymentOrderSummary = async (req: Request, res: Response): Promi
       return;
     }
 
+    // Pagado y saldo pendiente de cada orden, con la cuenta única. El saldo de
+    // una orden nunca es negativo: una orden pagada de más no le resta deuda a otra.
+    const refunded = await getRefundedNetByOrder(prisma, paymentOrders.map((po) => po.id));
+    const figures = new Map(
+      paymentOrders.map((po) => [po.id, orderBalance(po.totalAmount, po.payments, refunded.get(po.id))]),
+    );
+
     const summary = paymentOrders.reduce(
       (acc, po) => {
-        const paid = po.payments.reduce(
-          (sum, p) => sum + parseFloat(p.amountPaid.toString()),
-          0
-        );
-        const balance = parseFloat(po.totalAmount.toString()) - paid;
+        const { totalPaid: paid, balance } = figures.get(po.id)!;
 
         acc.totalBilled += parseFloat(po.totalAmount.toString());
         acc.totalPaid += paid;
@@ -248,15 +231,12 @@ export const getPaymentOrderSummary = async (req: Request, res: Response): Promi
     const pendingPaymentOrders = paymentOrders
       .filter((po) => po.status === 'pending' || po.status === 'partial')
       .map((po) => {
-        const totalPaid = po.payments.reduce(
-          (sum, p) => sum + parseFloat(p.amountPaid.toString()),
-          0
-        );
+        const { totalPaid, balance } = figures.get(po.id)!;
         return {
           id: po.id,
           totalAmount: parseFloat(po.totalAmount.toString()),
           totalPaid,
-          balance: parseFloat(po.totalAmount.toString()) - totalPaid,
+          balance,
           status: po.status,
           createdAt: po.createdAt,
           orders: po.orders.map((o) => ({
@@ -307,16 +287,8 @@ export const createPaymentOrder = async (req: Request, res: Response): Promise<v
       throw new AppError('patientId es requerido', 400);
     }
 
-    // Actualizar precios si el usuario los modificó antes de generar la orden de pago
-    if (priceOverrides && Array.isArray(priceOverrides) && priceOverrides.length > 0) {
-      await Promise.all(
-        (priceOverrides as { id: string; finalPrice: number }[]).map(override =>
-          prisma.serviceInstance.update({
-            where: { id: override.id },
-            data: { finalPrice: override.finalPrice },
-          })
-        )
-      );
+    if (priceOverrides !== undefined && !Array.isArray(priceOverrides)) {
+      throw new AppError('priceOverrides debe ser una lista', 400);
     }
 
     const paymentOrderDto = PaymentOrderFactory.createFromServiceInstanceIds(
@@ -326,7 +298,12 @@ export const createPaymentOrder = async (req: Request, res: Response): Promise<v
       dueDate ? parseStartOfDay(dueDate) : undefined
     );
 
-    const paymentOrder = await paymentOrderService.createPaymentOrder(paymentOrderDto);
+    // Los precios que el usuario cambió al generar la orden se guardan en la
+    // misma transacción que la orden, con sus candados (setNegotiatedPrice).
+    const paymentOrder = await paymentOrderService.createPaymentOrder({
+      ...paymentOrderDto,
+      priceOverrides: (priceOverrides ?? []) as { id: string; finalPrice: unknown }[],
+    });
 
     res.status(201).json(paymentOrder);
   } catch (error) {
@@ -413,9 +390,15 @@ export const autoUpdatePaymentOrderStatus = async (req: Request, res: Response):
   try {
     const { id } = req.params;
 
-    const paymentOrder = await paymentOrderService.updatePaymentOrderStatus(id);
+    const paymentOrder = await paymentOrderService.getPaymentOrderById(
+      (await paymentOrderService.updatePaymentOrderStatus(id)).id,
+    );
+    const refunded = await getRefundedNetByOrder(prisma, [id]);
 
-    res.json(paymentOrder);
+    res.json({
+      ...paymentOrder,
+      ...orderBalance(paymentOrder.totalAmount, paymentOrder.payments ?? [], refunded.get(id)),
+    });
   } catch (error) {
     logUnexpectedError(req, error);
     if (error instanceof AppError) {

@@ -12,6 +12,7 @@ import {
   autoUpdatePaymentOrderStatus,
 } from '../controllers/paymentOrders.controller';
 import { authenticate, authorize } from '../middlewares/auth';
+import { ROLES } from '../constants/roles';
 
 const router = Router();
 
@@ -36,16 +37,17 @@ router.get('/patient/:patientId/summary', getPaymentOrderSummary);
 // GET /api/payment-orders/:id - Obtener una orden de pago por ID
 router.get('/:id', getPaymentOrderById);
 
-// PUT /api/payment-orders/:id/status - Actualizar status de orden de pago manualmente
-router.put('/:id/status', updatePaymentOrderStatus);
+// PUT /api/payment-orders/:id/status - Recalcular el estado de la orden (solo admin).
+// El estado ya no se fija a mano: sale de sus paquetes y de lo pagado.
+router.put('/:id/status', authorize(ROLES.ADMIN), updatePaymentOrderStatus);
 
 // POST /api/payment-orders/:id/auto-update-status - Actualizar status automáticamente según pagos
 router.post('/:id/auto-update-status', autoUpdatePaymentOrderStatus);
 
-// POST /api/payment-orders/:id/cancel - Cancelar una orden de pago
-router.post('/:id/cancel', cancelPaymentOrder);
+// POST /api/payment-orders/:id/cancel - Cancelar una orden de pago sin pagos (solo admin)
+router.post('/:id/cancel', authorize(ROLES.ADMIN), cancelPaymentOrder);
 
 // POST /api/payment-orders/:id/void - Anular una orden de pago con pagos asociados (solo admin)
-router.post('/:id/void', authorize('admin'), voidPaymentOrder);
+router.post('/:id/void', authorize(ROLES.ADMIN), voidPaymentOrder);
 
 export default router;
