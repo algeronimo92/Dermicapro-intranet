@@ -143,6 +143,18 @@ export async function lockPaymentOrder(tx: Prisma.TransactionClient, paymentOrde
   };
 }
 
+/**
+ * Lo que falta pagar de una orden ya bloqueada, con el mismo total que usa el
+ * recálculo (la suma de sus paquetes, no el total guardado, que en órdenes
+ * viejas puede estar desfasado). Nunca negativo.
+ */
+export async function getOrderDebt(tx: Prisma.TransactionClient, order: LockedPaymentOrder): Promise<Decimal> {
+  const packages = await tx.serviceInstance.findMany({ where: { paymentOrderId: order.id }, select: { finalPrice: true } });
+  const total = packages.length > 0 ? packages.reduce((sum, p) => sum.plus(p.finalPrice), ZERO) : order.totalAmount;
+  const paidNet = await getOrderPaidNet(tx, order.id);
+  return Prisma.Decimal.max(total.minus(paidNet), ZERO);
+}
+
 export interface RecalculatedPaymentOrder {
   id: string;
   totalAmount: Decimal;
