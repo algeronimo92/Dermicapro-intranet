@@ -261,7 +261,8 @@ export function assertCanRemove(schedules: ReadonlyMap<string, PackageSchedule>,
     if (before > 0 && after === 0 && (started || schedule.paymentOrderId)) {
       throw new AppError(
         `No se puede quitar «${schedule.label}» de la cita: ya tiene orden de pago, comisión o sesiones realizadas. ` +
-          'Para mover la sesión de día cambie la fecha de la cita; si el paciente ya no la hará, cancele la cita',
+          'Para mover la sesión de día cambie la fecha de la cita; para pasar a otro paquete use «Cambiar paquete» en la cita; ' +
+          'si el paciente ya no la hará, cancele la cita',
         409,
       );
     }

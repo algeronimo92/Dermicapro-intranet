@@ -33,7 +33,7 @@ type Decimal = Prisma.Decimal;
 type Db = Prisma.TransactionClient;
 
 const ZERO = new Prisma.Decimal(0);
-const money = (value: Decimal): number => value.toDecimalPlaces(2).toNumber();
+export const money = (value: Decimal): number => value.toDecimalPlaces(2).toNumber();
 
 // ---------------------------------------------------------------------------
 // Motivos
@@ -54,8 +54,8 @@ const NOTE_MAX_LENGTH = 500;
 
 const ALREADY_CONCLUDED = 'Este tratamiento ya fue concluido. Si fue un error, administración puede deshacerlo.';
 const IN_PROGRESS_BLOCKER = 'Hay una cita en atención con este tratamiento. Termínela antes de concluir.';
-const CHANGED_WHILE_SAVING = 'El tratamiento cambió mientras se guardaba. Vuelva a abrir el resumen';
-const AMOUNTS_CHANGED = 'Los montos cambiaron, revise el resumen.';
+export const CHANGED_WHILE_SAVING = 'El tratamiento cambió mientras se guardaba. Vuelva a abrir el resumen';
+export const AMOUNTS_CHANGED = 'Los montos cambiaron, revise el resumen.';
 const BALANCE_ALREADY_USED = 'El saldo devuelto ya se usó; no se puede deshacer.';
 
 // ---------------------------------------------------------------------------
@@ -172,14 +172,14 @@ export function calculateConclusion(input: ConclusionInput): ConclusionFigures {
 // Lo que llega en la petición
 // ---------------------------------------------------------------------------
 
-function parseClientRequestId(value: unknown): string {
+export function parseClientRequestId(value: unknown): string {
   if (typeof value !== 'string' || value.length < 8 || value.length > 64 || !/^[\w-]+$/.test(value)) {
     throw new AppError('El identificador de la operación no es válido: recargue la página e inténtelo de nuevo', 400);
   }
   return value;
 }
 
-function parseNote(value: unknown): string | null {
+export function parseNote(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'string') throw new AppError('Nota inválida', 400);
   const note = value.trim();
@@ -187,7 +187,7 @@ function parseNote(value: unknown): string | null {
   return note === '' ? null : note;
 }
 
-function parseExpectedAmount(value: unknown): Decimal {
+export function parseExpectedAmount(value: unknown): Decimal {
   let amount: Decimal;
   try {
     amount = new Prisma.Decimal(typeof value === 'number' || typeof value === 'string' ? value : NaN);
@@ -246,7 +246,7 @@ function concludeReasonText(reason: ConcludeReason, note: string | null): string
 // Estado del paquete y resumen
 // ---------------------------------------------------------------------------
 
-interface PackageSession {
+export interface PackageSession {
   id: string;
   sessionNumber: number | null;
   appointmentId: string;
@@ -254,9 +254,10 @@ interface PackageSession {
   scheduledDate: Date;
 }
 
-interface PackageState {
+export interface PackageState {
   id: string;
   patientId: string;
+  serviceId: string;
   serviceName: string;
   packageLabel: string | null;
   servicePackageId: string;
@@ -275,11 +276,11 @@ interface PackageState {
 }
 
 /** Todo lo que hace falta para calcular, leído de una vez. */
-async function loadPackageState(db: Db, serviceInstanceId: string): Promise<PackageState> {
+export async function loadPackageState(db: Db, serviceInstanceId: string): Promise<PackageState> {
   const instance = await db.serviceInstance.findUnique({
     where: { id: serviceInstanceId },
     select: {
-      id: true, patientId: true, servicePackageId: true, totalSessions: true,
+      id: true, patientId: true, serviceId: true, servicePackageId: true, totalSessions: true,
       originalPrice: true, finalPrice: true, discount: true,
       unitSessionPrice: true, unitSessionPriceSource: true,
       concludedAt: true, concludeReason: true, paymentOrderId: true,
@@ -323,6 +324,7 @@ async function loadPackageState(db: Db, serviceInstanceId: string): Promise<Pack
   return {
     id: instance.id,
     patientId: instance.patientId,
+    serviceId: instance.serviceId,
     serviceName: instance.service.name,
     packageLabel: instance.servicePackage.label,
     servicePackageId: instance.servicePackageId,
@@ -358,7 +360,7 @@ const removableOf = (state: PackageState): PackageSession[] =>
  * Citas reservadas que se quedan sin ningún tratamiento al dar de baja estas
  * sesiones: pasan a canceladas. Las «no asistió» conservan su estado.
  */
-async function appointmentsLeftEmpty(db: Db, removed: readonly PackageSession[]): Promise<Set<string>> {
+export async function appointmentsLeftEmpty(db: Db, removed: readonly PackageSession[]): Promise<Set<string>> {
   const reserved = removed.filter((s) => s.status === 'reserved');
   const result = new Set<string>();
   if (reserved.length === 0) return result;
@@ -496,7 +498,7 @@ export async function previewConclusion(serviceInstanceId: string): Promise<Conc
 // Reintentos
 // ---------------------------------------------------------------------------
 
-type AdjustmentKind = 'early_conclusion' | 'conclusion_reversal';
+export type AdjustmentKind = 'early_conclusion' | 'conclusion_reversal' | 'package_change';
 
 export interface AdjustmentResult {
   /** null sólo al deshacer una conclusión anterior a este historial (no movió dinero). */
@@ -512,14 +514,14 @@ export interface AdjustmentResult {
   replayed: boolean;
 }
 
-const RESULT_FIELDS = {
-  id: true, serviceInstanceId: true, kind: true,
+export const RESULT_FIELDS = {
+  id: true, serviceInstanceId: true, kind: true, servicePackageIdAfter: true,
   balanceDelta: true, balanceAfter: true, finalPriceBefore: true, finalPriceAfter: true,
 } satisfies Prisma.ServiceInstanceAdjustmentSelect;
 
 type StoredAdjustment = Prisma.ServiceInstanceAdjustmentGetPayload<{ select: typeof RESULT_FIELDS }>;
 
-function toResult(adjustment: StoredAdjustment, replayed: boolean): AdjustmentResult {
+export function toResult(adjustment: StoredAdjustment, replayed: boolean): AdjustmentResult {
   return {
     adjustmentId: adjustment.id,
     serviceInstanceId: adjustment.serviceInstanceId,
@@ -543,13 +545,17 @@ async function findReplay(
   clientRequestId: string,
   serviceInstanceId: string,
   kind: AdjustmentKind,
+  servicePackageIdAfter?: string,
 ): Promise<AdjustmentResult | null> {
   const existing = await prisma.serviceInstanceAdjustment.findUnique({
     where: { createdById_clientRequestId: { createdById: userId, clientRequestId } },
     select: RESULT_FIELDS,
   });
   if (!existing) return null;
-  if (existing.serviceInstanceId !== serviceInstanceId || existing.kind !== kind) {
+  if (
+    existing.serviceInstanceId !== serviceInstanceId || existing.kind !== kind
+    || (servicePackageIdAfter !== undefined && existing.servicePackageIdAfter !== servicePackageIdAfter)
+  ) {
     throw new AppError('Esta operación ya se registró con otros datos: recargue la página', 409);
   }
   return toResult(existing, true);
@@ -567,20 +573,22 @@ function isClientRequestConflict(error: unknown): boolean {
  * ya se guardó; después, por si otro envío idéntico se guardó a la vez (el
  * choque se captura fuera de la transacción, que ya se deshizo).
  */
-async function withReplay(
+export async function withReplay(
   userId: string,
   clientRequestId: string,
   serviceInstanceId: string,
   kind: AdjustmentKind,
   run: () => Promise<AdjustmentResult>,
+  /** En un cambio de paquete: el paquete nuevo también tiene que coincidir. */
+  servicePackageIdAfter?: string,
 ): Promise<AdjustmentResult> {
-  const replayed = await findReplay(userId, clientRequestId, serviceInstanceId, kind);
+  const replayed = await findReplay(userId, clientRequestId, serviceInstanceId, kind, servicePackageIdAfter);
   if (replayed) return replayed;
   try {
     return await run();
   } catch (error) {
     if (!isClientRequestConflict(error)) throw error;
-    const saved = await findReplay(userId, clientRequestId, serviceInstanceId, kind);
+    const saved = await findReplay(userId, clientRequestId, serviceInstanceId, kind, servicePackageIdAfter);
     if (saved) return saved;
     throw error;
   }

@@ -95,7 +95,7 @@ export interface ReversalSummary {
 export interface AdjustmentResult {
   adjustmentId: string | null;
   serviceInstanceId: string;
-  kind: 'early_conclusion' | 'conclusion_reversal';
+  kind: 'early_conclusion' | 'conclusion_reversal' | 'package_change';
   /** Con signo: lo que sumó (concluir) o restó (deshacer) al saldo a favor. */
   balanceDelta: number;
   balanceAfter: number;
@@ -107,6 +107,60 @@ export interface AdjustmentResult {
 export interface ConcludeDto {
   reason: ConcludeReason;
   note?: string;
+  clientRequestId: string;
+  /** El monto a saldo que mostró la vista previa: si ya no coincide, no se guarda. */
+  expectedCreditAmount: number;
+}
+
+/** Un paquete del catálogo, lo justo para elegirlo. */
+export interface PackageOption {
+  id: string;
+  label: string | null;
+  sessions: number;
+  price: number;
+}
+
+export interface ChangeOptions {
+  serviceInstanceId: string;
+  serviceName: string;
+  current: PackageOption;
+  /** Los demás paquetes activos del mismo servicio. */
+  options: PackageOption[];
+  /** Lo que impide cambiar ahora mismo (vacío = se puede). */
+  blockers: string[];
+}
+
+export interface ChangeSummary {
+  serviceInstanceId: string;
+  patientId: string;
+  serviceName: string;
+  from: PackageOption;
+  to: PackageOption;
+  /** El paquete anterior tenía un precio pactado a mano: no se arrastra al nuevo. */
+  negotiatedPriceDropped: boolean;
+  paymentOrder: {
+    id: string;
+    totalBefore: number;
+    totalAfter: number;
+    statusBefore: string;
+    statusAfter: string;
+    paidNet: number;
+    debtBefore: number;
+    debtAfter: number;
+  } | null;
+  creditAmount: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  keptSessions: { appointmentId: string; scheduledDate: string; sessionNumberBefore: number | null; sessionNumberAfter: number }[];
+  removedSessions: ConclusionSummary['removedSessions'];
+  blockers: string[];
+}
+
+export interface ChangePackageDto {
+  /** La cita desde la que se pide: su sesión se conserva pase lo que pase. */
+  appointmentId: string;
+  newServicePackageId: string;
+  reason?: string;
   clientRequestId: string;
   /** El monto a saldo que mostró la vista previa: si ya no coincide, no se guarda. */
   expectedCreditAmount: number;
@@ -130,6 +184,25 @@ export const serviceInstancesService = {
 
   async revertConclusion(serviceInstanceId: string, data: { reason: string; clientRequestId: string }): Promise<AdjustmentResult> {
     const response = await api.post<AdjustmentResult>(`/service-instances/${serviceInstanceId}/conclude/revert`, data);
+    return response.data;
+  },
+
+  async getChangeOptions(serviceInstanceId: string, appointmentId: string): Promise<ChangeOptions> {
+    const response = await api.get<ChangeOptions>(`/service-instances/${serviceInstanceId}/change-package/options`, {
+      params: { appointmentId },
+    });
+    return response.data;
+  },
+
+  async previewPackageChange(serviceInstanceId: string, appointmentId: string, newServicePackageId: string): Promise<ChangeSummary> {
+    const response = await api.post<ChangeSummary>(`/service-instances/${serviceInstanceId}/change-package/preview`, {
+      appointmentId, newServicePackageId,
+    });
+    return response.data;
+  },
+
+  async changePackage(serviceInstanceId: string, data: ChangePackageDto): Promise<AdjustmentResult> {
+    const response = await api.post<AdjustmentResult>(`/service-instances/${serviceInstanceId}/change-package`, data);
     return response.data;
   },
 };

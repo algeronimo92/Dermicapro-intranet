@@ -20,6 +20,8 @@ export interface StatePermissions {
   canUploadReceipt: Role[];
   canMarkAttended: Role[];
   canManageAttendees: Role[];
+  /** Cambiar el paquete de un tratamiento antes de su primera sesión (botón en la cita). */
+  canChangePackage: Role[];
 }
 
 export interface StateVisibility {
@@ -92,6 +94,7 @@ const STATES_CONFIG: Record<AppointmentStatus, AppointmentStateConfig> = {
       canUploadReceipt: [Role.admin, Role.sales],
       canMarkAttended: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
       canManageAttendees: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
+      canChangePackage: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
     },
     visibility: {
       showWorkflowGuide: true,
@@ -141,6 +144,7 @@ const STATES_CONFIG: Record<AppointmentStatus, AppointmentStateConfig> = {
       canUploadReceipt: [Role.admin, Role.sales],
       canMarkAttended: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
       canManageAttendees: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
+      canChangePackage: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
     },
     visibility: {
       showWorkflowGuide: true,
@@ -190,6 +194,7 @@ const STATES_CONFIG: Record<AppointmentStatus, AppointmentStateConfig> = {
       canUploadReceipt: [Role.admin, Role.sales],
       canMarkAttended: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
       canManageAttendees: [Role.admin, Role.sales],
+      canChangePackage: [],
     },
     visibility: {
       showWorkflowGuide: false, // Workflow completado
@@ -239,6 +244,7 @@ const STATES_CONFIG: Record<AppointmentStatus, AppointmentStateConfig> = {
       canUploadReceipt: [],
       canMarkAttended: [],
       canManageAttendees: [],
+      canChangePackage: [],
     },
     visibility: {
       showWorkflowGuide: false,
@@ -288,6 +294,7 @@ const STATES_CONFIG: Record<AppointmentStatus, AppointmentStateConfig> = {
       canUploadReceipt: [],
       canMarkAttended: [],
       canManageAttendees: [],
+      canChangePackage: [],
     },
     visibility: {
       showWorkflowGuide: false,

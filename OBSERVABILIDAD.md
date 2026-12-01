@@ -346,11 +346,15 @@ emite `event="package_concluded"` con el paquete, su orden de pago, las
 sesiones realizadas, el precio de antes y de después, lo acreditado al saldo a
 favor (`credited`) y cuántas sesiones y citas se dieron de baja. Deshacerlo
 (sólo administración) emite `event="package_conclusion_reverted"` con lo
-descontado del saldo (`debited`) y el motivo. Lo mismo queda, con más detalle,
-en la tabla `service_instance_adjustments`.
+descontado del saldo (`debited`) y el motivo. Cambiar el
+paquete antes de la primera sesión
+([packageChange.service.ts](backend/src/services/packageChange.service.ts))
+emite `event="package_changed"` con el paquete de antes y el de después, los
+precios, lo acreditado y las sesiones y citas dadas de baja. Lo mismo queda,
+con más detalle, en la tabla `service_instance_adjustments`.
 
 ```logql
-{container=~"dermicapro-backend.*"} |~ "package_concluded|package_conclusion_reverted" | json
+{container=~"dermicapro-backend.*"} |~ "package_concluded|package_conclusion_reverted|package_changed" | json
 ```
 
 ### Retiros de saldo a favor
