@@ -202,7 +202,7 @@ export async function recalculatePaymentOrder(
   }
   if (!totalAmount.equals(order.totalAmount)) {
     // Rastro de cada orden cuyo total cambia: por un precio pactado o porque el
-    // total guardado ya no coincidía con sus paquetes (ver OBSERVABILIDAD.md).
+    // total guardado ya no coincidía con sus paquetes (ver docs/operacion/OBSERVABILIDAD.md).
     console.log(JSON.stringify({
       event: 'payment_order_recalculated',
       payment_order_id: paymentOrderId,

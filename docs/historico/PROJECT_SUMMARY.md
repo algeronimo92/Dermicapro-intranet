@@ -313,7 +313,7 @@ POST   /api/sessions/:id/upload-photos                      # Upload before/afte
 ### Low Priority
 - [ ] Mobile app
 - [ ] Payment gateway integration
-- [x] Inventory (stock control only: purchases, supplier returns, daily counts, alerts; see [GUIA_INVENTARIO.md](GUIA_INVENTARIO.md))
+- [x] Inventory (stock control only: purchases, supplier returns, daily counts, alerts; see [GUIA_INVENTARIO.md](../guias/GUIA_INVENTARIO.md))
 - [ ] Product sales from inventory
 - [ ] Customer reviews
 - [ ] Multi-location support

@@ -12,7 +12,7 @@ Sistema completo de gestión para DermicaPro, centro de estética avanzada en Tr
 - **Roles y Permisos**: Admin, Enfermera y Ventas con permisos específicos
 - **Dashboard Analítico**: Estadísticas y reportes para administradores
 - **Facturas**: Registro de las facturas de compra que recibe la clínica, con adjunto y lectura opcional con IA (Google Gemini)
-- **Inventario**: Control de stock de productos de venta e insumos de clínica: compras, devoluciones al proveedor, conteo diario, alertas de stock y lista de compras. Sólo controla stock (todavía no hay venta de productos). Guía para el personal: [GUIA_INVENTARIO.md](GUIA_INVENTARIO.md); reglas: [REGLAS_DE_NEGOCIO.md](REGLAS_DE_NEGOCIO.md#inventario)
+- **Inventario**: Control de stock de productos de venta e insumos de clínica: compras, devoluciones al proveedor, conteo diario, alertas de stock y lista de compras. Sólo controla stock (todavía no hay venta de productos). Guía para el personal: [GUIA_INVENTARIO.md](docs/guias/GUIA_INVENTARIO.md); reglas: [REGLAS_DE_NEGOCIO.md](docs/negocio/REGLAS_DE_NEGOCIO.md#inventario)
 
 ## Tecnologías Utilizadas
 
@@ -48,16 +48,24 @@ dermicapro/
 │   │   └── utils/          # Helper functions
 │   └── package.json
 │
-└── frontend/               # React SPA
-    ├── src/
-    │   ├── components/     # Reusable components
-    │   ├── contexts/       # React contexts
-    │   ├── pages/          # Page components
-    │   ├── services/       # API calls
-    │   ├── types/          # TypeScript types
-    │   └── utils/          # Helper functions
-    └── package.json
+├── frontend/               # React SPA
+│   ├── src/
+│   │   ├── components/     # Reusable components
+│   │   ├── contexts/       # React contexts
+│   │   ├── pages/          # Page components
+│   │   ├── services/       # API calls
+│   │   ├── types/          # TypeScript types
+│   │   └── utils/          # Helper functions
+│   └── package.json
+│
+├── docs/                   # Documentación (índice en docs/README.md)
+├── observability/          # Prometheus, Grafana, Loki y alertas
+├── scripts/                # Scripts de operación
+└── traefik/                # Proxy de producción
 ```
+
+Toda la documentación (reglas de negocio, guías para el personal, despliegue,
+observabilidad) está en [docs/](docs/README.md).
 
 ## Guía de Instalación
 
@@ -82,7 +90,7 @@ docker compose exec backend npx prisma migrate deploy
 - Backend: http://localhost:5000
 - PostgreSQL: localhost:5432
 
-**Documentación completa:** Ver [DOCKER-README.md](DOCKER-README.md)
+**Documentación completa:** Ver [DOCKER-README.md](docs/operacion/DOCKER-README.md)
 
 ### Opción 2: Instalación Local
 
@@ -267,7 +275,7 @@ VITE_API_URL="http://localhost:3000/api"
 - [ ] Recordatorios automáticos de citas
 - [ ] Reportes exportables (PDF/Excel)
 - [ ] Dashboard con gráficos interactivos
-- [x] Sistema de inventario (control de stock; ver [GUIA_INVENTARIO.md](GUIA_INVENTARIO.md))
+- [x] Sistema de inventario (control de stock; ver [GUIA_INVENTARIO.md](docs/guias/GUIA_INVENTARIO.md))
 - [ ] Venta de productos desde el inventario (hoy el inventario sólo controla stock)
 - [ ] Integración con pasarelas de pago
 - [ ] App móvil para pacientes
