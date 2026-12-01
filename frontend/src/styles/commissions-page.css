@@ -362,3 +362,30 @@
 }
 .commission-modal__facts dt { color: var(--color-text-tertiary); font-size: var(--font-size-sm); }
 .commission-modal__facts dd { margin: 0; color: var(--color-text-primary); font-weight: var(--font-weight-semibold); }
+
+/* Celular: la casilla y el vendedor quedan fijos al deslizar la tabla */
+@media (max-width: 768px) {
+  .commissions-table th:first-child,
+  .commissions-table td:first-child { box-sizing: border-box; width: 44px; min-width: 44px; padding-inline: 12px; }
+  .commissions-table th:nth-child(-n + 2),
+  .commissions-table td:nth-child(-n + 2) {
+    position: sticky;
+    z-index: 1;
+    background: var(--color-bg-primary);
+  }
+  .commissions-table thead th:nth-child(-n + 2) { background: var(--color-bg-tertiary); }
+  .commissions-table tbody tr:hover td:nth-child(-n + 2) { background: var(--color-bg-hover); }
+  .commissions-table th:first-child, .commissions-table td:first-child { left: 0; }
+  .commissions-table th:nth-child(2), .commissions-table td:nth-child(2) {
+    left: 44px;
+    box-shadow: inset -1px 0 0 var(--color-border-secondary);
+  }
+}
+
+/* dashboard-widgets.css usa .commissions-table para un div del panel de
+   ventas y en celular le pone display:block con scroll propio. En esta
+   página la tabla sigue siendo tabla: el que desplaza es .table-container
+   (si no, las columnas fijas no tienen contra qué quedarse fijas). */
+@media (max-width: 768px) {
+  .commissions-page .commissions-table { display: table; overflow: visible; }
+}

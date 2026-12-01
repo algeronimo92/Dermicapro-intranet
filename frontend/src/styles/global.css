@@ -730,3 +730,15 @@
     padding: var(--spacing-lg);
   }
 }
+
+/* Tablas anchas en pantallas chicas: al deslizar de lado, la columna que
+   identifica la fila (.sticky-col) se queda fija. Toma el fondo de su fila. */
+@media (max-width: 768px) {
+  .sticky-col {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: inherit;
+    box-shadow: inset -1px 0 0 var(--color-border-secondary);
+  }
+}
