@@ -12,9 +12,14 @@ Se ha implementado un módulo completo y profesional para gestionar las comision
 - Notas descriptivas por servicio
 
 ### 2. **Generación Automática**
-- Las comisiones se crean automáticamente al reservar/vender un servicio
-- Se calcula sobre el precio final del paquete vendido (después de descuentos)
-- Una comisión por cada paquete/orden vendido
+- **Una comisión por paquete vendido.** Nace al atender la **primera sesión** del
+  paquete (no al reservar ni al vender); las sesiones siguientes no generan nada
+- Es de **quien vendió el paquete** (quien lo creó en el sistema)
+- Se calcula sobre el precio final del paquete ese día (después de descuentos)
+- **Es una foto:** concluir el tratamiento antes de terminar, la devolución a
+  saldo o un retiro de saldo no la cambian. No hay comisiones negativas
+- Si el paquete se cambia por otro **antes** de la primera sesión, la comisión
+  todavía no existe y nacerá sobre el paquete nuevo
 
 ### 3. **Flujo de Estados**
 ```
@@ -27,7 +32,9 @@ REJECTED  CANCELLED
 - **Approved**: Aprobada, lista para pagar
 - **Paid**: Pagada al vendedor
 - **Rejected**: Rechazada por el administrador (con motivo)
-- **Cancelled**: Cancelada (ej: si se cancela la cita)
+- **Cancelled**: Cancelada. La cancela el sistema si se deshace la atención de la
+  cita que la generó y todavía estaba pendiente (vuelve a nacer en la siguiente
+  sesión atendida); una aprobada o pagada impide deshacer esa atención
 
 ### 4. **Gestión Completa**
 - Vista filtrable de todas las comisiones
@@ -200,14 +207,26 @@ POST   /api/commissions/batch/pay          // Pagar varias
 
 ### 1. Creación Automática
 ```
-Vendedor crea cita con servicio
+Se atiende la primera sesión de un paquete vendido
   ↓
-Sistema calcula comisión basada en:
-  - Precio final del paquete
-  - Tasa de comisión del servicio (o 10% por defecto)
-  ↓
-Se crea Commission con status: PENDING
+¿El paquete ya tiene una comisión?
+  ├── SÍ: no se crea otra (sesiones 2, 3…)
+  └── NO: el sistema calcula la comisión con:
+        - Precio final del paquete
+        - Tasa del paquete en el catálogo (o la del servicio)
+        ↓
+      Se crea Commission con status: PENDING,
+      a nombre de quien vendió el paquete
 ```
+
+| Momento | Qué pasa con la comisión |
+|---|---|
+| Cambio de paquete antes de la 1.ª sesión | Aún no existe: nacerá sobre el paquete nuevo |
+| Sesiones 2, 3… | No crean otra |
+| Concluir el tratamiento, con o sin devolución | Sin cambios |
+| Deshacer una conclusión | Sin cambios |
+| Retiro de saldo | Sin cambios |
+| Se deshace la atención que la generó | Pendiente → cancelada por el sistema; renace en la siguiente sesión atendida. Aprobada o pagada → no se puede deshacer la atención |
 
 ### 2. Aprobación
 ```

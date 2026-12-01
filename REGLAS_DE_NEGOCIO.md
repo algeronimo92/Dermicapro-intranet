@@ -2,7 +2,7 @@
 
 ## Documento de Reglas de Negocio Completas
 
-**Última actualización:** 3 de diciembre de 2025
+**Última actualización:** 1 de diciembre de 2026 (secciones 9, Inventario y Tratamientos; el resto es de diciembre de 2025 y puede usar nombres antiguos)
 **Autor:** Análisis exhaustivo del código base
 **Fuentes:** Backend controllers, Schema Prisma, Rutas, Middleware
 
@@ -27,6 +27,7 @@
 15. [Análisis de Inconsistencias y Áreas de Mejora](#15-análisis-de-inconsistencias-y-áreas-de-mejora)
 16. [Resumen Ejecutivo](#16-resumen-ejecutivo)
 17. [Inventario](#inventario)
+18. [Tratamientos: cambio de paquete, conclusión con devolución y retiro de saldo](#tratamientos-cambio-de-paquete-conclusión-con-devolución-y-retiro-de-saldo)
 
 ---
 
@@ -686,59 +687,52 @@ model PatientRecord {
 
 ## 9. Gestión de Comisiones (Commissions)
 
-### 9.1 Modelo de Commission
+> Sección reescrita el 1 de diciembre de 2026. El detalle de pantallas y
+> endpoints está en `MODULO_COMISIONES.md`; el modelo, en
+> `backend/prisma/schema.prisma` (`Commission`).
 
-**Fuente:** `backend/prisma/schema.prisma` líneas 222-237
+### 9.1 Una comisión por paquete vendido
 
-```prisma
-model Commission {
-  id               String           @id @default(uuid())
-  salesPersonId    String           @map("sales_person_id")
-  appointmentId    String           @map("appointment_id")
-  commissionRate   Decimal          @map("commission_rate") @db.Decimal(5, 4)
-  commissionAmount Decimal          @map("commission_amount") @db.Decimal(10, 2)
-  status           CommissionStatus @default(pending)
-  paidAt           DateTime?        @map("paid_at")
-  createdAt        DateTime         @default(now()) @map("created_at")
+- Cada paquete vendido genera **una sola comisión**. Nace cuando se atiende la
+  **primera sesión** del paquete, no al reservar ni al vender, y las sesiones
+  siguientes no generan nada. (Antes un x3 atendido en tres citas generaba
+  tres.)
+- Es de **quien vendió el paquete** (quien lo creó en el sistema), no de quien
+  agendó o atendió la cita.
+- Base: el precio final del paquete ese día. Tasa: la del paquete en el
+  catálogo o, si no tiene, la del servicio.
+- Fuente: `ensurePackageCommission` en `backend/src/services/commission.service.ts`.
+  El índice único parcial `commissions_one_live_per_instance` impide que haya
+  dos vivas del mismo paquete.
 
-  // Relations
-  salesPerson User        @relation(fields: [salesPersonId], references: [id])
-  appointment Appointment @relation(fields: [appointmentId], references: [id])
-}
-```
+### 9.2 La comisión es una foto
 
-### 9.2 Estados de Comisión
+- Una vez creada (base, tasa, monto, vendedor), **nada la cambia**: ni concluir
+  el tratamiento antes de terminar, ni la devolución a saldo, ni un retiro de
+  saldo. No existen comisiones negativas.
+- Por eso, tras la primera sesión, el precio del paquete ya no se puede editar
+  ni el paquete se puede cambiar por otro.
+- Antes de la primera sesión la comisión todavía no existe: si el paquete se
+  cambia por otro (§18.1), nacerá sobre el paquete nuevo.
 
-**Fuente:** `backend/prisma/schema.prisma` líneas 40-44
+### 9.3 Estados
 
-```prisma
-enum CommissionStatus {
-  pending
-  paid
-  cancelled
-}
-```
+`pending` → `approved` → `paid`, más `rejected` (la rechaza administración, con
+motivo) y `cancelled`.
 
-### 9.3 Creación Automática de Comisión
+- Aprobar, rechazar y pagar: sólo administración. Ventas ve las suyas.
+- Si se **deshace la atención** de la cita que generó la comisión: una
+  `pending` la cancela el sistema (`system_cancel_reason = 'appointment_reverted'`)
+  y vuelve a nacer en la siguiente sesión atendida; una `approved` o `paid`
+  impide deshacer la atención.
+- Las duplicadas por sesión que existían antes del cambio se cancelaron
+  (`system_cancel_reason = 'duplicate_per_session'`) si no estaban pagadas; las
+  ya pagadas se dejaron como estaban.
 
-**Fuente:** `backend/src/controllers/appointments.controller.ts` líneas 283-294
+### 9.4 Totales
 
-**Reglas:**
-- Se crea AUTOMÁTICAMENTE cuando se crea una cita con `reservationAmount` > 0
-- Tasa de comisión fija: **10% (0.1)**
-- La comisión se asigna al usuario que crea la cita (`createdById`)
-- Estado inicial: `pending`
-- Cálculo: `commissionAmount = reservationAmount * 0.1`
-
-### 9.4 Cálculo de Estadísticas de Comisiones
-
-**Fuente:** `backend/src/controllers/users.controller.ts` líneas 320-340
-
-**Reglas:**
-- Para usuarios con rol `sales` se calculan:
-  - **totalCommissions**: Suma de todas las comisiones (sin importar estado)
-  - **paidCommissions**: Suma solo de comisiones con status `paid`
-  - **commissionCount**: Cantidad total de comisiones
+- Los totales de un vendedor suman sólo comisiones `pending`, `approved` y
+  `paid` (`EARNED_COMMISSION_STATUSES`). Las rechazadas y canceladas no cuentan.
 
 ---
 
@@ -1555,6 +1549,108 @@ dueña, `backend/src/services/inventory/`, `backend/src/constants/modules.ts` y
 - **Hay más unidades en el estante y no llegó mercadería** (por ejemplo, un
   conteo anterior se hizo de menos): hoy no se puede registrar el conteo con esa
   fila y no hay procedimiento acordado. Lo define la dueña.
+
+---
+
+## Tratamientos: cambio de paquete, conclusión con devolución y retiro de saldo
+
+> Añadido el 1 de diciembre de 2026. Decisiones de la dueña. Código:
+> `backend/src/services/packageChange.service.ts`,
+> `packageAdjustment.service.ts` y `balanceWithdrawal.service.ts`.
+
+### Principios
+
+- **El monto lo calcula el sistema; nadie lo escribe.** Cada pantalla muestra
+  un resumen en soles antes de confirmar y, si algo cambió entre el resumen y
+  la confirmación, no se guarda nada.
+- **Nunca se devuelve dinero directamente.** Siempre son dos pasos y dos
+  registros: primero el dinero pasa a **saldo a favor** del paciente, y después,
+  si se le entrega, se registra un **retiro de saldo**.
+- **No se acredita saldo mientras la misma orden de pago tenga deuda.** Lo
+  pagado se mira sobre la orden completa: si la orden cubre otro tratamiento,
+  lo pagado lo cubre primero.
+- Todo queda en el historial (`service_instance_adjustments`,
+  `balance_withdrawals`), que sólo se inserta: deshacer o anular es otro
+  registro.
+
+### Antes de la primera sesión: cambiar paquete
+
+- Desde el detalle de la cita (reservada o en atención), botón «Cambiar
+  paquete» en cada tratamiento. Lo usan administración, ventas, personal médico
+  y asistentes.
+- Se cambia por **otro paquete activo del mismo servicio** (x3 → x1, o al
+  revés).
+- El paquete nuevo entra **a su precio de catálogo**. Una rebaja pactada a mano
+  en el paquete anterior no se arrastra.
+- Se conserva la sesión de la cita desde la que se pide. Si el paquete nuevo
+  tiene menos sesiones, se quedan las más próximas, renumeradas desde la 1; las
+  demás se dan de baja y su cita reservada se cancela. Una cita «no asistió»
+  pierde su sesión pero sigue contando como inasistencia.
+- La orden de pago se recalcula. Lo pagado por encima del nuevo total pasa a
+  saldo a favor; si el paquete nuevo es más caro, sólo sube la deuda.
+- Sólo es posible mientras el paquete no tenga ninguna sesión realizada ni
+  comisión, y no haya otra cita en atención con él.
+
+### Después de la primera sesión: concluir el tratamiento
+
+- No existe «pasar a un paquete más chico» una vez empezado: el paciente sigue
+  con su paquete y, cuando decide parar, el tratamiento se **concluye** desde su
+  ficha (o se **cancela**, si no se hizo ninguna sesión).
+- Las sesiones realizadas se cobran al **precio de sesión suelta** (sin el
+  descuento del paquete). Ese precio es el del catálogo el día de la venta
+  («Precio por sesión sin descuento»).
+
+  ```
+  valor consumido = sesiones realizadas × precio de sesión suelta
+  precio nuevo    = el menor entre el precio actual y el valor consumido
+  a saldo         = lo pagado neto de la orden − el nuevo total de la orden, si es positivo
+  ```
+
+- El precio nunca sube y el paciente nunca termina debiendo más.
+
+  | x3 de S/ 400, sesión suelta S/ 180 | Resultado |
+  |---|---|
+  | Pagado, 2 sesiones hechas | Precio S/ 360, **S/ 40 a saldo** |
+  | Vendido con descuento a S/ 360, 2 hechas | Devolución S/ 0 |
+  | Pagó S/ 300, 2 hechas | Devolución S/ 0; la deuda baja de 100 a 60 |
+  | Pagado, ninguna hecha | **S/ 400 a saldo**; la orden se cancela sin anular sus pagos |
+  | x6 de S/ 900 (sesión suelta S/ 200), 5 hechas | Devolución S/ 0 |
+
+- Motivo obligatorio, de lista: el paciente no desea continuar, reacción al
+  tratamiento, mudanza o viaje, otro (con nota).
+- Las sesiones que quedaban agendadas se dan de baja y la cita reservada que
+  queda vacía se cancela. Una cita en atención con ese tratamiento impide
+  concluir hasta que termine.
+- Un tratamiento concluido no recibe más sesiones, su precio ya no se edita y
+  los pagos de su orden ya no se pueden anular si hubo devolución.
+- Si no tenía orden de pago, lo ya realizado sigue pendiente de cobro al precio
+  que dejó la conclusión.
+- La comisión del vendedor no cambia (§9.2).
+- **Deshacer una conclusión:** sólo administración, con motivo. El tratamiento
+  vuelve a su precio y a estar activo, y el saldo acreditado se descuenta; si el
+  paciente ya lo usó o lo retiró, no se puede deshacer. No devuelve las citas
+  canceladas: se vuelven a agendar.
+
+### Retiro de saldo a favor («Devolver dinero al paciente»)
+
+- Lo registran **administración y personal médico**. Asistentes y ventas no.
+- Se puede retirar **todo** el saldo a favor, venga de una devolución, de una
+  reserva o de un abono.
+- Se entrega en efectivo, Yape, Plin o transferencia (nunca a tarjeta), con una
+  **nota obligatoria**: a quién se entregó y la referencia.
+- No se puede retirar más que el saldo disponible.
+- **Anular un retiro:** sólo administración, con motivo. El dinero vuelve al
+  saldo y el retiro queda registrado como anulado.
+- **Caja de hoy** (panel de administración): Cobrado, Retiros de saldo y Neto.
+  Por método se muestran cobrado y retirado por separado, sin restar, y cada
+  retiro con quién lo registró.
+- «Cobrado» no cambia con una devolución a saldo (el dinero sigue en la
+  clínica); la caja baja sólo con el retiro, en su fecha.
+
+### Pagos de una orden
+
+- No se acepta un pago por encima de lo que falta de la orden. Si el paciente
+  deja dinero de más, se registra con «Agregar saldo».
 
 ---
 

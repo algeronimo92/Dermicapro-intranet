@@ -218,9 +218,31 @@ describe('recálculo único de la orden de pago', () => {
     expect(await statusOf(db, orderId)).toBe('pending');
   });
 
-  dbIt('una orden pagada de más sigue pagada', async (db) => {
+  dbIt('no se acepta pagar más de lo que falta', async (db) => {
     const { patientId, orderId } = await billed(db);
-    await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 500 });
+    const overpay = (amountPaid: number) => pay(db, { patientId, paymentOrderId: orderId, amountPaid });
+
+    await expect(overpay(500)).rejects.toMatchObject({
+      statusCode: 409, message: expect.stringMatching(/supera lo que falta pagar de la orden \(S\/ 400\.00\)/),
+    });
+    await overpay(150);
+    await expect(overpay(250.01)).rejects.toMatchObject({
+      statusCode: 409, message: expect.stringMatching(/S\/ 250\.00/),
+    });
+    await overpay(250); // justo lo que falta
+    expect(await statusOf(db, orderId)).toBe('paid');
+    await expect(overpay(1)).rejects.toMatchObject({
+      statusCode: 409, message: 'Esta orden de pago ya está pagada: no admite más pagos',
+    });
+    expect(await db.payment.count({ where: { paymentOrderId: orderId } })).toBe(2);
+  });
+
+  dbIt('una orden vieja pagada de más (de antes de esta regla) sigue pagada', async (db) => {
+    const { patientId, orderId } = await billed(db);
+    await db.payment.create({
+      data: { patientId, paymentOrderId: orderId, amountPaid: 500, paymentMethod: 'cash', paymentType: 'payment_order_payment', createdById: userId },
+    });
+    await paymentOrderService.updatePaymentOrderStatus(orderId);
     expect(await statusOf(db, orderId)).toBe('paid');
   });
 
