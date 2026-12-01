@@ -86,7 +86,7 @@ const PatientDashboardPage: React.FC = () => {
           </button>
           <button className="patient-dashboard-nav-item disabled">
             <span className="patient-dashboard-nav-item-icon">📋</span>
-            Historial Medico
+            Historial médico
             <span className="patient-dashboard-nav-item-badge">Pronto</span>
           </button>
           <button className="patient-dashboard-nav-item disabled">
@@ -102,14 +102,14 @@ const PatientDashboardPage: React.FC = () => {
             }}
           >
             <span className="patient-dashboard-nav-item-icon">🔐</span>
-            Cambiar Contrasena
+            Cambiar contraseña
           </button>
         </nav>
 
         <div className="patient-dashboard-sidebar-footer">
           <button onClick={handleLogout} className="patient-dashboard-logout-btn">
             <span>🚪</span>
-            Cerrar Sesion
+            Cerrar sesión
           </button>
         </div>
       </aside>
@@ -118,46 +118,19 @@ const PatientDashboardPage: React.FC = () => {
       <main className="patient-dashboard-main">
         {/* Welcome Section */}
         <section className="patient-dashboard-welcome">
-          <h1>Bienvenido(a), {patient?.firstName}!</h1>
-          <p>Desde aqui puedes ver tu historial medico, citas, tratamientos y pagos.</p>
+          <h1>¡Bienvenido(a), {patient?.firstName}!</h1>
+          <p>Aquí podrás ver tus citas, tratamientos y pagos.</p>
         </section>
 
-        {/* Stats Cards */}
-        <section className="patient-dashboard-stats">
-          <div className="patient-dashboard-stat-card">
-            <div className="patient-dashboard-stat-icon purple">📅</div>
-            <div className="patient-dashboard-stat-content">
-              <h3>Proxima Cita</h3>
-              <p className="value">--</p>
-              <p className="subtext">Sin citas programadas</p>
-            </div>
-          </div>
-
-          <div className="patient-dashboard-stat-card">
-            <div className="patient-dashboard-stat-icon blue">💉</div>
-            <div className="patient-dashboard-stat-content">
-              <h3>Sesiones Pendientes</h3>
-              <p className="value">0</p>
-              <p className="subtext">Tratamientos activos</p>
-            </div>
-          </div>
-
-          <div className="patient-dashboard-stat-card">
-            <div className="patient-dashboard-stat-icon orange">💰</div>
-            <div className="patient-dashboard-stat-content">
-              <h3>Saldo Pendiente</h3>
-              <p className="value">S/ 0.00</p>
-              <p className="subtext">Al dia</p>
-            </div>
-          </div>
-
-          <div className="patient-dashboard-stat-card">
-            <div className="patient-dashboard-stat-icon green">✓</div>
-            <div className="patient-dashboard-stat-content">
-              <h3>Ultima Visita</h3>
-              <p className="value">--</p>
-              <p className="subtext">Sin visitas registradas</p>
-            </div>
+        {/* Todavía no hay datos del paciente en el portal: no se muestran cifras inventadas */}
+        <section className="patient-dashboard-notice" role="status">
+          <span className="patient-dashboard-notice-icon" aria-hidden>🛠️</span>
+          <div>
+            <h2>Estamos preparando tu información</h2>
+            <p>
+              Muy pronto verás aquí tu próxima cita, las sesiones que te quedan y tus pagos.
+              Mientras tanto, para cualquier consulta escribe a la clínica.
+            </p>
           </div>
         </section>
 
@@ -168,7 +141,7 @@ const PatientDashboardPage: React.FC = () => {
             {/* Quick Actions Card */}
             <div className="patient-dashboard-card">
               <div className="patient-dashboard-card-header">
-                <h2>⚡ Acciones Rapidas</h2>
+                <h2>⚡ Acciones rápidas</h2>
               </div>
               <div className="patient-dashboard-card-body">
                 <div className="patient-dashboard-actions">
@@ -176,28 +149,28 @@ const PatientDashboardPage: React.FC = () => {
                     <span className="patient-dashboard-action-icon">📅</span>
                     <div className="patient-dashboard-action-text">
                       <h4>Ver Citas</h4>
-                      <p>Proximamente</p>
+                      <p>Próximamente</p>
                     </div>
                   </button>
                   <button className="patient-dashboard-action-btn disabled">
                     <span className="patient-dashboard-action-icon">💉</span>
                     <div className="patient-dashboard-action-text">
                       <h4>Mis Tratamientos</h4>
-                      <p>Proximamente</p>
+                      <p>Próximamente</p>
                     </div>
                   </button>
                   <button className="patient-dashboard-action-btn disabled">
                     <span className="patient-dashboard-action-icon">📋</span>
                     <div className="patient-dashboard-action-text">
-                      <h4>Historial Medico</h4>
-                      <p>Proximamente</p>
+                      <h4>Historial médico</h4>
+                      <p>Próximamente</p>
                     </div>
                   </button>
                   <button className="patient-dashboard-action-btn disabled">
                     <span className="patient-dashboard-action-icon">💰</span>
                     <div className="patient-dashboard-action-text">
                       <h4>Ver Pagos</h4>
-                      <p>Proximamente</p>
+                      <p>Próximamente</p>
                     </div>
                   </button>
                 </div>
@@ -207,7 +180,7 @@ const PatientDashboardPage: React.FC = () => {
             {/* Recent Appointments Card */}
             <div className="patient-dashboard-card" style={{ marginTop: '1.5rem' }}>
               <div className="patient-dashboard-card-header">
-                <h2>📅 Proximas Citas</h2>
+                <h2>📅 Próximas citas</h2>
                 <button className="patient-dashboard-card-link" disabled>
                   Ver todas
                 </button>
@@ -215,7 +188,7 @@ const PatientDashboardPage: React.FC = () => {
               <div className="patient-dashboard-card-body">
                 <div className="patient-dashboard-empty-state">
                   <div className="patient-dashboard-empty-state-icon">📅</div>
-                  <p>No tienes citas programadas</p>
+                  <p>Pronto verás aquí tus próximas citas.</p>
                 </div>
               </div>
             </div>
@@ -242,7 +215,7 @@ const PatientDashboardPage: React.FC = () => {
                   </div>
                   <div className="patient-dashboard-profile-row">
                     <span className="patient-dashboard-profile-icon">📞</span>
-                    <span className="patient-dashboard-profile-label">Telefono</span>
+                    <span className="patient-dashboard-profile-label">Teléfono</span>
                     <span className="patient-dashboard-profile-value">
                       {patient?.phone || 'No registrado'}
                     </span>
@@ -252,7 +225,7 @@ const PatientDashboardPage: React.FC = () => {
                   className="patient-dashboard-change-password-btn"
                   onClick={() => navigate('/patient/change-password')}
                 >
-                  🔐 Cambiar Contrasena
+                  🔐 Cambiar contraseña
                 </button>
               </div>
             </div>

@@ -713,3 +713,21 @@
   background: #10b981;
   color: white;
 }
+
+/* Aviso mientras el portal no muestra datos reales del paciente
+   (misma paleta clara que el resto del portal) */
+.patient-dashboard-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 2rem;
+  padding: 1.25rem 1.5rem;
+  background: white;
+  border: 1px solid #e8e5df;
+  border-left: 4px solid #a88552;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+.patient-dashboard-notice-icon { font-size: 1.75rem; line-height: 1; }
+.patient-dashboard-notice h2 { margin: 0 0 0.25rem; font-size: 1.05rem; color: #2c2b29; }
+.patient-dashboard-notice p { margin: 0; color: #4f4c47; line-height: 1.5; }
