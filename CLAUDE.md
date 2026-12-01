@@ -341,6 +341,8 @@ single instance, a consolidated order, creation from a list of
   `lockAppointment`; concluding a treatment locks every appointment that has a
   session of the package, in id order) → payment order (`lockPaymentOrder`) → package
   (`lockPackageCommissions`, an advisory lock) → patient (`adjustPatientBalance`).
+- A payment above what the order still owes is rejected (409, `lockOrderForPayment`
+  with `getOrderDebt`); money left on top goes through «Agregar saldo».
 - `POST /payments` (`services/payments.service.ts` `validateNewPayment`) only
   takes order payments (`payment_order_payment` with `paymentOrderId`),
   `service_payment`, and `penalty`/`other` without an order and not paid with
@@ -577,7 +579,6 @@ make migrate-reset
 1. **Appointment Conflicts:** No validation to prevent double-booking the same time slot
 2. **Session Validation:** `sessionNumber <= ServiceInstance.totalSessions` and "no repeated occupied number" are enforced by the API when a session is created (see "Appointment sessions"), not by the database: a Postgres CHECK cannot express them (they span two tables). Sessions saved before that validation may still break them; the `dermicapro_sessions_over_package` metric detects those.
 3. **Service Permissions:** Some service endpoints should be admin-only but currently allow all authenticated users
-4. **Overpayment:** `POST /payments` does not reject paying more than the order's balance; the order stays `paid` and the surplus is not moved to the patient's balance
 
 ## Code Conventions
 

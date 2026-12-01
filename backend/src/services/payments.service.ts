@@ -1,7 +1,7 @@
 import { PaymentMethod, PaymentType, Prisma } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { adjustPatientBalance } from './patientBalance.service';
-import { getRefundedNet, lockPaymentOrder, recalculatePaymentOrder } from './paymentOrderBalance.service';
+import { getOrderDebt, getRefundedNet, lockPaymentOrder, recalculatePaymentOrder } from './paymentOrderBalance.service';
 
 /**
  * Registrar y anular pagos. Todo ocurre dentro de la transacción del llamador,
@@ -102,7 +102,12 @@ export function validateNewPayment(input: NewPaymentInput): ValidatedPayment {
 
 /**
  * Deja la orden lista para recibir un pago: la bloquea y comprueba que sea del
- * paciente y que no esté cancelada. Va antes de crear el pago.
+ * paciente, que no esté cancelada y que el pago no supere lo que falta. Va
+ * antes de crear el pago.
+ *
+ * Un pago por encima de la deuda no se acepta: el excedente no iba a ningún
+ * lado (la orden quedaba «pagada de más» y ese dinero no era saldo ni deuda de
+ * nadie). Si el paciente deja dinero de más, se registra como «Agregar saldo».
  */
 export async function lockOrderForPayment(tx: Prisma.TransactionClient, payment: ValidatedPayment): Promise<void> {
   if (!payment.paymentOrderId) return;
@@ -112,6 +117,16 @@ export async function lockOrderForPayment(tx: Prisma.TransactionClient, payment:
   }
   if (order.status === 'cancelled') {
     throw new AppError('La orden de pago está cancelada: no admite pagos', 409);
+  }
+  const debt = await getOrderDebt(tx, order);
+  if (debt.isZero()) {
+    throw new AppError('Esta orden de pago ya está pagada: no admite más pagos', 409);
+  }
+  if (payment.amount.greaterThan(debt)) {
+    throw new AppError(
+      `El monto supera lo que falta pagar de la orden (S/ ${debt.toFixed(2)}). Si el paciente deja dinero de más, regístrelo con «Agregar saldo»`,
+      409,
+    );
   }
 }
 
