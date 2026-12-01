@@ -6,10 +6,8 @@ import { usersService, StaffUser } from '../services/users.service';
 import { Appointment, Patient, Role } from '../types';
 import { Button } from '../components/Button';
 import { DetailSkeleton } from '../components/ui/Skeleton';
-import { AttendAppointmentModal } from '../components/AttendAppointmentModal';
 import { UploadReservationModal } from '../components/UploadReservationModal';
 import { UploadPhotosModal } from '../components/UploadPhotosModal';
-import { BodyMeasurementsModal } from '../components/BodyMeasurementsModal';
 import { StateTransitionSelector } from '../components/StateTransitionSelector';
 import { PackageGroupView } from '../components/PackageGroupView';
 import { ChangePackageModal } from '../components/ChangePackageModal';
@@ -53,7 +51,6 @@ export const AppointmentDetailPage: React.FC = () => {
   // Tratamiento (paquete vendido) cuyo paquete se está cambiando, y el aviso de lo que pasó.
   const [changingPackageId, setChangingPackageId] = useState<string | null>(null);
   const [packageNotice, setPackageNotice] = useState<string | null>(null);
-  const [showAttendModal, setShowAttendModal] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState(false);
   const [showPhotoUploadModal, setShowPhotoUploadModal] = useState(false);
@@ -61,7 +58,6 @@ export const AppointmentDetailPage: React.FC = () => {
   const [photoViewMode, setPhotoViewMode] = useState<'list' | 'compare'>('list');
   const [newNote, setNewNote] = useState('');
   const [isSubmittingNote, setIsSubmittingNote] = useState(false);
-  const [showBodyMeasurementsModal, setShowBodyMeasurementsModal] = useState(false);
   const [viewerImages, setViewerImages] = useState<string[]>([]);
   const [viewerIndex, setViewerIndex] = useState(0);
 
@@ -337,27 +333,6 @@ export const AppointmentDetailPage: React.FC = () => {
       if (next.size === 0) setIsSelectMode(false);
     } catch (err: any) {
       setError(err.response?.data?.error || 'Error al eliminar fotos');
-    }
-  };
-
-  const handleSaveBodyMeasurements = async (data: {
-    weight?: number | null;
-    bodyMeasurement?: any;
-    healthNotes?: string;
-  }) => {
-    if (!id) return;
-
-    try {
-      setError(null);
-      await appointmentsService.updateBodyMeasurements(id, data);
-
-      await loadAppointment(id, true);
-
-      setUploadSuccess(true);
-      setTimeout(() => setUploadSuccess(false), 3000);
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Error al guardar medidas');
-      throw err;
     }
   };
 
@@ -1663,19 +1638,6 @@ export const AppointmentDetailPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Attend Modal */}
-      {appointment && (
-        <AttendAppointmentModal
-          isOpen={showAttendModal}
-          onClose={() => setShowAttendModal(false)}
-          appointment={appointment}
-          onSuccess={(updatedAppointment) => {
-            setAppointment(updatedAppointment);
-            setShowAttendModal(false);
-          }}
-        />
-      )}
-
       {/* Upload Reservation Modal */}
       <UploadReservationModal
         isOpen={showUploadModal}
@@ -1695,48 +1657,6 @@ export const AppointmentDetailPage: React.FC = () => {
           existingCount={photoUploadType === 'before' ? beforeCount : afterCount}
         />
       )}
-
-      {/* Body Measurements Modal */}
-      {appointment && (() => {
-        // Obtener la última medición del paciente de citas anteriores
-        const currentRecord = appointment.patientRecords?.[0];
-
-        // Buscar última medición en el historial del paciente (excluir la cita actual)
-        let lastMeasurement: { weight?: number | null; height?: number | null } | undefined;
-
-        if (patientData?.appointments) {
-          // Ordenar citas por fecha descendente, excluir la cita actual
-          const previousAppointments = patientData.appointments
-            .filter(apt => apt.id !== appointment.id && apt.patientRecords && apt.patientRecords.length > 0)
-            .sort((a, b) => new Date(b.scheduledDate).getTime() - new Date(a.scheduledDate).getTime());
-
-          // Buscar la primera cita con datos de peso o altura
-          for (const apt of previousAppointments) {
-            const record = apt.patientRecords?.[0];
-            if (record && (record.weight || record.bodyMeasurement?.height)) {
-              lastMeasurement = {
-                weight: record.weight || null,
-                height: record.bodyMeasurement?.height || null,
-              };
-              break;
-            }
-          }
-        }
-
-        return (
-          <BodyMeasurementsModal
-            isOpen={showBodyMeasurementsModal}
-            onClose={() => setShowBodyMeasurementsModal(false)}
-            onSubmit={handleSaveBodyMeasurements}
-            initialData={{
-              weight: currentRecord?.weight || null,
-              bodyMeasurement: currentRecord?.bodyMeasurement,
-              healthNotes: currentRecord?.healthNotes,
-            }}
-            lastMeasurement={lastMeasurement}
-          />
-        );
-      })()}
 
       {viewerImages.length > 0 && (
         <ImageViewer images={viewerImages} initialIndex={viewerIndex} onClose={closeViewer} />
