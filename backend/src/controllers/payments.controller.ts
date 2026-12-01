@@ -3,6 +3,12 @@ import fs from 'fs';
 import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import { parseStartOfDay } from '../utils/dateUtils';
+import {
+  lockOrderForPayment,
+  settleNewPayment,
+  validateNewPayment,
+  voidPayment as voidPaymentInTransaction,
+} from '../services/payments.service';
 
 export const getAllPayments = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -147,58 +153,41 @@ export const getPaymentById = async (req: Request, res: Response): Promise<void>
 
 export const createPayment = async (req: Request, res: Response): Promise<void> => {
   try {
-    const {
-      patientId,
-      paymentOrderId,
-      appointmentId,
-      amountPaid,
-      paymentMethod,
-      paymentType,
-      paymentDate,
-      receiptUrl,
-      notes,
-    } = req.body;
-
-    if (!patientId || !amountPaid || !paymentMethod || !paymentType) {
-      throw new AppError('Faltan campos requeridos: patientId, amountPaid, paymentMethod, paymentType', 400);
-    }
-
-    const amount = parseFloat(amountPaid);
-    if (amount <= 0) throw new AppError('El monto pagado debe ser mayor a 0', 400);
-
-    if (paymentType === 'payment_order_payment' && !paymentOrderId) {
-      throw new AppError('paymentOrderId es requerido para pagos de orden de pago', 400);
-    }
-    if ((paymentType === 'reservation' || paymentType === 'service_payment') && !appointmentId) {
-      throw new AppError('Se requiere appointmentId para pagos de tipo reserva o servicio', 400);
-    }
-
-    // Si se usa saldo a favor, validar que el paciente tenga suficiente balance
-    if (paymentMethod === 'account_credit') {
-      const patient = await prisma.patient.findUnique({ where: { id: patientId }, select: { accountBalance: true } });
-      if (!patient) throw new AppError('Paciente no encontrado', 404);
-      if (parseFloat(patient.accountBalance.toString()) < amount) {
-        throw new AppError(
-          `Saldo insuficiente. Disponible: S/. ${parseFloat(patient.accountBalance.toString()).toFixed(2)}`,
-          400
-        );
-      }
-    }
+    const { paymentDate, receiptUrl, notes } = req.body;
+    // Qué tipos y combinaciones se aceptan: ver validateNewPayment.
+    const payment = validateNewPayment(req.body);
 
     const result = await prisma.$transaction(async (tx) => {
-      const payment = await tx.payment.create({
+      // Bloqueos siempre en este orden: orden de pago -> paciente.
+      await lockOrderForPayment(tx, payment);
+
+      if (!payment.paymentOrderId) {
+        const patient = await tx.patient.findUnique({ where: { id: payment.patientId }, select: { id: true } });
+        if (!patient) throw new AppError('Paciente no encontrado', 404);
+      }
+
+      const created = await tx.payment.create({
         data: {
-          patientId,
-          paymentOrderId: paymentOrderId || null,
-          appointmentId: appointmentId || null,
-          amountPaid: amount,
-          paymentMethod,
-          paymentType,
+          patientId: payment.patientId,
+          paymentOrderId: payment.paymentOrderId,
+          appointmentId: payment.appointmentId,
+          amountPaid: payment.amount,
+          paymentMethod: payment.paymentMethod,
+          paymentType: payment.paymentType,
           paymentDate: paymentDate ? parseStartOfDay(paymentDate) : new Date(),
           receiptUrl,
           notes,
           createdById: req.user!.id,
         },
+        select: { id: true },
+      });
+
+      // Descuenta el saldo si se pagó con saldo a favor (409 si no alcanza) y
+      // recalcula la orden con el recálculo único.
+      await settleNewPayment(tx, payment);
+
+      return tx.payment.findUniqueOrThrow({
+        where: { id: created.id },
         include: {
           patient: true,
           paymentOrder: true,
@@ -206,41 +195,6 @@ export const createPayment = async (req: Request, res: Response): Promise<void> 
           createdBy: { select: { id: true, firstName: true, lastName: true } },
         },
       });
-
-      // Agregar saldo a favor: incrementar accountBalance del paciente
-      if (paymentType === 'account_credit') {
-        await tx.patient.update({
-          where: { id: patientId },
-          data: { accountBalance: { increment: amount } },
-        });
-      }
-
-      // Usar saldo a favor: decrementar accountBalance del paciente
-      if (paymentMethod === 'account_credit') {
-        await tx.patient.update({
-          where: { id: patientId },
-          data: { accountBalance: { decrement: amount } },
-        });
-      }
-
-      // Actualizar status de orden de pago si corresponde (excluye anulados)
-      if (paymentOrderId) {
-        const paymentOrder = await tx.paymentOrder.findUnique({
-          where: { id: paymentOrderId },
-          include: { payments: { where: { voidedAt: null } } },
-        });
-        if (paymentOrder) {
-          const totalPaid = paymentOrder.payments.reduce((sum, p) => sum + parseFloat(p.amountPaid.toString()), 0);
-          let newStatus = paymentOrder.status;
-          if (totalPaid >= parseFloat(paymentOrder.totalAmount.toString())) newStatus = 'paid';
-          else if (totalPaid > 0) newStatus = 'partial';
-          if (newStatus !== paymentOrder.status) {
-            await tx.paymentOrder.update({ where: { id: paymentOrderId }, data: { status: newStatus } });
-          }
-        }
-      }
-
-      return payment;
     });
 
     res.status(201).json(result);
@@ -340,80 +294,10 @@ export const voidPayment = async (req: Request, res: Response): Promise<void> =>
     const { id } = req.params;
     const { reason } = req.body;
 
-    const payment = await prisma.payment.findUnique({
-      where: { id },
-      select: {
-        paymentOrderId: true,
-        voidedAt: true,
-        paymentType: true,
-        paymentMethod: true,
-        appointmentId: true,
-        patientId: true,
-        amountPaid: true,
-      },
-    });
-
-    if (!payment) throw new AppError('Pago no encontrado', 404);
-    if (payment.voidedAt) throw new AppError('El pago ya fue anulado', 409);
-
-    await prisma.$transaction(async (tx) => {
-      // Soft delete: marcar como anulado
-      await tx.payment.update({
-        where: { id },
-        data: {
-          voidedAt: new Date(),
-          voidedById: req.user!.id,
-          voidReason: reason ?? null,
-        },
-      });
-
-      // Si es pago de reserva: limpiar reserva en la cita y revertir saldo a favor
-      if (payment.paymentType === 'reservation') {
-        // appointment.reservationAmount field removed — payment.voidedAt is the source of truth
-
-        if (payment.patientId) {
-          await tx.patient.update({
-            where: { id: payment.patientId },
-            data: { accountBalance: { decrement: parseFloat(payment.amountPaid.toString()) } },
-          });
-        }
-      }
-
-      // Si se usó saldo a favor para pagar una orden, devolver el monto al balance
-      if (payment.paymentMethod === 'account_credit' && payment.patientId) {
-        await tx.patient.update({
-          where: { id: payment.patientId },
-          data: { accountBalance: { increment: parseFloat(payment.amountPaid.toString()) } },
-        });
-      }
-
-      // Recalcular status de la orden de pago excluyendo pagos anulados
-      if (payment.paymentOrderId) {
-        const paymentOrder = await tx.paymentOrder.findUnique({
-          where: { id: payment.paymentOrderId },
-          include: { payments: { where: { voidedAt: null } } },
-        });
-
-        if (paymentOrder) {
-          const totalPaid = paymentOrder.payments.reduce(
-            (sum, p) => sum + parseFloat(p.amountPaid.toString()),
-            0
-          );
-
-          let newStatus: 'pending' | 'partial' | 'paid' = 'pending';
-          if (totalPaid >= parseFloat(paymentOrder.totalAmount.toString())) {
-            newStatus = 'paid';
-          } else if (totalPaid > 0) {
-            newStatus = 'partial';
-          }
-
-          await tx.paymentOrder.update({
-            where: { id: payment.paymentOrderId },
-            data: { status: newStatus },
-          });
-        }
-      }
-    });
+    // Todo dentro de la transacción y con la orden y el pago bloqueados: la
+    // comprobación de "ya anulado" y el ajuste de saldo no se pueden cruzar con
+    // otra anulación ni con una devolución a saldo de la misma orden.
+    await prisma.$transaction((tx) => voidPaymentInTransaction(tx, id, req.user!.id, reason ?? null));
 
     res.json({ message: 'Pago anulado correctamente' });
   } catch (error) {

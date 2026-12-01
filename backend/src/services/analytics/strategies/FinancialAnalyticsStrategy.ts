@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import { BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
 import { FinancialAnalyticsData, AnalyticsFilters } from '../../../types/analytics.types';
 import { COLLECTED_PAYMENTS } from '../../collectedPayments';
+import { getRefundedNetByOrder, orderBalance } from '../../paymentOrderBalance.service';
 
 export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialAnalyticsData> {
   constructor(prisma: PrismaClient) {
@@ -138,15 +139,18 @@ export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialA
       },
       include: {
         patient: { select: { firstName: true, lastName: true } },
-        payments: { select: { amountPaid: true } }
+        payments: { select: { amountPaid: true, paymentType: true, voidedAt: true } }
       }
     });
 
-    const total = paymentOrders.reduce((sum, po) => {
-      const paid = po.payments.reduce((s, p) => s + this.decimalToNumber(p.amountPaid), 0);
-      const remaining = this.decimalToNumber(po.totalAmount) - paid;
-      return sum + remaining;
-    }, 0);
+    // Lo que falta pagar de cada orden, con la cuenta única (sin pagos
+    // anulados, descontando lo devuelto a saldo y nunca negativo).
+    const refunded = await getRefundedNetByOrder(this.prisma, paymentOrders.map((po) => po.id));
+    const remainingOf = new Map(
+      paymentOrders.map((po) => [po.id, orderBalance(po.totalAmount, po.payments, refunded.get(po.id)).balance]),
+    );
+
+    const total = paymentOrders.reduce((sum, po) => sum + remainingOf.get(po.id)!, 0);
 
     // Aging
     const now = new Date();
@@ -161,8 +165,7 @@ export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialA
       const daysOld = Math.floor(
         (now.getTime() - po.createdAt.getTime()) / (1000 * 60 * 60 * 24)
       );
-      const paid = po.payments.reduce((s, p) => s + this.decimalToNumber(p.amountPaid), 0);
-      const remaining = this.decimalToNumber(po.totalAmount) - paid;
+      const remaining = remainingOf.get(po.id)!;
 
       if (daysOld <= 30) {
         aging[0].amount += remaining;
@@ -181,15 +184,11 @@ export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialA
 
     // Top debtors
     const topDebtors = paymentOrders
-      .map((po) => {
-        const paid = po.payments.reduce((s, p) => s + this.decimalToNumber(p.amountPaid), 0);
-        const remaining = this.decimalToNumber(po.totalAmount) - paid;
-        return {
-          patientId: po.patientId,
-          patientName: `${po.patient.firstName} ${po.patient.lastName}`,
-          amount: remaining
-        };
-      })
+      .map((po) => ({
+        patientId: po.patientId,
+        patientName: `${po.patient.firstName} ${po.patient.lastName}`,
+        amount: remainingOf.get(po.id)!
+      }))
       .filter((d) => d.amount > 0)
       .sort((a, b) => b.amount - a.amount)
       .slice(0, 10);

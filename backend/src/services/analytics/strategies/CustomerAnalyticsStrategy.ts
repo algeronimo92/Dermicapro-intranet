@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
+import { getRefundedNetByOrder, orderBalance } from '../../paymentOrderBalance.service';
 import {
   AnalyticsFilters,
   CustomerAnalyticsData,
@@ -177,14 +178,18 @@ export class CustomerAnalyticsStrategy extends BaseAnalyticsStrategy<CustomerAna
       },
     });
 
+    const refunded = await getRefundedNetByOrder(
+      this.prisma,
+      patientsWithPayments.flatMap((patient) => patient.paymentOrders.map((po) => po.id)),
+    );
+
     const clvData = patientsWithPayments.map((patient) => {
-      // Sumar todos los pagos reales del paciente
+      // Lo pagado de sus órdenes con la cuenta única: sin pagos anulados y
+      // descontando lo que se le devolvió a saldo.
       let totalPaid = 0;
 
       patient.paymentOrders.forEach((paymentOrder) => {
-        paymentOrder.payments?.forEach((payment) => {
-          totalPaid += Number(payment.amountPaid) || 0;
-        });
+        totalPaid += orderBalance(paymentOrder.totalAmount, paymentOrder.payments, refunded.get(paymentOrder.id)).totalPaid;
       });
 
       return {
@@ -240,16 +245,18 @@ export class CustomerAnalyticsStrategy extends BaseAnalyticsStrategy<CustomerAna
       },
     });
 
+    const refunded = await getRefundedNetByOrder(
+      this.prisma,
+      patientsWithDebts.flatMap((patient) => patient.paymentOrders.map((po) => po.id)),
+    );
+
     const debtorsData = patientsWithDebts.map((patient) => {
-      // 1. Calcular deuda de órdenes de pago (totalAmount - pagos)
+      // 1. Deuda de sus órdenes de pago, con la cuenta única. Una orden
+      //    cancelada no es deuda.
       let paymentOrdersDebt = 0;
       patient.paymentOrders.forEach((paymentOrder) => {
-        const totalAmount = Number(paymentOrder.totalAmount) || 0;
-        const totalPaid = paymentOrder.payments?.reduce((sum, p) => sum + (Number(p.amountPaid) || 0), 0) || 0;
-        const pending = totalAmount - totalPaid;
-        if (pending > 0) {
-          paymentOrdersDebt += pending;
-        }
+        if (paymentOrder.status === 'cancelled') return;
+        paymentOrdersDebt += orderBalance(paymentOrder.totalAmount, paymentOrder.payments, refunded.get(paymentOrder.id)).balance;
       });
 
       // 2. Calcular deuda de órdenes sin orden de pago

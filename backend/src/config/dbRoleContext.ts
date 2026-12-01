@@ -19,6 +19,8 @@ export interface DbRoleStore {
   dbRole: string | null;
   /** Tabla de la última consulta rechazada por falta de privilegios. */
   deniedTable?: string;
+  /** Nombre del último CHECK de la base que rechazó una escritura. */
+  checkViolation?: string;
 }
 
 export const dbRoleContext = new AsyncLocalStorage<DbRoleStore>();
@@ -51,4 +53,17 @@ export const markPrivilegeDenied = (store: DbRoleStore | undefined, message: str
   if (!store) return;
   const match = /permission denied for (?:table|relation) ("?)([\w]+)\1/i.exec(message);
   store.deniedTable = match?.[2] ?? 'desconocida';
+};
+
+/** Código SQLSTATE de PostgreSQL para una fila que no cumple un CHECK. */
+export const CHECK_VIOLATION = '23514';
+
+/** Anota qué CHECK rechazó la escritura (ver middlewares/dbPrivilegeErrors.ts). */
+export const markCheckViolation = (
+  store: DbRoleStore | undefined,
+  error: { constraint?: string; message?: string },
+): void => {
+  if (!store) return;
+  const match = /violates check constraint "([\w]+)"/i.exec(error.message ?? '');
+  store.checkViolation = error.constraint ?? match?.[1] ?? 'desconocido';
 };

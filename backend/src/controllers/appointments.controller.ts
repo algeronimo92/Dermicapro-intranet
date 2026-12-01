@@ -11,6 +11,8 @@ import {
   releasePackageCommissions,
 } from '../services/commission.service';
 import { soldPackageSnapshot } from '../services/servicePackagePricing';
+import { setNegotiatedPrice } from '../services/serviceInstancePricing.service';
+import { lockPaymentOrder, recalculatePaymentOrder } from '../services/paymentOrderBalance.service';
 
 /**
  * Bloquea la cita (FOR UPDATE) y devuelve su estado actual, leído de la base.
@@ -51,6 +53,14 @@ async function releaseOrphanedServiceInstanceDebt(
     return;
   }
 
+  // Orden de bloqueos de todo el sistema: primero la orden de pago, después el
+  // paquete. Con la orden bloqueada se vuelve a mirar que nadie le haya
+  // registrado un pago entre la lectura de arriba y este punto.
+  await lockPaymentOrder(tx, order.paymentOrder.id);
+  if ((await tx.payment.count({ where: { paymentOrderId: order.paymentOrder.id } })) > 0) {
+    return;
+  }
+
   await tx.serviceInstance.update({
     where: { id: order.id },
     data: { paymentOrderId: null },
@@ -64,11 +74,8 @@ async function releaseOrphanedServiceInstanceDebt(
       data: { status: 'cancelled' },
     });
   } else {
-    const totalAmount = remainingOrders.reduce((sum, o) => sum + Number(o.finalPrice), 0);
-    await tx.paymentOrder.update({
-      where: { id: order.paymentOrder.id },
-      data: { totalAmount },
-    });
+    // El paquete ya se desvinculó: el recálculo único deja el total con los que quedan.
+    await recalculatePaymentOrder(tx, order.paymentOrder.id);
   }
 }
 
@@ -639,12 +646,17 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
       // PASO 3.5: Actualizar precios de paquetes existentes
       // ============================================
       if (sessionOperations?.orderPriceUpdates && sessionOperations.orderPriceUpdates.length > 0) {
+        // Precio pactado antes de empezar: sólo mientras el paquete no tenga
+        // pagos, sesiones realizadas ni comisión, y siempre del mismo paciente.
+        const priced = await tx.appointment.findUnique({ where: { id }, select: { patientId: true } });
+        if (!priced) {
+          throw new AppError('Cita no encontrada', 404);
+        }
         for (const priceUpdate of sessionOperations.orderPriceUpdates) {
-          await tx.serviceInstance.update({
-            where: { id: priceUpdate.orderId },
-            data: {
-              finalPrice: priceUpdate.finalPrice,
-            },
+          await setNegotiatedPrice(tx, {
+            serviceInstanceId: priceUpdate.orderId,
+            patientId: priced.patientId,
+            finalPrice: priceUpdate.finalPrice,
           });
         }
       }

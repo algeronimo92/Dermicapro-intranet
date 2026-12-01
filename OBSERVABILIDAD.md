@@ -323,6 +323,21 @@ infraestructura y sin que los datos salgan a un tercero. Lo que Sentry daría
 además: agrupación de errores repetidos, alertas por regresión y variables
 locales del stack. Si algún día hace falta ese nivel, ahí encaja.
 
+### Órdenes de pago cuyo total cambia
+
+Cada vez que el recálculo único de una orden de pago
+([paymentOrderBalance.service.ts](backend/src/services/paymentOrderBalance.service.ts))
+deja un total distinto al que estaba guardado, emite
+`event="payment_order_recalculated"` con el total y el estado de antes y de
+después. Lo normal es que sea por un precio pactado antes de empezar. Si aparece
+al registrar o anular un pago, la orden tenía un total guardado que ya no
+coincidía con la suma de sus paquetes (datos anteriores al recálculo único) y
+acaba de corregirse:
+
+```logql
+{container=~"dermicapro-backend.*"} |= "payment_order_recalculated" | json
+```
+
 ## Lectura de facturas con IA
 
 Leer una factura con Google Gemini (Inventario → Registrar compra y Facturas)
