@@ -1,30 +1,23 @@
 import React, { useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Eye, EyeOff, IdCard, Info, Lock } from 'lucide-react';
 import { usePatientAuth } from '../../contexts/PatientAuthContext';
-import './PatientLoginPage.css';
+import { apiErrorMessage } from '../../utils/apiError';
+import { AuthLayout } from '../../components/AuthLayout';
+import '../../styles/patient-portal.css';
 
 const PatientLoginPage: React.FC = () => {
   const { login, isAuthenticated, isLoading } = usePatientAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Redirigir si ya está autenticado
   if (isAuthenticated) {
     return <Navigate to="/patient/dashboard" replace />;
-  }
-
-  // Mostrar loading mientras se verifica autenticación
-  if (isLoading) {
-    return (
-      <div className="patient-login-page">
-        <div className="patient-login-container">
-          <div className="patient-login-loading">Cargando...</div>
-        </div>
-      </div>
-    );
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -35,87 +28,97 @@ const PatientLoginPage: React.FC = () => {
     try {
       await login(email, password);
       navigate('/patient/dashboard');
-    } catch (err: any) {
-      const errorMessage = err.response?.data?.error || 'Error al iniciar sesión';
-      setError(errorMessage);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Error al iniciar sesión'));
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="patient-login-page">
-      <div className="patient-login-container">
-        <div className="patient-login-header">
-          <h1 className="patient-login-logo">DermicaPro</h1>
-          <h2 className="patient-login-title">Portal del Paciente</h2>
-          <p className="patient-login-subtitle">
-            Accede a tu historial médico, citas y pagos
-          </p>
-        </div>
-
-        <form onSubmit={handleSubmit} className="patient-login-form">
-          <div className="patient-login-form-group">
-            <label className="patient-login-form-label">
-              Usuario (DNI)
-            </label>
-            <input
-              type="text"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              className="patient-login-form-input"
-              placeholder="Ingresa tu DNI"
-              autoComplete="username"
-            />
+    <AuthLayout
+      tag="Portal del paciente"
+      tagline="Tu espacio personal en DermicaPro. Muy pronto también tus citas, tratamientos y pagos."
+      features={[]}
+    >
+      {isLoading ? (
+        <div className="portal-login-loading" role="status">Cargando...</div>
+      ) : (
+        <>
+          <div className="login-form-header">
+            <h1 className="login-welcome">Portal del paciente</h1>
+            <p className="login-subtitle">Ingresa con los datos que te dio la clínica</p>
           </div>
 
-          <div className="patient-login-form-group">
-            <label className="patient-login-form-label">
-              Contraseña
-            </label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              className="patient-login-form-input"
-              placeholder="Ingresa tu contraseña"
-              autoComplete="current-password"
-            />
-          </div>
-
-          {error && (
-            <div className="patient-login-error">
-              {error}
+          <form onSubmit={handleSubmit} className="login-form">
+            <div className="login-form-group">
+              <label htmlFor="portal-user" className="login-form-label">Usuario (DNI)</label>
+              <div className="login-input-wrapper">
+                <IdCard className="login-input-icon" size={16} aria-hidden />
+                <input
+                  id="portal-user"
+                  type="text"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                  className="login-form-input login-input-with-icon"
+                  placeholder="Ingresa tu DNI"
+                  autoComplete="username"
+                />
+              </div>
             </div>
-          )}
 
-          <button
-            type="submit"
-            className="patient-login-submit-btn"
-            disabled={isSubmitting}
-          >
-            {isSubmitting ? 'Ingresando...' : 'Ingresar'}
-          </button>
-        </form>
+            <div className="login-form-group">
+              <label htmlFor="portal-password" className="login-form-label">Contraseña</label>
+              <div className="login-input-wrapper">
+                <Lock className="login-input-icon" size={16} aria-hidden />
+                <input
+                  id="portal-password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  className="login-form-input login-input-with-icon login-input-with-toggle"
+                  placeholder="••••••••"
+                  autoComplete="current-password"
+                />
+                <button
+                  type="button"
+                  className="login-password-toggle"
+                  onClick={() => setShowPassword(!showPassword)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  tabIndex={-1}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
 
-        <div className="patient-login-info">
-          <p>
-            Si no tienes acceso o olvidaste tu contraseña, contacta a la clínica.
-          </p>
-          <p className="patient-login-hint">
-            Tu usuario y contraseña inicial es tu número de DNI.
-          </p>
-        </div>
+            {error && (
+              <div className="login-error" role="alert">
+                <span className="login-error-icon">⚠</span>
+                {error}
+              </div>
+            )}
 
-        <div className="patient-login-footer">
-          <a href="/login" className="patient-login-staff-link">
-            Acceso para personal
-          </a>
-        </div>
-      </div>
-    </div>
+            <button type="submit" className="login-submit-btn" disabled={isSubmitting}>
+              {isSubmitting ? <><span className="login-spinner" />Ingresando...</> : 'Ingresar'}
+            </button>
+          </form>
+
+          <div className="portal-login-note">
+            <Info size={16} aria-hidden />
+            <p>
+              Tu usuario y contraseña inicial es tu número de DNI. Si no tienes acceso o
+              olvidaste tu contraseña, comunícate con la clínica.
+            </p>
+          </div>
+
+          <Link to="/login" className="portal-login-staff">Acceso para el personal</Link>
+        </>
+      )}
+    </AuthLayout>
   );
 };
 

@@ -9,9 +9,14 @@ import { Pagination } from '../components/Pagination';
 import { Select } from '../components/Select';
 import { IconButton } from '../components/ui/IconButton';
 import { Check, X, Banknote } from 'lucide-react';
+import { Modal } from '../components/Modal';
+import { ConfirmModal } from '../components/ConfirmModal';
+import { Button } from '../components/Button';
+import { useToast } from '../contexts/ToastContext';
+import { apiErrorMessage } from '../utils/apiError';
 
 const CommissionsPage = () => {
-  
+  const toast = useToast();
   const [commissions, setCommissions] = useState<Commission[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +40,11 @@ const CommissionsPage = () => {
 
   // Modal states
   const [showApproveModal, setShowApproveModal] = useState(false);
-  const [showPayModal, setShowPayModal] = useState(false);
+  /** Comisión a pagar, o 'batch' para las seleccionadas. */
+  const [payTarget, setPayTarget] = useState<Commission | 'batch' | null>(null);
+  const [showBatchApproveConfirm, setShowBatchApproveConfirm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [selectedCommission, setSelectedCommission] = useState<Commission | null>(null);
   const [actionNotes, setActionNotes] = useState('');
@@ -110,110 +119,116 @@ const CommissionsPage = () => {
     }
   };
 
-  const handleApprove = async (commission: Commission) => {
+  const handleApprove = (commission: Commission) => {
     setSelectedCommission(commission);
     setActionNotes('');
+    setModalError(null);
     setShowApproveModal(true);
   };
 
   const confirmApprove = async () => {
     if (!selectedCommission) return;
-
+    setSaving(true);
+    setModalError(null);
     try {
       await commissionsService.approveCommission(selectedCommission.id, actionNotes);
       setShowApproveModal(false);
+      toast.success('Comisión aprobada');
       loadCommissions();
-    } catch (err: any) {
-      alert(err.response?.data?.error || 'Error al aprobar comisión');
+    } catch (err) {
+      setModalError(apiErrorMessage(err, 'No se pudo aprobar la comisión. Intenta de nuevo.'));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleBatchApprove = async () => {
-    if (selectedCommissions.size === 0) {
-      alert('Selecciona al menos una comisión');
-      return;
-    }
+  const handleBatchApprove = () => {
+    setModalError(null);
+    setShowBatchApproveConfirm(true);
+  };
 
-    if (!confirm(`¿Aprobar ${selectedCommissions.size} comisiones?`)) return;
-
+  const confirmBatchApprove = async () => {
+    setSaving(true);
+    setModalError(null);
     try {
-      await commissionsService.batchApprove(Array.from(selectedCommissions));
+      const result = await commissionsService.batchApprove(Array.from(selectedCommissions));
+      setShowBatchApproveConfirm(false);
       setSelectedCommissions(new Set());
+      toast.success(result.count === 1 ? '1 comisión aprobada' : `${result.count} comisiones aprobadas`);
       loadCommissions();
-    } catch (err: any) {
-      alert(err.response?.data?.error || 'Error al aprobar comisiones');
+    } catch (err) {
+      setModalError(apiErrorMessage(err, 'No se pudieron aprobar las comisiones. Intenta de nuevo.'));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handlePay = async (commission: Commission) => {
-    setSelectedCommission(commission);
+  const openPayModal = (target: Commission | 'batch') => {
+    setPayTarget(target);
     setActionNotes('');
     setPaymentMethod('cash');
     setPaymentReference('');
-    setShowPayModal(true);
+    setModalError(null);
   };
 
   const confirmPay = async () => {
-    if (!selectedCommission) return;
-
+    if (!payTarget) return;
+    setSaving(true);
+    setModalError(null);
     try {
-      await commissionsService.markAsPaid(
-        selectedCommission.id,
-        paymentMethod,
-        paymentReference,
-        actionNotes
-      );
-      setShowPayModal(false);
+      if (payTarget === 'batch') {
+        const result = await commissionsService.batchMarkAsPaid(
+          Array.from(selectedCommissions),
+          paymentMethod,
+          paymentReference || undefined,
+          actionNotes || undefined,
+        );
+        setSelectedCommissions(new Set());
+        toast.success(result.count === 1 ? '1 comisión marcada como pagada' : `${result.count} comisiones marcadas como pagadas`);
+      } else {
+        await commissionsService.markAsPaid(payTarget.id, paymentMethod, paymentReference, actionNotes);
+        toast.success('Comisión marcada como pagada');
+      }
+      setPayTarget(null);
       loadCommissions();
-    } catch (err: any) {
-      alert(err.response?.data?.error || 'Error al marcar como pagada');
+    } catch (err) {
+      setModalError(apiErrorMessage(err, 'No se pudo registrar el pago. Intenta de nuevo.'));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleBatchPay = async () => {
-    if (selectedCommissions.size === 0) {
-      alert('Selecciona al menos una comisión');
-      return;
-    }
-
-    const method = prompt('Método de pago (cash, card, transfer, yape, plin):', 'cash');
-    if (!method) return;
-
-    const reference = prompt('Referencia de pago (opcional):');
-
-    try {
-      await commissionsService.batchMarkAsPaid(
-        Array.from(selectedCommissions),
-        method,
-        reference || undefined
-      );
-      setSelectedCommissions(new Set());
-      loadCommissions();
-    } catch (err: any) {
-      alert(err.response?.data?.error || 'Error al marcar comisiones como pagadas');
-    }
-  };
-
-  const handleReject = async (commission: Commission) => {
+  const handleReject = (commission: Commission) => {
     setSelectedCommission(commission);
     setRejectionReason('');
+    setModalError(null);
     setShowRejectModal(true);
   };
 
   const confirmReject = async () => {
-    if (!selectedCommission || !rejectionReason.trim()) {
-      alert('El motivo de rechazo es obligatorio');
+    if (!selectedCommission) return;
+    if (!rejectionReason.trim()) {
+      setModalError('Escribe el motivo del rechazo.');
       return;
     }
-
+    setSaving(true);
+    setModalError(null);
     try {
       await commissionsService.rejectCommission(selectedCommission.id, rejectionReason);
       setShowRejectModal(false);
+      toast.success('Comisión rechazada');
       loadCommissions();
-    } catch (err: any) {
-      alert(err.response?.data?.error || 'Error al rechazar comisión');
+    } catch (err) {
+      setModalError(apiErrorMessage(err, 'No se pudo rechazar la comisión. Intenta de nuevo.'));
+    } finally {
+      setSaving(false);
     }
   };
+
+  /** Suma de las comisiones seleccionadas que están en la página. */
+  const selectedTotal = commissions
+    .filter(c => selectedCommissions.has(c.id))
+    .reduce((sum, c) => sum + Number(c.commissionAmount || 0), 0);
 
   const getStatusBadgeClass = (status: string) => {
     switch (status) {
@@ -365,7 +380,7 @@ const CommissionsPage = () => {
           <button className="btn btn-primary btn-sm" onClick={handleBatchApprove}>
             Aprobar seleccionadas
           </button>
-          <button className="btn btn-success btn-sm" onClick={handleBatchPay}>
+          <button className="btn btn-success btn-sm" onClick={() => openPayModal('batch')}>
             Marcar como pagadas
           </button>
           <button className="btn btn-secondary btn-sm" onClick={() => setSelectedCommissions(new Set())}>
@@ -457,7 +472,7 @@ const CommissionsPage = () => {
                         tone="primary"
                         icon={<Banknote size={16} strokeWidth={2} />}
                         label="Marcar como pagada"
-                        onClick={() => handlePay(commission)}
+                        onClick={() => openPayModal(commission)}
                       />
                     )}
                   </span>
@@ -489,75 +504,91 @@ const CommissionsPage = () => {
         itemLabel="comisiones"
       />
 
-      {/* Approve Modal */}
-      {showApproveModal && selectedCommission && (
-        <div className="modal-overlay" onClick={() => setShowApproveModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <h3>Aprobar Comisión</h3>
-            <p>
-              <strong>Vendedor:</strong> {selectedCommission.salesPerson?.firstName}{' '}
-              {selectedCommission.salesPerson?.lastName}
-            </p>
-            <p>
-              <strong>Monto:</strong> {formatCurrency(selectedCommission.commissionAmount)}
-            </p>
-            {selectedCommission.appointment && (
-              <p>
-                <strong>Estado de Cita:</strong>{' '}
-                <span className={`badge ${selectedCommission.appointment.status === 'attended' ? 'badge-success' : 'badge-warning'}`}>
-                  {selectedCommission.appointment.status === 'attended' ? 'Atendida' : selectedCommission.appointment.status}
-                </span>
-              </p>
-            )}
+      {/* Aprobar */}
+      <Modal
+        isOpen={showApproveModal && !!selectedCommission}
+        onClose={() => !saving && setShowApproveModal(false)}
+        title="Aprobar comisión"
+        size="small"
+      >
+        {selectedCommission && (
+          <div className="commission-modal">
+            <dl className="commission-modal__facts">
+              <dt>Vendedor</dt>
+              <dd>{selectedCommission.salesPerson?.firstName} {selectedCommission.salesPerson?.lastName}</dd>
+              <dt>Monto</dt>
+              <dd>{formatCurrency(selectedCommission.commissionAmount)}</dd>
+            </dl>
             {selectedCommission.appointment?.status !== 'attended' && (
-              <div style={{ backgroundColor: '#fff3cd', border: '1px solid #ffc107', borderRadius: '4px', padding: '12px', margin: '16px 0' }}>
-                <strong style={{ color: '#856404' }}>⚠️ Advertencia:</strong>
-                <p style={{ margin: '8px 0 0 0', color: '#856404' }}>
-                  La cita asociada a esta comisión no ha sido marcada como "Atendida".
-                  No podrás aprobar esta comisión hasta que el paciente asista a la cita.
-                </p>
+              <div className="alert alert-warning" role="alert">
+                La cita de esta comisión todavía no está atendida. Se podrá aprobar cuando el paciente asista.
               </div>
             )}
             <div className="form-group">
-              <label>Notas (opcional):</label>
-              <textarea
-                value={actionNotes}
-                onChange={(e) => setActionNotes(e.target.value)}
-                rows={3}
-              />
+              <label htmlFor="commission-approve-notes">Notas (opcional)</label>
+              <textarea id="commission-approve-notes" value={actionNotes} onChange={(e) => setActionNotes(e.target.value)} rows={3} />
             </div>
+            {modalError && <div className="alert alert-error" role="alert">{modalError}</div>}
             <div className="modal-actions">
-              <button
-                className="btn-primary"
+              <Button variant="secondary" onClick={() => setShowApproveModal(false)} disabled={saving}>Cancelar</Button>
+              <Button
+                variant="primary"
                 onClick={confirmApprove}
-                disabled={selectedCommission.appointment?.status !== 'attended'}
+                isLoading={saving}
+                disabled={saving || selectedCommission.appointment?.status !== 'attended'}
               >
-                Confirmar Aprobación
-              </button>
-              <button className="btn-secondary" onClick={() => setShowApproveModal(false)}>
-                Cancelar
-              </button>
+                Aprobar comisión
+              </Button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
-      {/* Pay Modal */}
-      {showPayModal && selectedCommission && (
-        <div className="modal-overlay" onClick={() => setShowPayModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <h3>Marcar como Pagada</h3>
-            <p>
-              <strong>Vendedor:</strong> {selectedCommission.salesPerson?.firstName}{' '}
-              {selectedCommission.salesPerson?.lastName}
-            </p>
-            <p>
-              <strong>Monto:</strong> {formatCurrency(selectedCommission.commissionAmount)}
-            </p>
+      {/* Aprobar las seleccionadas */}
+      <ConfirmModal
+        isOpen={showBatchApproveConfirm}
+        title="Aprobar comisiones"
+        variant="primary"
+        message={`¿Aprobar las ${selectedCommissions.size} comisiones seleccionadas?`}
+        details={<>Total: <strong>{formatCurrency(selectedTotal)}</strong>. Las que no estén pendientes o cuya cita no esté atendida no se aprueban.</>}
+        confirmLabel="Aprobar"
+        loading={saving}
+        loadingLabel="Aprobando..."
+        error={modalError}
+        onConfirm={confirmBatchApprove}
+        onCancel={() => setShowBatchApproveConfirm(false)}
+      />
+
+      {/* Marcar como pagada: una o las seleccionadas */}
+      <Modal
+        isOpen={payTarget !== null}
+        onClose={() => !saving && setPayTarget(null)}
+        title={payTarget === 'batch' ? 'Marcar comisiones como pagadas' : 'Marcar comisión como pagada'}
+        size="small"
+      >
+        {payTarget && (
+          <div className="commission-modal">
+            <dl className="commission-modal__facts">
+              {payTarget === 'batch' ? (
+                <>
+                  <dt>Comisiones</dt>
+                  <dd>{selectedCommissions.size}</dd>
+                  <dt>Total</dt>
+                  <dd>{formatCurrency(selectedTotal)}</dd>
+                </>
+              ) : (
+                <>
+                  <dt>Vendedor</dt>
+                  <dd>{payTarget.salesPerson?.firstName} {payTarget.salesPerson?.lastName}</dd>
+                  <dt>Monto</dt>
+                  <dd>{formatCurrency(payTarget.commissionAmount)}</dd>
+                </>
+              )}
+            </dl>
             <div className="form-group">
-              <label>Método de pago:</label>
+              <label htmlFor="commission-pay-method">Método de pago</label>
               <Select
-                aria-label="Método de pago"
+                id="commission-pay-method"
                 value={paymentMethod}
                 onChange={(e) => setPaymentMethod(e.target.value)}
                 options={[
@@ -570,8 +601,9 @@ const CommissionsPage = () => {
               />
             </div>
             <div className="form-group">
-              <label>Referencia (opcional):</label>
+              <label htmlFor="commission-pay-reference">Referencia (opcional)</label>
               <input
+                id="commission-pay-reference"
                 type="text"
                 value={paymentReference}
                 onChange={(e) => setPaymentReference(e.target.value)}
@@ -579,58 +611,53 @@ const CommissionsPage = () => {
               />
             </div>
             <div className="form-group">
-              <label>Notas (opcional):</label>
-              <textarea
-                value={actionNotes}
-                onChange={(e) => setActionNotes(e.target.value)}
-                rows={3}
-              />
+              <label htmlFor="commission-pay-notes">Notas (opcional)</label>
+              <textarea id="commission-pay-notes" value={actionNotes} onChange={(e) => setActionNotes(e.target.value)} rows={3} />
             </div>
+            {modalError && <div className="alert alert-error" role="alert">{modalError}</div>}
             <div className="modal-actions">
-              <button className="btn-success" onClick={confirmPay}>
-                Confirmar Pago
-              </button>
-              <button className="btn-secondary" onClick={() => setShowPayModal(false)}>
-                Cancelar
-              </button>
+              <Button variant="secondary" onClick={() => setPayTarget(null)} disabled={saving}>Cancelar</Button>
+              <Button variant="success" onClick={confirmPay} isLoading={saving} disabled={saving}>Registrar pago</Button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
-      {/* Reject Modal */}
-      {showRejectModal && selectedCommission && (
-        <div className="modal-overlay" onClick={() => setShowRejectModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <h3>Rechazar Comisión</h3>
-            <p>
-              <strong>Vendedor:</strong> {selectedCommission.salesPerson?.firstName}{' '}
-              {selectedCommission.salesPerson?.lastName}
-            </p>
-            <p>
-              <strong>Monto:</strong> {formatCurrency(selectedCommission.commissionAmount)}
-            </p>
+      {/* Rechazar */}
+      <Modal
+        isOpen={showRejectModal && !!selectedCommission}
+        onClose={() => !saving && setShowRejectModal(false)}
+        title="Rechazar comisión"
+        size="small"
+      >
+        {selectedCommission && (
+          <div className="commission-modal">
+            <dl className="commission-modal__facts">
+              <dt>Vendedor</dt>
+              <dd>{selectedCommission.salesPerson?.firstName} {selectedCommission.salesPerson?.lastName}</dd>
+              <dt>Monto</dt>
+              <dd>{formatCurrency(selectedCommission.commissionAmount)}</dd>
+            </dl>
             <div className="form-group">
-              <label>Motivo de rechazo *:</label>
+              <label htmlFor="commission-reject-reason">Motivo del rechazo</label>
               <textarea
+                id="commission-reject-reason"
                 value={rejectionReason}
                 onChange={(e) => setRejectionReason(e.target.value)}
                 rows={3}
-                placeholder="Explica por qué se rechaza esta comisión..."
+                placeholder="Explica por qué se rechaza esta comisión"
                 required
+                aria-required="true"
               />
             </div>
+            {modalError && <div className="alert alert-error" role="alert">{modalError}</div>}
             <div className="modal-actions">
-              <button className="btn-danger" onClick={confirmReject}>
-                Confirmar Rechazo
-              </button>
-              <button className="btn-secondary" onClick={() => setShowRejectModal(false)}>
-                Cancelar
-              </button>
+              <Button variant="secondary" onClick={() => setShowRejectModal(false)} disabled={saving}>Cancelar</Button>
+              <Button variant="danger" onClick={confirmReject} isLoading={saving} disabled={saving}>Rechazar comisión</Button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 };

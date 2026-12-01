@@ -8,6 +8,7 @@ import { Select } from '../components/Select';
 import { Button } from '../components/Button';
 import { CameraCapture } from '../components/CameraCapture';
 import { PinInput } from '../components/PinInput';
+import { ConfirmModal } from '../components/ConfirmModal';
 import './ProfilePage.css';
 
 function getPasswordStrength(pw: string): { score: number; label: string; color: string } {
@@ -160,6 +161,7 @@ export const ProfilePage: React.FC = () => {
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [pinLoading, setPinLoading] = useState(false);
+  const [confirmRemovePin, setConfirmRemovePin] = useState(false);
   const [pinSuccess, setPinSuccess] = useState('');
   const [pinError, setPinError] = useState('');
 
@@ -200,14 +202,12 @@ export const ProfilePage: React.FC = () => {
   };
 
   const handleRemovePin = async () => {
-    if (!window.confirm('¿Eliminar el PIN de acceso rápido? Tendrás que usar tu contraseña para iniciar sesión.')) {
-      return;
-    }
     try {
       setPinLoading(true);
       setPinError('');
       await authService.removePin();
       if (user) updateUser({ ...user, hasPin: false });
+      setConfirmRemovePin(false);
       setPinSuccess('PIN eliminado correctamente');
       setShowPinForm(false);
       resetPinForm();
@@ -430,7 +430,7 @@ export const ProfilePage: React.FC = () => {
                       <Button type="button" variant="secondary" onClick={() => { resetPinForm(); setPinSuccess(''); setShowPinForm(true); }}>
                         Cambiar PIN
                       </Button>
-                      <Button type="button" variant="danger" disabled={pinLoading} onClick={handleRemovePin}>
+                      <Button type="button" variant="danger" disabled={pinLoading} onClick={() => { setPinError(''); setConfirmRemovePin(true); }}>
                         <Trash2 size={15} /> Eliminar PIN
                       </Button>
                     </div>
@@ -504,6 +504,18 @@ export const ProfilePage: React.FC = () => {
           onClose={() => setShowCamera(false)}
         />
       )}
+
+      <ConfirmModal
+        isOpen={confirmRemovePin}
+        title="Eliminar PIN"
+        message="¿Eliminar el PIN de acceso rápido? Tendrás que usar tu contraseña para iniciar sesión."
+        confirmLabel="Eliminar PIN"
+        loading={pinLoading}
+        loadingLabel="Eliminando..."
+        error={confirmRemovePin ? pinError || null : null}
+        onConfirm={handleRemovePin}
+        onCancel={() => setConfirmRemovePin(false)}
+      />
     </div>
   );
 };

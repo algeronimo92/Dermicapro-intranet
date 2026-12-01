@@ -397,6 +397,15 @@
   z-index: var(--z-modal);
 }
 
+/* Tamaños del componente Modal (prop size). medium es el ancho de siempre. */
+.modal-content--small { max-width: 400px; }
+.modal-content--medium { max-width: 500px; }
+.modal-content--large { max-width: 800px; }
+
+/* El diálogo recibe el foco al abrirse solo para que el teclado empiece
+   dentro; no es un control, así que no lleva el anillo de foco. */
+.modal-content:focus { outline: none; }
+
 .modal-header {
   padding: var(--spacing-xl);
   border-bottom: 1px solid var(--color-border-secondary);
@@ -719,5 +728,17 @@
 
   .card {
     padding: var(--spacing-lg);
+  }
+}
+
+/* Tablas anchas en pantallas chicas: al deslizar de lado, la columna que
+   identifica la fila (.sticky-col) se queda fija. Toma el fondo de su fila. */
+@media (max-width: 768px) {
+  .sticky-col {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: inherit;
+    box-shadow: inset -1px 0 0 var(--color-border-secondary);
   }
 }

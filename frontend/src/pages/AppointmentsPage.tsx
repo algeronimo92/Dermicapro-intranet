@@ -206,38 +206,14 @@ export const AppointmentsPage: React.FC = () => {
     navigate(`/appointments/new?scheduledDate=${encodeURIComponent(dateParam)}&durationMinutes=${durationMinutes}`);
   };
 
-  const statusConfig: Record<AppointmentStatus, { label: string; color: string; icon: string; gradient: string }> = {
-    reserved: {
-      label: 'Reservada',
-      color: 'status-reserved',
-      icon: '📅',
-      gradient: 'linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%)'
-    },
-    in_progress: {
-      label: 'En Atención',
-      color: 'status-in-progress',
-      icon: '⏳',
-      gradient: 'linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)'
-    },
-    attended: {
-      label: 'Atendida',
-      color: 'status-attended',
-      icon: '✅',
-      gradient: 'linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%)'
-    },
-    cancelled: {
-      label: 'Cancelada',
-      color: 'status-cancelled',
-      icon: '❌',
-      gradient: 'linear-gradient(135deg, #fee2e2 0%, #fecaca 100%)'
-    },
-    no_show: {
-      label: 'No asistió',
-      color: 'status-no-show',
-      icon: '⚠️',
-      gradient: 'linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)'
-    }
+  const statusConfig: Record<AppointmentStatus, { label: string }> = {
+    reserved: { label: 'Reservada' },
+    in_progress: { label: 'En Atención' },
+    attended: { label: 'Atendida' },
+    cancelled: { label: 'Cancelada' },
+    no_show: { label: 'No asistió' },
   };
+
 
   const getInitials = (firstName: string, lastName: string) => {
     return `${firstName.charAt(0)}${lastName.charAt(0)}`.toUpperCase();

@@ -9,6 +9,7 @@ import {
   mailSettingsService,
 } from '../../services/mailSettings.service';
 import '../../styles/mail-settings.css';
+import { ConfirmModal } from '../ConfirmModal';
 
 /** Datos de conexión de los proveedores más comunes: el admin sólo escribe su correo y contraseña. */
 const PRESETS: { id: string; label: string; host: string; port: number; security: SmtpSecurity }[] = [
@@ -75,6 +76,7 @@ export function MailSettingsSection() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [preset, setPreset] = useState(PRESETS[0].id);
   const [busy, setBusy] = useState<'save' | 'test' | 'clear' | 'disconnect' | MailProvider | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(readOAuthResult);
 
   const apply = useCallback((next: MailSettingsStatus) => {
@@ -165,7 +167,7 @@ export function MailSettingsSection() {
     });
 
   const handleClear = () => {
-    if (!window.confirm('¿Quitar este correo? Los correos volverán a salir con el correo del servidor (.env), si hay uno.')) return;
+    setConfirmClear(false);
     run('clear', async () => {
       try {
         apply(await mailSettingsService.clear());
@@ -207,7 +209,7 @@ export function MailSettingsSection() {
           </button>
         )}
         {status.mode === 'smtp' && (
-          <button type="button" className="mail-btn mail-btn--ghost" onClick={handleClear} disabled={!!busy}>
+          <button type="button" className="mail-btn mail-btn--ghost" onClick={() => setConfirmClear(true)} disabled={!!busy}>
             <Unplug size={14} />Quitar este correo
           </button>
         )}
@@ -316,6 +318,15 @@ export function MailSettingsSection() {
           Guardar correo
         </button>
       </form>
+
+      <ConfirmModal
+        isOpen={confirmClear}
+        title="Quitar correo de envío"
+        message="¿Quitar este correo? Los correos volverán a salir con el correo del servidor (.env), si hay uno."
+        confirmLabel="Quitar correo"
+        onConfirm={handleClear}
+        onCancel={() => setConfirmClear(false)}
+      />
     </Section>
   );
 }
