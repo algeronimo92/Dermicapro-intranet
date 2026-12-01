@@ -14,6 +14,17 @@ export const SYSTEM_CANCEL_REASON = {
   APPOINTMENT_REVERTED: 'appointment_reverted',
 } as const;
 
+/**
+ * Las comisiones que atan a su paquete: todas, salvo la que el sistema canceló
+ * al deshacerse la atención (ya no hay nada calculado sobre ese paquete).
+ */
+export const BINDING_COMMISSIONS = {
+  OR: [
+    { systemCancelReason: null },
+    { systemCancelReason: { not: SYSTEM_CANCEL_REASON.APPOINTMENT_REVERTED } },
+  ],
+} satisfies Prisma.CommissionWhereInput;
+
 /** Lo que hace falta del paquete vendido para calcular su comisión. */
 export interface CommissionableServiceInstance {
   id: string;

@@ -269,7 +269,8 @@ App.tsx (routing) → Pages → Components
 2. **sessionNumber is required, not inferred.** The controller rejects any
    session without `servicePackageId` and `sessionNumber`
    (`'Cada sesión debe tener servicePackageId y sessionNumber'`). The caller
-   decides the number; the backend does not pick the next free slot.
+   decides the number; the backend does not pick the next free slot, but it
+   checks it (see "Appointment sessions" below).
 
 3. **Commission Creation:** one commission per `ServiceInstance`, created when
    its first session is marked as `attended` (`POST /appointments/:id/attend`,
@@ -282,6 +283,39 @@ App.tsx (routing) → Pages → Components
    (`system_cancel_reason = 'appointment_reverted'`) and is born again at the next
    attended session; an `approved` or `paid` one blocks undoing it (409). Totals
    only add `pending`, `approved` and `paid` (`EARNED_COMMISSION_STATUSES`).
+
+**Appointment sessions (`services/appointmentSessions.service.ts`):**
+- An **occupied** session is a non-deleted session in a `reserved`,
+  `in_progress` or `attended` appointment (`OCCUPYING_STATUSES`). `no_show` and
+  `cancelled` appointments free their session number, so the patient can
+  reschedule that same session. The frontend uses the same definition
+  (`frontend/src/utils/sessionOccupancy.ts`).
+- Creating or editing an appointment only checks what the request changes (an
+  old appointment with odd data can still be edited). New sessions: package of
+  the same patient, not concluded, integer `1 ≤ sessionNumber ≤ totalSessions`,
+  not occupied and not repeated in the request (`assertCanSchedule`, with the
+  packages locked by `lockPackagesForScheduling`, so two appointments cannot
+  take the same session). A new package always takes `totalSessions` from the
+  catalog, never from the request.
+- Editar cita (`sessionOperations`): the appointment must keep at least one
+  treatment; `toDelete` is rejected on an attended appointment, and when it
+  would leave without occupied sessions a package that has a payment order or
+  a commission (`assertCanRemove`). Selling another package of the same service
+  in the request that removes a session of a started package (attended session
+  or commission) is rejected: after the first session there is no "change
+  package" from Editar cita. A package left without sessions is physically
+  deleted only if it has no payment order, commission, adjustment or conclusion.
+- Status changes (`assertStatusChangeAllowed`): an appointment with a session of
+  a concluded package cannot go to `reserved`/`in_progress` nor be attended;
+  `no_show`/`cancelled` → `reserved`/`in_progress` is rejected if one of its
+  session numbers was already rescheduled in another appointment, and a
+  `no_show` appointment without treatments cannot be reactivated.
+- Cancelling an appointment releases the unpaid debt of a package left without
+  sessions (`releaseOrphanedServiceInstanceDebt`), except for a concluded
+  package or one with adjustments.
+- `ServiceInstance.completedSessions` is never written (always 0). Sessions done
+  are counted from attended appointments (`countAttendedSessions`); the payment
+  order endpoints return them as `attendedSessions`.
 
 **Soft Deletes:**
 - Appointments: Changed to status `cancelled` (not deleted)
@@ -303,8 +337,9 @@ single instance, a consolidated order, creation from a list of
   `totalAmount` (sum of `finalPrice` of its packages) and `status`. Status is
   derived, never set by hand; a cancelled order never revives. Call it inside
   the transaction that changed payments or prices.
-- Lock order everywhere: payment order (`lockPaymentOrder`) → package → patient
-  (`adjustPatientBalance`).
+- Lock order everywhere: appointment (when the operation starts from one,
+  `lockAppointment`) → payment order (`lockPaymentOrder`) → package
+  (`lockPackageCommissions`, an advisory lock) → patient (`adjustPatientBalance`).
 - `POST /payments` (`services/payments.service.ts` `validateNewPayment`) only
   takes order payments (`payment_order_payment` with `paymentOrderId`),
   `service_payment`, and `penalty`/`other` without an order and not paid with
@@ -453,7 +488,7 @@ make migrate-reset
 ## Known Issues & Incomplete Features
 
 1. **Appointment Conflicts:** No validation to prevent double-booking the same time slot
-2. **Session Validation:** No validation that `sessionNumber <= ServiceInstance.totalSessions`. A Postgres CHECK cannot express it (it spans two tables); the `dermicapro_sessions_over_package` metric detects violations after the fact.
+2. **Session Validation:** `sessionNumber <= ServiceInstance.totalSessions` and "no repeated occupied number" are enforced by the API when a session is created (see "Appointment sessions"), not by the database: a Postgres CHECK cannot express them (they span two tables). Sessions saved before that validation may still break them; the `dermicapro_sessions_over_package` metric detects those.
 3. **Service Permissions:** Some service endpoints should be admin-only but currently allow all authenticated users
 4. **Overpayment:** `POST /payments` does not reject paying more than the order's balance; the order stays `paid` and the surplus is not moved to the patient's balance
 

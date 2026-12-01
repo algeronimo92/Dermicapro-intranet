@@ -15,6 +15,8 @@ import { PackageGroupView } from '../components/PackageGroupView';
 import { ImageViewer } from '../components/ImageViewer';
 import { DateTimePicker } from '../components/DateTimePicker';
 import { packageSimulator } from '../utils/packageSimulation';
+import { nextFreeSessionNumber, occupiedSessionNumbers } from '../utils/sessionOccupancy';
+import { apiErrorMessage } from '../utils/apiError';
 import { formatDate } from '../utils/dateUtils';
 import PendingSessionsPicker from '../components/PendingSessionsPicker';
 import {
@@ -338,10 +340,8 @@ export const AppointmentFormPage: React.FC = () => {
         orderId = selectedSessionOrderId;
         const selectedOrder = patientOrders.find(o => o.id === selectedSessionOrderId);
         if (selectedOrder) {
-          // Find next available session number
-          const appointmentServices = selectedOrder.appointmentServices || [];
-          const nonCancelledAppointments = appointmentServices.filter((a: any) => a.appointment?.status !== 'cancelled') || [];
-          const occupiedNumbers = new Set(nonCancelledAppointments.map((a: any) => a.sessionNumber).filter(Boolean));
+          // Primer número libre: las citas canceladas y «no asistió» liberan el suyo
+          const occupiedNumbers = occupiedSessionNumbers(selectedOrder.appointmentServices);
 
           // IMPORTANTE: También considerar sesiones que ya están en allSessions para este paquete
           const sessionsInForm = allSessions.filter(s => s.orderId === selectedSessionOrderId);
@@ -351,10 +351,7 @@ export const AppointmentFormPage: React.FC = () => {
             }
           });
 
-          sessionNumber = 1;
-          while (occupiedNumbers.has(sessionNumber)) {
-            sessionNumber++;
-          }
+          sessionNumber = nextFreeSessionNumber(occupiedNumbers);
         }
       }
     } else {
@@ -386,17 +383,11 @@ export const AppointmentFormPage: React.FC = () => {
   };
 
   const handleQuickAddFromOrder = (order: Order) => {
-    const appointmentServices = order.appointmentServices || [];
-    // Solo occupied: attended + reserved + in_progress (cancelled y no_show liberan el slot)
-    const active = appointmentServices.filter((a: any) => {
-      const s = a.appointment?.status;
-      return s === 'attended' || s === 'reserved' || s === 'in_progress';
-    });
-    const occupiedNumbers = new Set(active.map((a: any) => a.sessionNumber).filter(Boolean));
+    // Solo ocupadas: atendidas, reservadas y en atención (canceladas y «no asistió» liberan su número)
+    const occupiedNumbers = occupiedSessionNumbers(order.appointmentServices);
     const sessionsInForm = allSessions.filter(s => s.orderId === order.id);
     sessionsInForm.forEach(s => { if (s.sessionNumber) occupiedNumbers.add(s.sessionNumber); });
-    let sessionNumber = 1;
-    while (occupiedNumbers.has(sessionNumber)) sessionNumber++;
+    const sessionNumber = nextFreeSessionNumber(occupiedNumbers);
 
     const servicePackageId = order.servicePackageId;
     setAllSessions(prev => [...prev, { servicePackageId, orderId: order.id, sessionNumber }]);
@@ -677,9 +668,9 @@ export const AppointmentFormPage: React.FC = () => {
     const activeSessions = allSessions.filter(s => !s.markedForDeletion);
     if (!isEditMode && allSessions.length === 0) {
       newErrors.sessions = 'Debe agregar al menos una sesión a realizar';
-    } else if (isEditMode && activeSessions.length === 0 && allSessions.every(s => s.markedForDeletion)) {
-      // En edición, si todas las sesiones se van a eliminar, advertir pero no bloquear
-      // (el backend lo maneja con soft-delete)
+    } else if (isEditMode && allSessions.length > 0 && activeSessions.length === 0) {
+      // Una cita sin tratamientos no es una cita: el servidor también lo rechaza
+      newErrors.sessions = 'La cita debe quedar con al menos un tratamiento. Si el paciente ya no vendrá, cancele la cita';
     }
     if (!formData.scheduledDate) {
       newErrors.scheduledDate = 'La fecha y hora son requeridas';
@@ -783,7 +774,12 @@ export const AppointmentFormPage: React.FC = () => {
 
       navigate(returnTo);
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Error al guardar cita');
+      setError(apiErrorMessage(err, err.response?.data?.message || 'Error al guardar cita'));
+      // El aviso sale arriba del formulario y el botón de guardar está abajo:
+      // sin esto, un rechazo del servidor parece que no hizo nada.
+      setTimeout(() => {
+        document.querySelector('.alert-error')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 100);
     } finally {
       setIsSaving(false);
     }
@@ -1012,10 +1008,9 @@ export const AppointmentFormPage: React.FC = () => {
                       .filter(order => order.servicePackageId === selectedSessionServiceId)
                       .map(order => {
                         const appointmentServices = order.appointmentServices || [];
-                        const nonCancelledAppointments = appointmentServices.filter((a: any) => a.appointment?.status !== 'cancelled') || [];
-                        const pendingAppointments = nonCancelledAppointments.filter((a: any) => a.appointment?.status === 'reserved');
-                        const hasPending = pendingAppointments.length > 0;
-                        const occupiedNumbers = new Set(nonCancelledAppointments.map((a: any) => a.sessionNumber).filter(Boolean));
+                        const hasPending = appointmentServices.some((a: any) => a.appointment?.status === 'reserved');
+                        // Las citas canceladas y «no asistió» liberan su número de sesión
+                        const occupiedNumbers = occupiedSessionNumbers(appointmentServices);
 
                         // IMPORTANTE: También contar sesiones que ya están en allSessions para este paquete
                         const sessionsInForm = allSessions.filter(s => s.orderId === order.id);

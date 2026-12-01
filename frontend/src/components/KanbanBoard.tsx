@@ -8,6 +8,7 @@ import {
 } from '../config/appointmentStateMachine.config';
 import { useAuth } from '../contexts/AuthContext';
 import { appointmentsService } from '../services/appointments.service';
+import { apiErrorMessage } from '../utils/apiError';
 import { usersService, StaffUser } from '../services/users.service';
 import { CalendarClock, Hourglass, CheckCircle2, UserX, XCircle, Clock, User as UserIcon, GripVertical, LucideIcon } from 'lucide-react';
 
@@ -199,7 +200,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     try {
       await onStatusChange(idToUpdate, targetStatus);
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.message || err.message || 'Error al cambiar el estado');
+      setErrorMsg(apiErrorMessage(err, err.message || 'Error al cambiar el estado'));
     }
   };
 
@@ -257,7 +258,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     try {
       await onStatusChange(idToUpdate, targetStatus);
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.message || err.message || 'Error al cambiar el estado');
+      setErrorMsg(apiErrorMessage(err, err.message || 'Error al cambiar el estado'));
     }
   };
 
