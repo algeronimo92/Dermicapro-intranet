@@ -202,7 +202,7 @@ dermicapro/
 ├── docker-compose.yml           # Orquestación de servicios
 ├── .env.example                 # Variables de entorno de ejemplo
 ├── .env                         # Variables de entorno (gitignored)
-├── DOCKER-README.md            # Esta documentación
+├── docs/operacion/DOCKER-README.md  # Esta documentación
 ├── backend/
 │   ├── Dockerfile              # Multi-stage: builder, production, development
 │   └── .dockerignore           # Archivos excluidos del build
@@ -424,7 +424,7 @@ Hacer en este orden, una vez, antes de usar el inventario en serio:
    Inventario», revisar cada rol: quién registra compras, devoluciones y
    conteos, y que ningún rol tenga «Registrar conteo» a medias (el botón no
    aparece y nada lo explica).
-9. **Carga inicial del inventario**, siguiendo [GUIA_INVENTARIO.md](GUIA_INVENTARIO.md):
+9. **Carga inicial del inventario**, siguiendo [GUIA_INVENTARIO.md](../guias/GUIA_INVENTARIO.md):
    fichas por estante, compra «Carga inicial» con lo contado y el primer conteo
    el mismo día. El stock nunca se escribe a mano: entra como compra.
 

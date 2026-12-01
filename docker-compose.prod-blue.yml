@@ -20,7 +20,7 @@ services:
       # tráfico) en vez de firmar sesiones con una cadena pública. Si el .env del
       # servidor nunca lo tuvo, poner el valor que se venía usando: cambiarlo
       # cierra todas las sesiones y, sin SETTINGS_ENCRYPTION_KEY, deja ilegibles
-      # la clave de Gemini y la del correo guardadas (ver DOCKER-README.md).
+      # la clave de Gemini y la del correo guardadas (ver docs/operacion/DOCKER-README.md).
       JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET en el .env del servidor}
       CORS_ORIGIN: ${CORS_ORIGIN:-https://dermicapro.app}
       # Protege GET /metrics; el mismo valor lo lee Prometheus.

@@ -217,7 +217,7 @@ Complete feature list for the DermicaPro clinic management system, organized by 
 
 Implemented. The module only controls stock: there are no product sales yet.
 Business rules: [REGLAS_DE_NEGOCIO.md](REGLAS_DE_NEGOCIO.md#inventario); staff
-guide (Spanish): [GUIA_INVENTARIO.md](GUIA_INVENTARIO.md).
+guide (Spanish): [GUIA_INVENTARIO.md](../guias/GUIA_INVENTARIO.md).
 
 - ✅ Products for sale (dermocosmetics) and clinic supplies, each with its own categories
 - ✅ Product photo, minimum stock (alert) and target stock (restock reference)
@@ -421,6 +421,6 @@ guide (Spanish): [GUIA_INVENTARIO.md](GUIA_INVENTARIO.md).
 
 ---
 
-For technical details, see [PROJECT_SUMMARY.md](./PROJECT_SUMMARY.md)
-For installation, see [INSTALLATION.md](./INSTALLATION.md)
-For quick start, see [QUICK_START.md](./QUICK_START.md)
+For technical details, see [PROJECT_SUMMARY.md](../historico/PROJECT_SUMMARY.md)
+For installation, see [INSTALLATION.md](../historico/INSTALLATION.md)
+For quick start, see [QUICK_START.md](../historico/QUICK_START.md)

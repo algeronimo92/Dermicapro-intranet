@@ -5,8 +5,8 @@ cómo contar cada día, cómo registrar lo que llega y lo que se devuelve, y qu�
 hacer cuando algo salió mal. Está pensada para usarla desde el celular.
 
 > Para quien administra: las reglas completas están en
-> [REGLAS_DE_NEGOCIO.md](REGLAS_DE_NEGOCIO.md#inventario) y la lista para la
-> salida a producción en [DOCKER-README.md](DOCKER-README.md).
+> [REGLAS_DE_NEGOCIO.md](../negocio/REGLAS_DE_NEGOCIO.md#inventario) y la lista para la
+> salida a producción en [DOCKER-README.md](../operacion/DOCKER-README.md).
 
 ---
 

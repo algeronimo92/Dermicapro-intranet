@@ -418,10 +418,10 @@ Makefile                    # Comandos simplificados
 start-docker.sh             # Script de inicio
 
 # Documentación
-DOCKER-README.md            # Guía completa
-DOCKER-BEST-PRACTICES.md    # Mejores prácticas
-DOCKER-MIGRATION-SUMMARY.md # Resumen de migración
-DOCKER-CHEATSHEET.md        # Este archivo
+docs/operacion/DOCKER-README.md            # Guía completa
+docs/operacion/DOCKER-BEST-PRACTICES.md    # Mejores prácticas
+docs/historico/DOCKER-MIGRATION-SUMMARY.md # Resumen de migración
+docs/operacion/DOCKER-CHEATSHEET.md        # Este archivo
 ```
 
 ## Tips y Trucos
