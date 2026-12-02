@@ -20,6 +20,7 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/employees',   label: 'Empleados',        icon: 'UserCog',                   roles: [Role.admin], section: 'Gestión' },
   { to: '/commissions', label: 'Comisiones',       icon: 'BadgeDollarSign',           roles: [Role.admin], section: 'Gestión' },
   { to: '/payments',    label: 'Pagos',             icon: 'Banknote',                  roles: [Role.admin], section: 'Gestión' },
+  { to: '/debts',       label: 'Deudas',            icon: 'HandCoins',                 roles: [Role.admin], section: 'Gestión' },
   { to: '/inventory',   label: 'Inventario',        icon: 'Package',                   roles: 'all', module: 'inventory', section: 'Gestión' },
   { to: '/invoices',    label: 'Facturas',          icon: 'FileText',                  roles: 'all', module: 'invoices', section: 'Gestión' },
   { to: '/analytics',   label: 'Analíticas',       icon: 'BarChart3',                 roles: [Role.admin], section: 'Análisis' },

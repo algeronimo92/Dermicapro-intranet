@@ -1654,4 +1654,51 @@ dueña, `backend/src/services/inventory/`, `backend/src/constants/modules.ts` y
 
 ---
 
+## Deudas pendientes
+
+Módulo **Deudas** del menú (sólo administración): la lista de todos los
+pacientes que todavía deben, para hacer seguimiento de cobranza. Sólo consulta;
+el cobro se sigue registrando en la orden de pago del paciente.
+
+### Qué es deuda
+
+- Lo que falta pagar de cada **orden de pago** no cancelada (los pagos anulados
+  no cuentan y lo devuelto a saldo vuelve a deberse).
+- Más los **paquetes vendidos que todavía no tienen orden de pago**, a su precio
+  final.
+- Es la misma cuenta que «Deuda pendiente» en la ficha del paciente y que las
+  cuentas por cobrar de Analíticas: los tres números coinciden.
+- El **saldo a favor no se resta**: se muestra aparte, porque el sistema no lo
+  aplica solo a una deuda.
+- Una orden pagada de más no le resta deuda a otra orden del mismo paciente.
+
+### Situación del paciente
+
+| Situación | Cuándo |
+|-----------|--------|
+| **Sin ningún pago** | No ha pagado nada de lo que debe (tenga o no orden de pago) |
+| **Pagando por partes** | Ya pagó algo de alguna de las órdenes que todavía debe |
+
+### Lo que muestra
+
+- Resumen de toda la clínica: total por cobrar, pacientes que deben y cuánto
+  corresponde a cada situación.
+- Por paciente: cuánto debe, cuánto pagó de eso, último pago y desde cuándo
+  debe. Al desplegarlo: cada tratamiento con sus sesiones hechas, próxima cita,
+  saldo a favor y quién lo vendió.
+- **Antigüedad:** días desde la deuda más antigua del paciente (la fecha de la
+  orden de pago o, sin orden, la de la venta), en tramos de hasta 30, 31 a 60,
+  61 a 90 y más de 90 días. Las órdenes no tienen fecha de vencimiento en uso,
+  así que no hay «vencido».
+- Búsqueda por nombre, DNI o teléfono; orden por mayor deuda, deuda más antigua
+  o más tiempo sin pagar; descarga a Excel de la lista filtrada (hojas
+  «Pacientes» y «Detalle»).
+
+### Pendiente de decidir
+
+- Si ventas debe ver el módulo (todos los pacientes o sólo los que vendió).
+- Recordatorios por WhatsApp y compromisos de pago con fecha.
+
+---
+
 **Fin del documento de Reglas de Negocio**

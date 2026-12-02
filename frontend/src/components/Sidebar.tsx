@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, CalendarDays, Syringe, UserCog,
   BadgeDollarSign, BarChart3, Palette, CircleUser, Settings, FileText,
   LogOut, ChevronsLeft, ChevronsRight, LucideIcon, AlertTriangle, Timer, Menu, X, Banknote,
-  CalendarPlus, Sun, Moon, Package,
+  CalendarPlus, Sun, Moon, Package, HandCoins,
 } from 'lucide-react';
 import { NavItem } from '../config/navigation.config';
 import { useTheme } from '../contexts/ThemeContext';
@@ -13,7 +13,7 @@ import { NotificationBell } from './NotificationBell';
 
 const ICON_MAP: Record<string, LucideIcon> = {
   LayoutDashboard, Users, CalendarDays, Syringe, UserCog,
-  BadgeDollarSign, BarChart3, Palette, CircleUser, Settings, Banknote, FileText, Package,
+  BadgeDollarSign, BarChart3, Palette, CircleUser, Settings, Banknote, FileText, Package, HandCoins,
 };
 
 const COLLAPSED_KEY = 'dermicapro_sidebar_collapsed';

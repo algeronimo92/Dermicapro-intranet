@@ -447,6 +447,24 @@ single instance, a consolidated order, creation from a list of
   show "Cobrado" only.
 - Balance movements include withdrawals (`out`) and their voiding (`in`).
 
+**Pending debts (`services/debts.service.ts`, menu «Deudas», `/debts`):**
+- `GET /debts` and `GET /debts/export` (Excel), admin only, read-only. Who owes
+  in the whole clinic, one row per patient with its `items` (a payment order
+  with balance, or a package without payment order).
+- Same definition as «Deuda pendiente» on the patient card
+  (`getPaymentOrderSummary`): `orderBalance` of every non-cancelled order plus
+  `PENDING_BILLING` packages at `finalPrice`. The account balance is shown but
+  never subtracted. Anything that needs "who owes / how much is receivable"
+  uses `getDebtors` (Analíticas → Clientes and Finanzas already do), never its
+  own sum.
+- `situation`: `partial` if the patient paid something of what they still owe,
+  else `unpaid`. `daysOwing` are clinic days since the oldest item (`since` =
+  order date or, without order, sale date); age buckets 0-30, 31-60, 61-90, 90+.
+  `PaymentOrder.dueDate` is not used (no screen sets it).
+- Filters (`search`, `situation`, `age`), `sort` (`debt`, `oldest`,
+  `lastPayment`) and pagination are applied in memory after building the list;
+  `summary` is always of the whole clinic and `filtered` of what matches.
+
 **Analytics System:**
 Complex analytics architecture in `services/analytics/`:
 - `sales.analytics.service.ts` - Revenue, conversion metrics

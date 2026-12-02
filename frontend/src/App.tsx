@@ -24,6 +24,7 @@ import { EmployeeDetailPage } from './pages/EmployeeDetailPage';
 import { ServicesPage } from './pages/ServicesPage';
 import CommissionsPage from './pages/CommissionsPage';
 import { PaymentsAdminPage } from './pages/PaymentsAdminPage';
+import { DebtsPage } from './pages/DebtsPage';
 import { InvoicesPage } from './pages/InvoicesPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { InventoryLayout } from './components/inventory/InventoryLayout';
@@ -245,6 +246,7 @@ function DashboardLayout() {
                   <Route path="/employees/:id" element={<EmployeeDetailPage />} />
                   <Route path="/commissions" element={<CommissionsPage />} />
                   <Route path="/payments" element={<PaymentsAdminPage />} />
+                  <Route path="/debts" element={isAdmin ? <DebtsPage /> : <Navigate to="/" replace />} />
                   <Route path="/profile" element={<ProfilePage />} />
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="/analytics" element={<AnalyticsPage />} />
