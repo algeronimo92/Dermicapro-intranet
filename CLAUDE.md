@@ -344,6 +344,14 @@ App.tsx (routing) → Pages → Components
   `no_show`/`cancelled` → `reserved`/`in_progress` is rejected if one of its
   session numbers was already rescheduled in another appointment, and a
   `no_show` appointment without treatments cannot be reactivated.
+  Reactivating a `cancelled` appointment first gives back the sessions its
+  cancellation removed (`restoreCancelledSessions`: only `deleteReason` «Cita
+  cancelada» of its latest cancellation, one per package + number), so those
+  checks see them; 409 «Cree una cita nueva» if the package changed after the
+  cancellation or the number no longer fits. It locks packages only (no payment
+  order: reactivating needs no UPDATE on it), and the same request cannot also
+  carry `sessionOperations` (400: reactivate first, then edit). Before this, a reactivated appointment came back empty (those
+  older ones stay empty until cancelled and reactivated again).
 - Cancelling an appointment releases the unpaid debt of a package left without
   sessions (`releaseOrphanedServiceInstanceDebt`), except for a concluded
   package or one with adjustments.

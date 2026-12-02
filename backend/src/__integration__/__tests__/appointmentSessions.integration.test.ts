@@ -163,6 +163,7 @@ afterAll(async () => {
   await prisma.session.deleteMany({ where: { serviceInstance: patients } });
   await prisma.appointmentAttendee.deleteMany({ where: { appointment: patients } });
   await prisma.appointment.deleteMany({ where: patients });
+  await prisma.serviceInstanceAdjustment.deleteMany({ where: patients });
   await prisma.serviceInstance.deleteMany({ where: patients });
   await prisma.paymentOrder.deleteMany({ where: patients });
   await prisma.patient.deleteMany({ where: { id: { in: patientIds } } });
@@ -447,6 +448,100 @@ describe('al cancelar, avisa de los tratamientos que quedan sin cita', () => {
 
     await db.serviceInstance.update({ where: { id: packageId }, data: { concludedAt: new Date(), concludedById: userId } });
     expect((await edit(appointmentId, { status: 'cancelled' })).body.packagesWithoutAppointment).toEqual([]);
+  });
+});
+
+describe('reactivar una cita cancelada le devuelve sus tratamientos', () => {
+  const live = (db: PrismaClient, appointmentId: string) =>
+    db.session.findMany({ where: { appointmentId, deletedAt: null }, select: { serviceInstanceId: true, sessionNumber: true } });
+
+  dbIt('vuelve con su sesión y, al cancelarla otra vez, pregunta de nuevo', async (db) => {
+    const { appointmentId, packageId } = await patientWithX3(db);
+    expect((await edit(appointmentId, { status: 'cancelled' })).body.packagesWithoutAppointment).toHaveLength(1);
+
+    expect((await edit(appointmentId, { status: 'reserved' })).status).toBe(200);
+    expect(await live(db, appointmentId)).toEqual([{ serviceInstanceId: packageId, sessionNumber: 1 }]);
+    const restored = await db.session.findFirstOrThrow({ where: { appointmentId } });
+    expect(restored).toMatchObject({ deletedAt: null, deletedById: null, deleteReason: null });
+
+    const again = await edit(appointmentId, { status: 'cancelled' });
+    expect(again.body.packagesWithoutAppointment).toEqual([expect.objectContaining({ id: packageId })]);
+    // Tercera vuelta: una sola sesión, no dos.
+    expect((await edit(appointmentId, { status: 'reserved' })).status).toBe(200);
+    expect(await live(db, appointmentId)).toHaveLength(1);
+  });
+
+  dbIt('solo vuelve lo de la última cancelación, y no se mezcla con editar tratamientos', async (db) => {
+    const { patientId, appointmentId, packageId } = await patientWithX3(db);
+    // Como quedaba antes del arreglo: P #1 dado de baja por una cancelación vieja.
+    await edit(appointmentId, { status: 'cancelled' });
+    await db.session.updateMany({ where: { appointmentId }, data: { deletedAt: new Date(Date.now() - 86_400_000) } });
+    await setStatus(db, appointmentId, 'reserved');
+    expect((await edit(appointmentId, { sessionOperations: { toCreate: [sessionOf(packageId, 2)] } })).status).toBe(200);
+    await edit(appointmentId, { status: 'cancelled' });
+    expect((await book(patientId, [sessionOf(packageId, 1)])).status).toBe(201);
+
+    expect((await edit(appointmentId, { status: 'reserved' })).status).toBe(200);
+    expect(await live(db, appointmentId)).toEqual([{ serviceInstanceId: packageId, sessionNumber: 2 }]);
+
+    await edit(appointmentId, { status: 'cancelled' });
+    const mixed = await edit(appointmentId, { status: 'reserved', sessionOperations: { toCreate: [sessionOf(packageId, 2)] } });
+    expect(mixed.status).toBe(400);
+    expect(await live(db, appointmentId)).toEqual([]);
+  });
+
+  dbIt('no vuelve lo que se quitó por otro motivo', async (db) => {
+    const { appointmentId, packageId } = await patientWithX3(db);
+    await edit(appointmentId, { status: 'cancelled' });
+    await db.session.updateMany({ where: { appointmentId }, data: { deleteReason: 'Tratamiento concluido' } });
+
+    expect((await edit(appointmentId, { status: 'reserved' })).status).toBe(200);
+    expect(await live(db, appointmentId)).toEqual([]);
+    expect(packageId).toBeTruthy();
+  });
+
+  dbIt('si esa sesión ya se agendó en otra cita, no se reactiva', async (db) => {
+    const { patientId, appointmentId, packageId } = await patientWithX3(db);
+    await edit(appointmentId, { status: 'cancelled' });
+    expect((await book(patientId, [sessionOf(packageId, 1)])).status).toBe(201);
+
+    const result = await edit(appointmentId, { status: 'reserved' });
+    expect(result.status).toBe(409);
+    expect(result.body.error).toMatch(/ya se agendó en otra cita/);
+    expect(await live(db, appointmentId)).toEqual([]);
+    expect((await db.appointment.findUniqueOrThrow({ where: { id: appointmentId } })).status).toBe('cancelled');
+  });
+
+  dbIt('si el paciente ya no lo quiso (tratamiento concluido), no se reactiva', async (db) => {
+    const { appointmentId, packageId } = await patientWithX3(db);
+    await edit(appointmentId, { status: 'cancelled' });
+    await db.serviceInstance.update({ where: { id: packageId }, data: { concludedAt: new Date(), concludedById: userId } });
+
+    const result = await edit(appointmentId, { status: 'reserved' });
+    expect(result.status).toBe(409);
+    expect(result.body.error).toMatch(/ya fue concluido/);
+    expect(await live(db, appointmentId)).toEqual([]);
+  });
+
+  dbIt('si el paquete cambió después de cancelar, pide una cita nueva', async (db) => {
+    const { patientId, appointmentId, packageId } = await patientWithX3(db);
+    await edit(appointmentId, { status: 'cancelled' });
+    const pkg = await db.serviceInstance.findUniqueOrThrow({ where: { id: packageId } });
+    await db.serviceInstanceAdjustment.create({
+      data: {
+        serviceInstanceId: packageId, patientId, kind: 'package_change', reason: 'prueba',
+        createdById: userId, clientRequestId: randomUUID(),
+        servicePackageIdBefore: pkg.servicePackageId, servicePackageIdAfter: pkg.servicePackageId,
+        totalSessionsBefore: 3, totalSessionsAfter: 3,
+        finalPriceBefore: pkg.finalPrice, finalPriceAfter: pkg.finalPrice,
+        discountBefore: pkg.discount, discountAfter: pkg.discount,
+        attendedSessions: 0, paidNetBefore: 0, balanceDelta: 0, balanceAfter: 0,
+      },
+    });
+
+    const result = await edit(appointmentId, { status: 'reserved' });
+    expect(result.status).toBe(409);
+    expect(result.body.error).toMatch(/cambió de paquete después de cancelar/);
   });
 });
 
