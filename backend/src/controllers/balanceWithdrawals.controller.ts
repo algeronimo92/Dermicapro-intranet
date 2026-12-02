@@ -2,7 +2,9 @@ import { Request, Response } from 'express';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import {
   createBalanceWithdrawal,
+  listBalanceWithdrawals,
   parseWithdrawalInput,
+  parseWithdrawalListFilters,
   voidBalanceWithdrawal,
 } from '../services/balanceWithdrawal.service';
 
@@ -37,5 +39,18 @@ export const voidWithdrawal = async (req: Request, res: Response): Promise<void>
     res.json(await voidBalanceWithdrawal(req.user!.id, req.params.id, req.body?.reason));
   } catch (error) {
     fail(req, res, error, 'Error al anular el retiro de saldo');
+  }
+};
+
+/**
+ * GET /balance-withdrawals — retiros de toda la clínica, del más reciente al
+ * más antiguo (sólo administración). Filtros: `method`, `search` (paciente),
+ * `includeVoided=true`, `page`, `limit`.
+ */
+export const listWithdrawals = async (req: Request, res: Response): Promise<void> => {
+  try {
+    res.json(await listBalanceWithdrawals(parseWithdrawalListFilters(req.query)));
+  } catch (error) {
+    fail(req, res, error, 'Error al obtener los retiros de saldo');
   }
 };

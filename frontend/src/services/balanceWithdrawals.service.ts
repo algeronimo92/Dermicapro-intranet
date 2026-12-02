@@ -38,7 +38,44 @@ export interface WithdrawalResult {
   replayed: boolean;
 }
 
+/** Un retiro en la lista de toda la clínica (pantalla Pagos, sólo administración). */
+export interface WithdrawalListItem {
+  id: string;
+  amount: number;
+  method: PaymentMethod;
+  note: string;
+  /** Saldo a favor que le quedó al paciente tras el retiro. */
+  balanceAfter: number;
+  createdAt: string;
+  patient: { id: string; firstName: string; lastName: string; dni: string | null };
+  createdBy: { id: string; firstName: string; lastName: string };
+  voided: boolean;
+  voidedAt: string | null;
+  voidReason: string | null;
+  voidedBy: { id: string; firstName: string; lastName: string } | null;
+}
+
+export interface WithdrawalListFilters {
+  page?: number;
+  limit?: number;
+  method?: WithdrawalMethod;
+  search?: string;
+  includeVoided?: boolean;
+}
+
+export interface WithdrawalList {
+  data: WithdrawalListItem[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+  /** De todo lo que cumple el filtro, no sólo de la página. */
+  totals: { activeCount: number; activeAmount: number; voidedCount: number };
+}
+
 export const balanceWithdrawalsService = {
+  async list(filters: WithdrawalListFilters = {}): Promise<WithdrawalList> {
+    const response = await api.get<WithdrawalList>('/balance-withdrawals', { params: filters });
+    return response.data;
+  },
+
   async create(patientId: string, data: WithdrawalDto): Promise<WithdrawalResult> {
     const response = await api.post<WithdrawalResult>(`/patients/${patientId}/balance-withdrawals`, data);
     return response.data;

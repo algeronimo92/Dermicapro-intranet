@@ -11,6 +11,7 @@ import { TableSkeleton } from '../components/ui/Skeleton';
 import { Pagination } from '../components/Pagination';
 import { Select } from '../components/Select';
 import { paymentMethodLabel } from '../utils/paymentMethods';
+import { WithdrawalsPanel } from '../components/payments/WithdrawalsPanel';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -91,6 +92,9 @@ export function PaymentsAdminPage() {
   const [voidError, setVoidError] = useState<string | null>(null);
 
   const [limit, setLimit] = useState(15);
+
+  // Cobros (pagos recibidos) o dinero devuelto a pacientes contra su saldo a favor.
+  const [tab, setTab] = useState<'payments' | 'withdrawals'>('payments');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -184,11 +188,11 @@ export function PaymentsAdminPage() {
               Anulación de Pagos
             </h1>
             <p style={{ margin: '4px 0 0', fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)' }}>
-              Gestiona y anula pagos registrados · Solo administradores
+              Pagos registrados y dinero devuelto a pacientes · Solo administradores
             </p>
           </div>
         </div>
-        <button
+        {tab === 'payments' && <button
           onClick={load}
           style={btnOutline}
           onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--color-primary)'; e.currentTarget.style.color = 'var(--color-primary)'; }}
@@ -196,9 +200,34 @@ export function PaymentsAdminPage() {
         >
           <RefreshCw size={15} strokeWidth={2} />
           Actualizar
-        </button>
+        </button>}
       </div>
 
+      {/* ── Cobros / Dinero devuelto ── */}
+      <div role="tablist" aria-label="Qué ver" style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--color-border-secondary)' }}>
+        {([['payments', 'Cobros'], ['withdrawals', 'Dinero devuelto']] as const).map(([key, title]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            data-testid={`payments-tab-${key}`}
+            onClick={() => setTab(key)}
+            style={{
+              padding: '10px var(--spacing-lg)', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit',
+              fontSize: 'var(--font-size-sm)', fontWeight: 'var(--font-weight-semibold)', marginBottom: -1,
+              color: tab === key ? 'var(--color-primary-text)' : 'var(--color-text-tertiary)',
+              borderBottom: `2px solid ${tab === key ? 'var(--color-primary)' : 'transparent'}`,
+            }}
+          >
+            {title}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'withdrawals' && <WithdrawalsPanel />}
+
+      {tab === 'payments' && (<>
       {/* ── Summary Cards ── */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--spacing-md)' }}>
         <SummaryCard icon={<Receipt size={20} strokeWidth={1.75} color="var(--color-primary-text)" />} iconBg="var(--color-primary-alpha-10)" label="Total en página" value={String(payments.length)} sub={`de ${total} registros`} />
@@ -346,6 +375,8 @@ export function PaymentsAdminPage() {
           />
         )}
       </div>
+
+      </>)}
 
       {/* ── Void Modal ── */}
       {voidTarget && (

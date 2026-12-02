@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { AppError } from '../../middlewares/errorHandler';
-import { parseWithdrawalInput } from '../balanceWithdrawal.service';
+import { parseWithdrawalInput, parseWithdrawalListFilters, withdrawalListWhere } from '../balanceWithdrawal.service';
 import { CashBoxMetricsService } from '../dashboard/cashBox.metrics';
 import { toBalanceMovements } from '../patientBalanceHistory.service';
 
@@ -157,5 +157,35 @@ describe('caja de hoy', () => {
     expect(where.voidedAt).toBeNull();
     expect(where.paymentMethod).toEqual({ not: 'account_credit' });
     expect(prisma.balanceWithdrawal.findMany.mock.calls[0][0].where.createdAt.gte.toISOString()).toBe('2026-08-10T05:00:00.000Z');
+  });
+});
+
+describe('los filtros de la lista de retiros', () => {
+  it('sin nada: primera página de 15, sin anulados', () => {
+    expect(parseWithdrawalListFilters({})).toEqual({ page: 1, limit: 15, method: null, search: null, includeVoided: false });
+  });
+
+  it('lee página, tamaño, método, búsqueda y «ver anulados»', () => {
+    expect(parseWithdrawalListFilters({ page: '3', limit: '50', method: 'yape', search: '  ana  ', includeVoided: 'true' }))
+      .toEqual({ page: 3, limit: 50, method: 'yape', search: 'ana', includeVoided: true });
+  });
+
+  it('valores raros de página o tamaño caen al valor por defecto, y el tamaño tiene tope', () => {
+    expect(parseWithdrawalListFilters({ page: '0', limit: '-5' })).toMatchObject({ page: 1, limit: 15 });
+    expect(parseWithdrawalListFilters({ page: 'abc', limit: '1e3' })).toMatchObject({ page: 1, limit: 15 });
+    expect(parseWithdrawalListFilters({ limit: '5000' })).toMatchObject({ limit: 100 });
+  });
+
+  it('un método que no es de retiro se rechaza', () => {
+    for (const method of ['card', 'account_credit', 'bitcoin']) {
+      expect(() => parseWithdrawalListFilters({ method })).toThrow('Método de retiro no válido');
+    }
+  });
+
+  it('la búsqueda exige cada palabra en nombre, apellido o DNI', () => {
+    expect(withdrawalListWhere({ method: null, search: null })).toEqual({});
+    const where = withdrawalListWhere({ method: 'cash', search: 'ana 4455' });
+    expect(where.method).toBe('cash');
+    expect(where.AND).toHaveLength(2);
   });
 });
