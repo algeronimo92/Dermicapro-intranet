@@ -361,6 +361,86 @@ export async function assertStatusChangeAllowed(
   }
 }
 
+/**
+ * Reactivar una cita cancelada le devuelve los tratamientos que le quitó la
+ * cancelación (sesiones dadas de baja con «Cita cancelada»). Sin esto la cita
+ * volvía «reservada» y vacía: el tratamiento seguía saliendo como pendiente y
+ * al cancelarla otra vez no había nada por qué preguntar.
+ *
+ * Sólo vuelven esas: lo que se quitó editando la cita, concluyendo el
+ * tratamiento o cambiando de paquete sigue fuera. Si una no puede volver (el
+ * paquete se cambió después de cancelar o ya no tiene ese número), no se
+ * reactiva nada: hay que crear una cita nueva. Lo demás (tratamiento concluido,
+ * número agendado en otra cita) lo comprueba después assertStatusChangeAllowed
+ * sobre las sesiones ya devueltas, dentro de la misma transacción.
+ *
+ * Llamar con la cita ya bloqueada (lockAppointment).
+ */
+export async function restoreCancelledSessions(tx: Prisma.TransactionClient, appointmentId: string): Promise<number> {
+  const removed = await tx.session.findMany({
+    where: { appointmentId, deleteReason: APPOINTMENT_CANCELLED_REASON, deletedAt: { not: null } },
+    select: { id: true, serviceInstanceId: true, sessionNumber: true, deletedAt: true },
+    orderBy: [{ deletedAt: 'desc' }, { id: 'asc' }],
+  });
+  if (removed.length === 0) return 0;
+  // Sólo las de la última cancelación (todas llevan la misma hora de baja). Una
+  // cita reactivada vacía antes de este arreglo, editada y cancelada otra vez,
+  // tiene bajas viejas de tratamientos que ya no eran suyos al cancelarse.
+  const lastCancelledAt = removed[0].deletedAt!.getTime();
+  const lastBatch = removed.filter((s) => s.deletedAt!.getTime() === lastCancelledAt);
+
+  const live = await tx.session.findMany({
+    where: { appointmentId, deletedAt: null },
+    select: { serviceInstanceId: true, sessionNumber: true },
+  });
+  const key = (s: { serviceInstanceId: string; sessionNumber: number | null }) => `${s.serviceInstanceId}:${s.sessionNumber}`;
+  const taken = new Set(live.map(key));
+  const toRestore = lastBatch.filter((session) => {
+    if (taken.has(key(session))) return false;
+    taken.add(key(session));
+    return true;
+  });
+  if (toRestore.length === 0) return 0;
+
+  const serviceInstanceIds = [...new Set(toRestore.map((s) => s.serviceInstanceId))];
+  // Reactivar no toca órdenes de pago: basta el bloqueo del paquete (bloquear la
+  // orden exigiría UPDATE sobre ella a roles que sólo reactivan citas).
+  await lockPackagesForScheduling(tx, serviceInstanceIds);
+  const schedules = await loadPackageSchedules(tx, serviceInstanceIds);
+  const changes = await tx.serviceInstanceAdjustment.groupBy({
+    by: ['serviceInstanceId'],
+    where: { serviceInstanceId: { in: serviceInstanceIds }, kind: 'package_change' },
+    _max: { createdAt: true },
+  });
+  const lastChange = new Map(changes.map((row) => [row.serviceInstanceId, row._max.createdAt]));
+
+  for (const session of toRestore) {
+    const schedule = schedules.get(session.serviceInstanceId);
+    const label = schedule?.label ?? 'el tratamiento';
+    const changedAt = lastChange.get(session.serviceInstanceId);
+    if (changedAt && session.deletedAt && changedAt.getTime() > session.deletedAt.getTime()) {
+      throw new AppError(
+        `«${label}» cambió de paquete después de cancelar esta cita. Cree una cita nueva en lugar de reactivar esta`,
+        409,
+      );
+    }
+    // Sesiones viejas sin número vuelven igual (tampoco se comprueban al reactivar).
+    const n = session.sessionNumber;
+    if (!schedule || (n !== null && (n < 1 || n > schedule.totalSessions))) {
+      throw new AppError(
+        `La sesión ${n} de «${label}» ya no existe en su paquete. Cree una cita nueva en lugar de reactivar esta`,
+        409,
+      );
+    }
+  }
+
+  await tx.session.updateMany({
+    where: { id: { in: toRestore.map((s) => s.id) } },
+    data: { deletedAt: null, deletedById: null, deleteReason: null },
+  });
+  return toRestore.length;
+}
+
 /** Sesiones realizadas (de citas atendidas) de cada paquete vendido. Los que no tienen no aparecen. */
 export async function countAttendedSessions(
   db: Pick<Prisma.TransactionClient, 'session'>,

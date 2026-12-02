@@ -819,6 +819,11 @@ haciéndose otro (un bioestimulador). Reglas del dueño:
   tratamiento sigue ahí («Sin cita agendada · su cita del 7 dic se canceló el
   2 dic», «Faltó a su cita del…», «Su cita del… quedó sin marcar») y ofrece
   «Ya no lo quiere» (o «Concluir tratamiento» si ya tiene sesiones hechas).
+- «Reactivar cita» en una cita cancelada le devuelve los tratamientos que le
+  quitó la cancelación (no los quitados al editar, concluir o cambiar de
+  paquete). No se reactiva si esa sesión ya se agendó en otra cita, si el
+  tratamiento se canceló o concluyó, o si el paquete cambió después: se crea una
+  cita nueva. Así, al volver a cancelarla, la pregunta sale otra vez.
 
 ---
 
