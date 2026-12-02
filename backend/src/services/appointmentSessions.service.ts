@@ -37,21 +37,28 @@ export const OCCUPIED_SESSIONS = {
 export const CONCLUDED_MESSAGE =
   'ya fue concluido: no recibe más sesiones. Si fue un error, administración puede deshacer la conclusión';
 
+/** `deleteReason` de las sesiones que se dan de baja al cancelar su cita. */
+export const APPOINTMENT_CANCELLED_REASON = 'Cita cancelada';
+/** `deleteReason` de las sesiones que se dan de baja al concluir su tratamiento. */
+export const TREATMENT_CONCLUDED_REASON = 'Tratamiento concluido';
+/** `deleteReason` de las sesiones que se dan de baja al cambiar de paquete. */
+export const PACKAGE_CHANGED_REASON = 'Cambio de paquete';
+
 /**
- * Bloquea la cita (FOR UPDATE) y devuelve su estado actual y su paciente,
- * leídos de la base. Atender, deshacer la atención, editar, cancelar y concluir
- * un tratamiento pasan así de a uno por cita.
+ * Bloquea la cita (FOR UPDATE) y devuelve su estado actual, su paciente y su
+ * fecha, leídos de la base. Atender, deshacer la atención, editar, reagendar,
+ * cancelar y concluir un tratamiento pasan así de a uno por cita.
  */
 export async function lockAppointment(
   tx: Prisma.TransactionClient,
   appointmentId: string,
-): Promise<{ status: string; patientId: string }> {
-  const rows = await tx.$queryRaw<{ status: string; patient_id: string }[]>`
-    SELECT status::text AS status, patient_id FROM appointments WHERE id = ${appointmentId} FOR UPDATE`;
+): Promise<{ status: string; patientId: string; scheduledDate: Date }> {
+  const rows = await tx.$queryRaw<{ status: string; patient_id: string; scheduled_date: Date }[]>`
+    SELECT status::text AS status, patient_id, scheduled_date FROM appointments WHERE id = ${appointmentId} FOR UPDATE`;
   if (rows.length === 0) {
     throw new AppError('Cita no encontrada', 404);
   }
-  return { status: rows[0].status, patientId: rows[0].patient_id };
+  return { status: rows[0].status, patientId: rows[0].patient_id, scheduledDate: new Date(rows[0].scheduled_date) };
 }
 
 /** `sessionNumber` tal como llega en la petición: entero de 1 en adelante. */

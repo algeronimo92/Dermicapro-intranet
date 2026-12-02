@@ -122,6 +122,7 @@ model User {
   packageAdjustmentsCreated  ServiceInstanceAdjustment[] @relation("PackageAdjustmentCreatedBy")
   balanceWithdrawalsCreated  BalanceWithdrawal[]      @relation("BalanceWithdrawalCreatedBy")
   balanceWithdrawalsVoided   BalanceWithdrawal[]      @relation("BalanceWithdrawalVoidedBy")
+  appointmentChanges         AppointmentChange[]      @relation("AppointmentChangeBy")
 
   @@index([roleId], map: "users_role_id_idx")
   @@map("users")
@@ -309,12 +310,44 @@ model Appointment {
   appointmentNotes    AppointmentNote[]
   attendees           AppointmentAttendee[]
   packageAdjustments  ServiceInstanceAdjustment[]
+  changes             AppointmentChange[]         @relation("AppointmentChangeOf")
+  replacedByChanges   AppointmentChange[]         @relation("AppointmentChangeReplaced")
 
   @@index([patientId, scheduledDate(sort: Desc)], map: "appointments_patient_scheduled_date_idx")
   @@index([status, scheduledDate(sort: Desc)], map: "appointments_status_scheduled_date_idx")
   @@index([createdById, scheduledDate(sort: Desc)], map: "appointments_created_by_scheduled_date_idx")
   @@index([attendedById], map: "appointments_attended_by_id_idx")
   @@map("appointments")
+}
+
+/// Historial de una cita: cada cambio de fecha y cada cambio de estado, con quién
+/// y cuándo. Sólo se inserta. Sirve para contar cuántas veces reagendó un
+/// paciente (en Deudas); no hay datos anteriores a la tabla.
+model AppointmentChange {
+  id            String             @id @default(uuid())
+  appointmentId String             @map("appointment_id")
+  /// 'rescheduled' (lleva fromDate y toDate) | 'status_changed' (lleva fromStatus y toStatus)
+  kind          String
+  fromStatus    AppointmentStatus? @map("from_status")
+  toStatus      AppointmentStatus? @map("to_status")
+  fromDate      DateTime?          @map("from_date")
+  toDate        DateTime?          @map("to_date")
+  /// Motivo escrito por quien hizo el cambio (opcional, hasta 500 caracteres).
+  reason        String?
+  /// Al reagendar una cita «no asistió» se crea una cita nueva: el registro va
+  /// en la nueva y aquí queda la cita a la que el paciente faltó.
+  replacedAppointmentId String?  @map("replaced_appointment_id")
+  createdById   String             @map("created_by_id")
+  createdAt     DateTime           @default(now()) @map("created_at")
+
+  appointment         Appointment  @relation("AppointmentChangeOf", fields: [appointmentId], references: [id], onDelete: Cascade)
+  replacedAppointment Appointment? @relation("AppointmentChangeReplaced", fields: [replacedAppointmentId], references: [id], onDelete: SetNull)
+  createdBy           User         @relation("AppointmentChangeBy", fields: [createdById], references: [id])
+
+  @@index([appointmentId, createdAt], map: "appointment_changes_appointment_idx")
+  @@index([replacedAppointmentId], map: "appointment_changes_replaced_appointment_idx")
+  @@index([createdById], map: "appointment_changes_created_by_id_idx")
+  @@map("appointment_changes")
 }
 
 model AppointmentAttendee {

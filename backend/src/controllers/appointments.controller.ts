@@ -13,7 +13,11 @@ import {
 import { soldPackageSnapshot } from '../services/servicePackagePricing';
 import { setNegotiatedPrice } from '../services/serviceInstancePricing.service';
 import { lockPaymentOrder, recalculatePaymentOrder } from '../services/paymentOrderBalance.service';
+import { parseChangeReason, recordReschedule, recordStatusChange } from '../services/appointmentChanges.service';
+import { assertAppointmentAsExpected, parseExpectedAppointment } from '../services/appointmentExpectation';
+import { parseRescheduleDate, rescheduleAppointment as rescheduleInTransaction } from '../services/appointmentReschedule.service';
 import {
+  APPOINTMENT_CANCELLED_REASON,
   assertCanRemove,
   assertCanSchedule,
   assertNoConcludedPackages,
@@ -28,10 +32,6 @@ import {
 /** Nombre de un paquete del catálogo para los mensajes: «Hollywood Peel x3». */
 function catalogLabel(servicePackage: { label: string | null; service: { name: string } }): string {
   return servicePackage.label ? `${servicePackage.service.name} ${servicePackage.label}` : servicePackage.service.name;
-}
-
-async function lockAppointmentStatus(tx: Prisma.TransactionClient, appointmentId: string): Promise<string> {
-  return (await lockAppointment(tx, appointmentId)).status;
 }
 
 /**
@@ -118,7 +118,7 @@ async function cancelAppointmentSessions(
     data: {
       deletedAt: new Date(),
       deletedById: userId,
-      deleteReason: 'Cita cancelada',
+      deleteReason: APPOINTMENT_CANCELLED_REASON,
     },
   });
 
@@ -532,6 +532,10 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
   try {
     const { id } = req.params;
     const { scheduledDate, durationMinutes, status, sessionOperations } = req.body;
+    // Motivo del cambio de fecha o de estado (opcional): queda en el historial.
+    const changeReason = parseChangeReason(req.body?.changeReason);
+    // Cómo veía la cita quien la cambia (opcional): si ya no está así, 409.
+    const expected = parseExpectedAppointment(req.body);
 
     const list = (value: unknown): any[] => (Array.isArray(value) ? value : []);
     const toDelete: string[] = list(sessionOperations?.toDelete).filter((v) => typeof v === 'string');
@@ -544,7 +548,8 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
 
     // Ejecutar todas las operaciones dentro de una transacción
     const appointment = await prisma.$transaction(async (tx) => {
-      const { status: currentStatus, patientId } = await lockAppointment(tx, id);
+      const { status: currentStatus, patientId, scheduledDate: currentDate } = await lockAppointment(tx, id);
+      assertAppointmentAsExpected({ status: currentStatus, scheduledDate: currentDate }, expected);
 
       // Marcar como atendida solo por /attend: es el camino que valida a los
       // profesionales y genera la comisión del paquete.
@@ -821,6 +826,30 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
         },
       });
 
+      // ============================================
+      // PASO 5: Historial de la cita (cambio de fecha y de estado)
+      // ============================================
+      // Sólo si de verdad cambió: guardar la cita con la misma fecha o el mismo
+      // estado no deja fila.
+      if (scheduledDate) {
+        await recordReschedule(tx, {
+          appointmentId: id,
+          fromDate: currentDate,
+          toDate: new Date(scheduledDate),
+          reason: changeReason,
+          userId: req.user!.id,
+        });
+      }
+      if (typeof status === 'string') {
+        await recordStatusChange(tx, {
+          appointmentId: id,
+          fromStatus: currentStatus,
+          toStatus: status,
+          reason: changeReason,
+          userId: req.user!.id,
+        });
+      }
+
       return updatedAppointment;
     });
 
@@ -839,11 +868,13 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
 export const deleteAppointment = async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
+    // DELETE suele llegar sin cuerpo: el motivo es opcional.
+    const changeReason = parseChangeReason(req.body?.changeReason);
 
     // Soft delete: marca la cita como cancelada en lugar de eliminarla
     // Esto preserva el historial, comisiones y registros asociados
     await prisma.$transaction(async (tx) => {
-      const currentStatus = await lockAppointmentStatus(tx, id);
+      const { status: currentStatus } = await lockAppointment(tx, id);
       if (currentStatus === 'attended') {
         await releasePackageCommissions(tx, id);
       }
@@ -854,6 +885,14 @@ export const deleteAppointment = async (req: Request, res: Response): Promise<vo
       });
 
       await cancelAppointmentSessions(tx, id, req.user!.id);
+
+      await recordStatusChange(tx, {
+        appointmentId: id,
+        fromStatus: currentStatus,
+        toStatus: 'cancelled',
+        reason: changeReason,
+        userId: req.user!.id,
+      });
     });
 
     res.json({ message: 'Cita cancelada correctamente' });
@@ -911,7 +950,7 @@ export const markAsAttended = async (req: Request, res: Response): Promise<void>
     const appointment = await prisma.$transaction(async (tx) => {
       // Dos "Atender" a la vez sobre la misma cita: el segundo espera aquí y
       // después la encuentra ya atendida.
-      await lockAppointmentStatus(tx, id);
+      await lockAppointment(tx, id);
 
       const existingAppointment = await tx.appointment.findUnique({
         where: { id },
@@ -953,6 +992,13 @@ export const markAsAttended = async (req: Request, res: Response): Promise<void>
         include: APPOINTMENT_INCLUDE_WITH_ATTENDEES,
       });
 
+      await recordStatusChange(tx, {
+        appointmentId: id,
+        fromStatus: existingAppointment.status,
+        toStatus: 'attended',
+        userId: req.user!.id,
+      });
+
       // Una comisión por paquete vendido, al atender su primera sesión; las
       // sesiones siguientes no generan nada (ver ensurePackageCommission).
       const serviceInstances = new Map(
@@ -975,6 +1021,33 @@ export const markAsAttended = async (req: Request, res: Response): Promise<void>
     } else {
       console.error('Error marking appointment as attended:', error);
       res.status(500).json({ error: 'Error al marcar cita como atendida' });
+    }
+  }
+};
+
+/**
+ * POST /appointments/:id/reschedule — nueva fecha para una cita reservada o,
+ * si el paciente no asistió, una cita nueva con los tratamientos que todavía
+ * no tienen otra fecha.
+ */
+export const rescheduleAppointment = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const scheduledDate = parseRescheduleDate(req.body?.scheduledDate);
+    const reason = parseChangeReason(req.body?.reason);
+    const expected = parseExpectedAppointment(req.body);
+
+    const result = await prisma.$transaction((tx) =>
+      rescheduleInTransaction(tx, { appointmentId: id, scheduledDate, reason, userId: req.user!.id, expected }),
+    );
+
+    res.status(result.created ? 201 : 200).json(result);
+  } catch (error) {
+    if (error instanceof AppError) {
+      res.status(error.statusCode).json({ error: error.message });
+    } else {
+      logUnexpectedError(req, error);
+      res.status(500).json({ error: 'Error al reagendar la cita' });
     }
   }
 };

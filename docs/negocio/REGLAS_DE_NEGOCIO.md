@@ -2,7 +2,7 @@
 
 ## Documento de Reglas de Negocio Completas
 
-**Última actualización:** 1 de diciembre de 2026 (secciones 9, Inventario y Tratamientos; el resto es de diciembre de 2025 y puede usar nombres antiguos)
+**Última actualización:** 2 de diciembre de 2026 (secciones 9, Inventario, Tratamientos y Deudas pendientes; el resto es de diciembre de 2025 y puede usar nombres antiguos)
 **Autor:** Análisis exhaustivo del código base
 **Fuentes:** Backend controllers, Schema Prisma, Rutas, Middleware
 
@@ -1674,8 +1674,10 @@ dueña, `backend/src/services/inventory/`, `backend/src/constants/modules.ts` y
 ## Deudas pendientes
 
 Módulo **Deudas** del menú (sólo administración): la lista de todos los
-pacientes que todavía deben, para hacer seguimiento de cobranza. Sólo consulta;
-el cobro se sigue registrando en la orden de pago del paciente.
+pacientes que todavía deben, para hacer seguimiento de cobranza. La deuda sólo
+se consulta: el cobro se sigue registrando en la orden de pago del paciente.
+Desde la lista sí se puede ordenar la agenda de lo que se debe (marcar una
+falta, reagendar o cancelar una cita); ninguna de esas acciones cambia la deuda.
 
 ### Qué es deuda
 
@@ -1700,25 +1702,202 @@ el cobro se sigue registrando en la orden de pago del paciente.
 
 - Resumen de toda la clínica: total por cobrar, pacientes que deben y cuánto
   corresponde a cada situación.
-- Por paciente: cuánto debe, cuánto pagó de eso, **sesiones hechas** de los
-  tratamientos que debe (citas atendidas sobre el total), **última cita** de esos
-  tratamientos (con «no asistió» o «sin marcar como atendida» si no se atendió)
-  y la próxima, último pago y desde cuándo debe. El nombre lleva a la ficha del
-  paciente.
-- Al desplegarlo: cada tratamiento con la fecha de cada una de sus sesiones
-  (atendida, no asistió, agendada), saldo a favor y quién lo vendió.
+- Por paciente, en una fila de tres renglones: nombre (lleva a la ficha), **de
+  qué tratamientos es la deuda** (el primero y «+N más») y teléfono; cuánto debe
+  y, debajo, cuánto de eso es **ya atendido** (atendido sin pagar); cuánto pagó
+  de lo que debe; **sesiones hechas** (citas atendidas sobre el total) y, sólo si
+  faltó, «No asistió N veces»; **última cita** (Asistió, No asistió, Sin marcar,
+  Agendada, En atención) y la próxima; último pago y **deuda desde** («hace 12
+  días» y la fecha).
+- **Una sola señal por paciente**, bajo el nombre, la primera que aplique:
+  «Cita sin marcar», «No asistió y sin nueva fecha» (si la sesión quedó libre
+  por una cancelación dice «Sesión sin nueva fecha») o «Atendido sin pagar». Si
+  aplican más, se indica «+1». La situación (sin ningún pago / pagando por
+  partes) no se repite en la fila: queda como filtro y en el resumen.
+- Al desplegarlo: DNI y teléfono; primero el bloque **«Por resolver»** con las
+  citas que piden una acción y sus botones; debajo, el historial sin botones:
+  cada orden de pago (total, pagado, debe) con sus tratamientos y una línea por
+  cita (sesión, fecha y estado: Asistió, No asistió, Cancelada con quién y
+  cuándo, Sin marcar, Agendada, En atención; «ya tiene nueva fecha» si esa
+  sesión se volvió a agendar). Toda la línea abre la cita. Los contadores
+  completos del tratamiento, sin ceros; la próxima cita; el saldo a favor sólo
+  si tiene.
+- La cita, la orden de pago y la agenda se abren **en otra pestaña**, para no
+  perder el sitio en la lista. La pantalla recuerda en su dirección la búsqueda,
+  el aviso, los filtros, el orden, la página y las filas abiertas: al volver con
+  «Atrás» está como se dejó, en la última fila que se tocó.
+- En celular cada paciente es una tarjeta de tres renglones (nombre y deuda,
+  tratamientos, señal y botón «Llamar»); el resto se ve al abrirla.
 - **Antigüedad:** días desde la deuda más antigua del paciente (la fecha de la
   orden de pago o, sin orden, la de la venta), en tramos de hasta 30, 31 a 60,
   61 a 90 y más de 90 días. Las órdenes no tienen fecha de vencimiento en uso,
   así que no hay «vencido».
-- Búsqueda por nombre, DNI o teléfono; orden por mayor deuda, deuda más antigua
-  o más tiempo sin pagar; descarga a Excel de la lista filtrada (hojas
-  «Pacientes» y «Detalle»).
+- Búsqueda por nombre, DNI o teléfono; orden por mayor deuda, deuda más antigua,
+  más tiempo sin pagar, más atendido sin pagar o próxima cita más cercana (quien
+  no tiene próxima cita va al final); descarga a Excel de la lista filtrada (hojas «Pacientes», «Detalle» y «Tratamientos», esta última con una
+  fila por tratamiento que se debe).
+
+### Asistencia a las citas de lo que debe
+
+Son hechos contados, sin porcentaje ni puntaje, y **ninguno cambia la deuda**.
+Sólo se miran las citas de los tratamientos que el paciente todavía debe. «Hoy»
+es el día de la clínica.
+
+| Contador | Qué cuenta |
+|----------|------------|
+| **Asistió** | Citas atendidas. Es lo mismo que «sesiones hechas» |
+| **No asistió** | Citas marcadas como «no asistió» |
+| **Canceladas** | Citas que se cancelaron y siguen canceladas. El sistema no sabe quién pidió cancelar (el paciente o la clínica); sí guarda quién la canceló en el sistema y cuándo |
+| **Sin marcar** | Citas de un día anterior a hoy que siguen reservadas o en atención: nadie dijo si el paciente vino. Una cita de hoy todavía no cuenta, aunque su hora ya haya pasado |
+| **Reagendó** | Veces que una sesión cambió de fecha (ver abajo) |
+| **Sesiones sin nueva fecha** | Sesiones que quedaron libres por una falta o una cancelación y que hoy no están en ninguna cita reservada, en atención ni atendida. Un tratamiento concluido no cuenta: ya no recibe sesiones |
+
+- En cada tratamiento se cuentan sesiones. En el paciente, Asistió, No asistió,
+  Canceladas y Sin marcar cuentan **citas distintas** (una cita con dos
+  tratamientos cuenta una vez); Reagendó y Sesiones sin nueva fecha son la suma
+  de sus tratamientos.
+- **Reagendó** suma dos cosas:
+  1. La misma sesión en más de una cita: faltó o se canceló y se le dio otra
+     cita para esa sesión. Esto se conoce de siempre, también para citas
+     antiguas.
+  2. La misma cita movida de fecha al editarla o con «Reagendar». **Esto sólo se
+     conoce desde esta versión del sistema** (2 de diciembre de 2026): antes, al
+     cambiar la fecha de una cita, la fecha anterior no quedaba guardada. Los
+     cambios de fecha anteriores no se pueden recuperar, así que el número puede
+     ser menor que la realidad en pacientes antiguos.
+- Las sesiones antiguas sin número de sesión no entran en Reagendó ni en
+  Sesiones sin nueva fecha.
+- No se cuentan como canceladas las sesiones que se quitaron al concluir un
+  tratamiento, al cambiar de paquete o al quitar un tratamiento editando la cita.
+- **Las faltas no se pierden al concluir un tratamiento ni al cambiar de
+  paquete.** Esas dos operaciones quitan la sesión de la cita «no asistió», pero
+  la falta se sigue contando en No asistió y puede ser la última cita. Ya no
+  pide nueva fecha ni entra en Reagendó.
+- Un cambio de paquete vuelve a numerar las sesiones. Una cancelación anterior
+  al cambio se sigue contando en Canceladas, pero ya no entra en Reagendó ni en
+  Sesiones sin nueva fecha (su número era del paquete anterior).
+- Las citas canceladas hace tiempo (cuando cancelar todavía no quitaba las
+  sesiones de la cita) también cuentan en Canceladas y en Sesiones sin nueva
+  fecha; de esas no se sabe quién las canceló ni cuándo.
+
+### Atendido sin pagar
+
+Cuánto de la deuda corresponde a **sesiones que el paciente ya recibió**. Es
+informativo y siempre es parte de la deuda, nunca más que ella.
+
+- Lo recibido de un tratamiento = sesiones hechas × precio de una sesión suelta
+  (el que tenía el paquete al venderse), con tope en el precio del paquete.
+- Lo pagado es de la orden de pago entera: cubre primero lo ya recibido. Atendido
+  sin pagar = lo recibido de la orden menos lo pagado; si pagó más de lo que
+  recibió, es cero.
+- Un paquete sin orden de pago no tiene pagos: debe todo lo que ya recibió.
+- Ejemplo: paquete de 4 sesiones a S/ 400, sesión suelta S/ 120, 2 sesiones
+  hechas y S/ 100 pagados. Recibió S/ 240, pagó S/ 100: atendido sin pagar
+  S/ 140 (de una deuda de S/ 300).
+
+### Para resolver hoy
+
+Franja de avisos encima del resumen. Cada aviso es un botón que filtra la lista
+y cuenta pacientes de toda la clínica; los que están en cero se muestran
+apagados, no se ocultan. Pulsar el aviso activo (o «Todos») quita el filtro.
+
+| Aviso | Paciente que… | Orden con el que empieza |
+|-------|---------------|--------------------------|
+| **Vienen hoy o mañana** | tiene su próxima cita hoy o mañana (día de la clínica); una cita de hoy cuya hora ya pasó sigue contando mientras esté agendada o en atención | Próxima cita más cercana |
+| **Citas sin marcar** | tiene una cita pasada que nadie marcó | Mayor deuda |
+| **No asistieron y no tienen nueva fecha** | no asistió a una sesión, esa sesión no tiene nueva fecha y el tratamiento no está concluido | Mayor deuda |
+| **Atendido sin pagar** (con el monto) | ya recibió sesiones que no ha pagado | Más atendido sin pagar |
+| **Sin próxima cita** | no tiene ninguna cita agendada de hoy en adelante | Mayor deuda |
+
+- Con «Citas sin marcar» y «No asistieron y no tienen nueva fecha» las filas de
+  la página se abren solas, porque el detalle empieza en «Por resolver».
+- Si todos están en cero: «Nada pendiente por resolver hoy».
+- Cuando un aviso no tiene a nadie, la lista lo dice con sus palabras («No hay
+  citas pasadas sin marcar. Todo al día.») en vez de un mensaje genérico.
+
+### Acciones desde la lista
+
+Aparecen en el bloque «Por resolver» del detalle, sólo donde hay algo por hacer
+(una línea por cita), y cada una pide confirmación en una ventana corta: los
+datos de la cita, una frase con lo que va a pasar y hasta tres avisos. El botón
+para salir siempre dice «Volver». **Ninguna cobra, perdona ni cambia la deuda.**
+
+Después de actuar la lista se vuelve a cargar sin perder el sitio y en la fila
+queda una línea verde («Listo: marcada como no asistió», «Listo: reagendada para
+el 9 dic, 4:00 p. m.», «Listo: cita cancelada»). Si el paciente dejó de cumplir
+el aviso activo, su fila se queda atenuada y sin botones hasta cambiar de
+página, de aviso o recargar. Si la cita ya fue cambiada por otra persona, la
+ventana lo dice y ofrece «Cerrar y actualizar».
+
+| Dónde | Acciones |
+|-------|----------|
+| Cita pasada sin marcar | «No asistió», «Reagendar», «Cancelar cita» |
+| Falta sin nueva fecha | «Reagendar» |
+
+- **No asistió:** la cita queda como falta del paciente y su número de sesión
+  queda libre para darle otra fecha. Si el paciente sí vino, no se marca aquí:
+  se abre la cita y se registra la atención (es lo que genera la comisión y el
+  registro médico).
+- **Reagendar** (administración, personal médico y ventas; motivo opcional):
+  - Cita **reservada**: la misma cita pasa a la nueva fecha y el cambio queda en
+    el historial de la cita.
+  - Cita **«no asistió»**: se crea una **cita nueva** para la misma sesión de los
+    tratamientos que todavía no tienen otra fecha. La anterior queda como «no
+    asistió»: **la falta sigue contando**. Si faltó dos veces a la misma sesión,
+    se reagenda desde la última falta.
+  - Si la cita a la que faltó tenía varios tratamientos y alguno ya tiene otra
+    cita (o ya se concluyó), ese no pasa a la cita nueva: sólo pasan los que
+    siguen sin fecha.
+  - No se puede: una cita en atención, atendida o cancelada (para una cancelada
+    se crea una cita nueva); una falta en la que **todas** sus sesiones ya están
+    agendadas o hechas en otra cita, o son de tratamientos concluidos.
+  - Si otra persona cambió la cita (su estado o su fecha) mientras la lista
+    estaba abierta, la acción se rechaza con «La cita ya fue cambiada por otra
+    persona. Actualice la lista y revise cómo quedó.» y no se cambia nada. Lo
+    mismo al marcar «No asistió» o cancelar.
+  - La fecha tiene que ser futura. El sistema **no revisa si el horario está
+    libre** ni avisa al paciente.
+  - No se vende nada ni se toca dinero: ni orden de pago, ni pagos, ni comisión.
+  - Si el paciente tiene atendido sin pagar, la ventana lo avisa antes de darle
+    nueva fecha; no lo impide.
+- **Cancelar cita** (motivo obligatorio en la ventana): se cancela la cita
+  completa, con todos sus tratamientos; sus sesiones salen de la agenda y sus
+  números quedan libres. Cancelar **no cuenta como falta**: si el paciente
+  simplemente no vino, se usa «No asistió».
+  - **La deuda no cambia y el paciente sigue en la lista.**
+  - Único cambio posible: si era la única cita de un tratamiento, ese tratamiento
+    no está concluido ni tuvo cambios de paquete, y su orden de pago no tiene
+    ningún pago registrado (ni anulado), el tratamiento sale de la orden y queda
+    **«Sin orden de pago»**, debiéndose al mismo precio. Para cobrarlo hay que
+    generar la orden otra vez, y «deuda desde» pasa a ser la fecha de la venta.
+    Si la orden no tenía otro tratamiento, queda cancelada.
+  - En cualquier otro caso (el tratamiento tiene otra cita, o la orden ya tiene
+    un pago) la orden y su deuda quedan exactamente igual.
+  - Los pagos no se tocan. Una reserva pagada queda como saldo a favor; no se
+    devuelve sola.
+  - No se deshace del todo: una cita cancelada que se reactiva vuelve sin
+    tratamientos.
+  - Una cita «no asistió» no se cancela desde aquí.
+  - Si la cita ya pasó, la ventana ofrece «Marcar No asistió en su lugar».
+- Una **cancelación sin nueva fecha** no tiene botón: se agenda una cita nueva
+  para esa sesión desde Citas.
+
+### Historial de la cita
+
+Desde esta versión cada cambio de fecha y cada cambio de estado de una cita
+(reservada, en atención, atendida, no asistió, cancelada) queda guardado con
+quién lo hizo, cuándo y, si se escribió, el motivo. También cuando la cita se
+cancela sola porque se concluyó su tratamiento o se cambió de paquete y quedó
+sin tratamientos (el motivo dice cuál de las dos). No se edita ni se borra. Es
+lo que permite contar «Reagendó»; de los cambios anteriores no hay registro.
 
 ### Pendiente de decidir
 
 - Si ventas debe ver el módulo (todos los pacientes o sólo los que vendió).
 - Recordatorios por WhatsApp y compromisos de pago con fecha.
+- Si al reagendar se debe revisar que el horario esté libre.
+- Dónde mostrar el historial de cambios de una cita (hoy sólo se guarda y se
+  usa para contar «Reagendó»).
 
 ---
 
