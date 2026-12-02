@@ -1,4 +1,4 @@
-import { commissionLabel, packageName, packagePriceError, packageSavings, savingsSummary } from '../packagePricing';
+import { commissionLabel, commissionTableLabels, packageName, packagePriceError, packageSavings, savingsSummary } from '../packagePricing';
 
 describe('packageSavings', () => {
   it('x3 de S/ 400 con sesión suelta a S/ 180: ahorro de S/ 140', () => {
@@ -62,6 +62,21 @@ describe('packagePriceError', () => {
     expect(packagePriceError(3, 400, 180)).toBeNull();
     expect(packagePriceError(3, 540, 180)).toBeNull();
     expect(packagePriceError(3, 0, 0)).toBeNull();
+  });
+});
+
+describe('commissionTableLabels', () => {
+  it('cada cuadro con su valor: vendedores, cabina por cambio y cabina por venta', () => {
+    expect(commissionTableLabels({
+      commissionType: 'percentage', commissionRate: 0.1,
+      cabinChangeCommissionType: 'fixed', cabinChangeCommissionFixedAmount: 30,
+      cabinSaleCommissionType: 'fixed', cabinSaleCommissionFixedAmount: '50',
+    })).toEqual({ sales: '10%', cabinChange: 'S/ 30.00', cabinSale: 'S/ 50.00' });
+  });
+
+  it('un paquete sin cuadros de cabina no paga en cabina', () => {
+    expect(commissionTableLabels({ commissionType: 'fixed', commissionFixedAmount: 18 }))
+      .toEqual({ sales: 'S/ 18.00', cabinChange: 'Sin comisión', cabinSale: 'Sin comisión' });
   });
 });
 

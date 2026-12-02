@@ -19,6 +19,16 @@ export interface ServicePackageFormData {
   commissionType: 'percentage' | 'fixed';
   commissionRate: number | null;
   commissionFixedAmount: number | null;
+  /**
+   * Cuadros del personal de cabina (médico, asistentes y administración): «por
+   * cambio» del servicio de interés y «por venta». El de arriba es el de vendedores.
+   */
+  cabinChangeCommissionType: 'percentage' | 'fixed';
+  cabinChangeCommissionRate: number | null;
+  cabinChangeCommissionFixedAmount: number | null;
+  cabinSaleCommissionType: 'percentage' | 'fixed';
+  cabinSaleCommissionRate: number | null;
+  cabinSaleCommissionFixedAmount: number | null;
 }
 
 export const servicesService = {

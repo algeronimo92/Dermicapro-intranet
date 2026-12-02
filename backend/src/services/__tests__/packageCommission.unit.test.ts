@@ -1,6 +1,9 @@
 import { Prisma } from '@prisma/client';
 import {
   calculateCommissionAmount,
+  commissionSchemeFor,
+  commissionSettingsOf,
+  parseCabinCommissions,
   parsePackageCommission,
   resolveEffectiveCommission,
   touchesCommission,
@@ -80,5 +83,74 @@ describe('comisión de un paquete vendido', () => {
       .toEqual({ commissionRate: 0, commissionAmount: 0 });
     expect(calculateCommissionAmount(400, resolveEffectiveCommission(settings('fixed', null, null))))
       .toEqual({ commissionRate: 0, commissionAmount: 0 });
+  });
+});
+
+describe('cuadros de comisión por rol', () => {
+  it('el vendedor cobra con el cuadro de vendedores, haya cambio o no', () => {
+    expect(commissionSchemeFor('sales', false)).toBe('sales');
+    expect(commissionSchemeFor('sales', true)).toBe('sales');
+  });
+
+  it('personal médico, asistentes y administración son personal de cabina', () => {
+    for (const role of ['medical_staff', 'assistant', 'admin']) {
+      expect(commissionSchemeFor(role, false)).toBe('cabin_sale');
+      expect(commissionSchemeFor(role, true)).toBe('cabin_change');
+    }
+  });
+
+  it('cada cuadro lee sus propias columnas del paquete', () => {
+    const servicePackage = {
+      commissionType: 'percentage', commissionRate: new Prisma.Decimal('0.1'), commissionFixedAmount: null,
+      cabinChangeCommissionType: 'fixed', cabinChangeCommissionRate: null,
+      cabinChangeCommissionFixedAmount: new Prisma.Decimal(30),
+      cabinSaleCommissionType: 'fixed', cabinSaleCommissionRate: null,
+      cabinSaleCommissionFixedAmount: new Prisma.Decimal(50),
+    };
+    const amount = (scheme: 'sales' | 'cabin_change' | 'cabin_sale') =>
+      calculateCommissionAmount(400, resolveEffectiveCommission(commissionSettingsOf(servicePackage, scheme)))
+        .commissionAmount;
+
+    expect(amount('sales')).toBe(40);
+    expect(amount('cabin_change')).toBe(30);
+    expect(amount('cabin_sale')).toBe(50);
+  });
+
+  it('un paquete sin cuadros de cabina (creado por la versión anterior) no paga en cabina', () => {
+    const servicePackage = { commissionType: 'fixed', commissionRate: null, commissionFixedAmount: new Prisma.Decimal(18) };
+    const { commissionAmount } = calculateCommissionAmount(
+      400, resolveEffectiveCommission(commissionSettingsOf(servicePackage, 'cabin_sale')));
+    expect(commissionAmount).toBe(0);
+  });
+});
+
+describe('parseCabinCommissions', () => {
+  it('sin campos de cabina no toca nada (la pantalla anterior no los envía)', () => {
+    expect(parseCabinCommissions({ commissionType: 'fixed', commissionFixedAmount: 10 })).toEqual({});
+  });
+
+  it('guarda cada cuadro que llega, completo', () => {
+    expect(parseCabinCommissions({
+      cabinChangeCommissionType: 'fixed', cabinChangeCommissionFixedAmount: '30',
+      cabinSaleCommissionType: 'percentage', cabinSaleCommissionRate: 0.05,
+    })).toEqual({
+      cabinChangeCommissionType: 'fixed', cabinChangeCommissionRate: null, cabinChangeCommissionFixedAmount: 30,
+      cabinSaleCommissionType: 'percentage', cabinSaleCommissionRate: 0.05, cabinSaleCommissionFixedAmount: null,
+    });
+  });
+
+  it('sólo uno de los dos: el otro queda como estaba', () => {
+    expect(parseCabinCommissions({ cabinSaleCommissionType: 'fixed', cabinSaleCommissionFixedAmount: 50 })).toEqual({
+      cabinSaleCommissionType: 'fixed', cabinSaleCommissionRate: null, cabinSaleCommissionFixedAmount: 50,
+    });
+  });
+
+  it('un cuadro a medias se rechaza diciendo cuál es', () => {
+    expect(() => parseCabinCommissions({ cabinChangeCommissionType: 'fixed' }))
+      .toThrow('Indique el monto de comisión de cabina por cambio del paquete (0 si no paga comisión)');
+    expect(() => parseCabinCommissions({ cabinSaleCommissionRate: 0.1 }))
+      .toThrow('Indique la comisión de cabina por venta del paquete: porcentaje o monto fijo');
+    expect(() => parseCabinCommissions({ cabinSaleCommissionType: 'percentage', cabinSaleCommissionRate: 1.5 }))
+      .toThrow('La tasa de comisión de cabina por venta debe estar entre 0 y 1 (0% - 100%)');
   });
 });

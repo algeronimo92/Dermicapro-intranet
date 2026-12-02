@@ -251,6 +251,19 @@ model ServicePackage {
   commissionRate        Decimal? @map("commission_rate") @db.Decimal(5, 4)
   commissionFixedAmount Decimal? @map("commission_fixed_amount") @db.Decimal(10, 2)
 
+  /// Las tres columnas de arriba son el cuadro de VENDEDORES (rol sales).
+  /// El personal de cabina (médico, asistentes y administración) tiene dos
+  /// cuadros propios, con la misma forma: «por cambio» (cambió el servicio de
+  /// interés de la cita por este paquete; quien separó la cita también
+  /// comisiona) y «por venta» (vendió este paquete). Sin tipo = no paga.
+  /// Qué cuadro se aplica: commissionSchemeFor en services/commission.service.ts.
+  cabinChangeCommissionType        String?  @map("cabin_change_commission_type")
+  cabinChangeCommissionRate        Decimal? @map("cabin_change_commission_rate") @db.Decimal(5, 4)
+  cabinChangeCommissionFixedAmount Decimal? @map("cabin_change_commission_fixed_amount") @db.Decimal(10, 2)
+  cabinSaleCommissionType          String?  @map("cabin_sale_commission_type")
+  cabinSaleCommissionRate          Decimal? @map("cabin_sale_commission_rate") @db.Decimal(5, 4)
+  cabinSaleCommissionFixedAmount   Decimal? @map("cabin_sale_commission_fixed_amount") @db.Decimal(10, 2)
+
   // Relations
   service           Service                     @relation(fields: [serviceId], references: [id])
   serviceInstances  ServiceInstance[]
@@ -465,6 +478,9 @@ model Commission {
   /// 'manual' = la registró una persona por un cambio en cabina (upselling);
   /// la aprueba administración. Por tratamiento puede haber una viva de cada origen.
   origin             String  @default("automatic")
+  /// Cuadro del paquete con el que se calculó: 'sales' (vendedores),
+  /// 'cabin_change' o 'cabin_sale' (personal de cabina). Null en las manuales.
+  scheme             String?
   /// Quién registró una comisión manual.
   createdById        String? @map("created_by_id")
   /// Comisión por un servicio de interés que no se hizo (se cambió en cabina).

@@ -32,16 +32,79 @@ export interface CommissionableServiceInstance {
   servicePackageId: string;
   createdById: string;
   finalPrice: Decimal;
-  /** 'upsell' = venta en cabina: no genera comisión sola. */
+  /** 'upsell' = vendido en cabina (agregado en Editar cita por quien no separó la cita). */
   saleOrigin?: string | null;
   service: { name: string };
-  servicePackage: CommissionSettings;
+  servicePackage: PackageCommissionTables;
 }
 
 export interface CommissionSettings {
   commissionType: string | null;
   commissionRate: Decimal | null;
   commissionFixedAmount: Decimal | null;
+}
+
+/**
+ * Con qué cuadro del paquete se calcula una comisión (reglas del dueño,
+ * 2026-12-02). Lo decide el rol de quien vendió:
+ * - `sales`: vendedores. Siempre por el servicio de interés de la cita.
+ * - `cabin_change`: personal de cabina que cambió el servicio de interés por
+ *   otro. Paga menos que una venta porque quien separó la cita también comisiona.
+ * - `cabin_sale`: personal de cabina que vendió el tratamiento.
+ * Personal de cabina es todo el que no es vendedor: médico, asistentes y
+ * administración.
+ */
+export const COMMISSION_SCHEMES = ['sales', 'cabin_change', 'cabin_sale'] as const;
+export type CommissionScheme = typeof COMMISSION_SCHEMES[number];
+
+/** Los tres cuadros de un paquete del catálogo, como están en la tabla. */
+export interface PackageCommissionTables extends CommissionSettings {
+  cabinChangeCommissionType?: string | null;
+  cabinChangeCommissionRate?: Decimal | null;
+  cabinChangeCommissionFixedAmount?: Decimal | null;
+  cabinSaleCommissionType?: string | null;
+  cabinSaleCommissionRate?: Decimal | null;
+  cabinSaleCommissionFixedAmount?: Decimal | null;
+}
+
+/** Prefijo de las columnas (y de los campos de la petición) de cada cuadro. */
+const SCHEME_FIELDS = {
+  sales: { type: 'commissionType', rate: 'commissionRate', fixed: 'commissionFixedAmount' },
+  cabin_change: {
+    type: 'cabinChangeCommissionType',
+    rate: 'cabinChangeCommissionRate',
+    fixed: 'cabinChangeCommissionFixedAmount',
+  },
+  cabin_sale: {
+    type: 'cabinSaleCommissionType',
+    rate: 'cabinSaleCommissionRate',
+    fixed: 'cabinSaleCommissionFixedAmount',
+  },
+} as const satisfies Record<CommissionScheme, { type: string; rate: string; fixed: string }>;
+
+const SCHEME_LABEL: Record<CommissionScheme, string> = {
+  sales: 'de vendedores',
+  cabin_change: 'de cabina por cambio',
+  cabin_sale: 'de cabina por venta',
+};
+
+/**
+ * El cuadro que le toca a quien vendió. `replacedInterest`: lo vendido ocupó
+ * el lugar del servicio de interés de la cita (sólo importa en cabina).
+ */
+export function commissionSchemeFor(sellerRoleName: string | null | undefined, replacedInterest: boolean): CommissionScheme {
+  if (sellerRoleName === 'sales') return 'sales';
+  return replacedInterest ? 'cabin_change' : 'cabin_sale';
+}
+
+/** La configuración de uno de los cuadros del paquete, con la forma de siempre. */
+export function commissionSettingsOf(servicePackage: PackageCommissionTables, scheme: CommissionScheme): CommissionSettings {
+  const fields = SCHEME_FIELDS[scheme];
+  return {
+    commissionType: servicePackage[fields.type] ?? null,
+    commissionRate: servicePackage[fields.rate] ?? null,
+    commissionFixedAmount: servicePackage[fields.fixed] ?? null,
+  };
 }
 
 export interface EffectiveCommission {
@@ -57,11 +120,12 @@ export interface PackageCommission {
   commissionFixedAmount: number | null;
 }
 
-const COMMISSION_FIELDS = ['commissionType', 'commissionRate', 'commissionFixedAmount'] as const;
+/** ¿La petición trae algo de ese cuadro de comisión del paquete? */
+const touchesScheme = (body: Record<string, unknown>, scheme: CommissionScheme): boolean =>
+  Object.values(SCHEME_FIELDS[scheme]).some((field) => body[field] !== undefined);
 
-/** ¿La petición trae algo de la comisión del paquete? */
-export const touchesCommission = (body: Record<string, unknown>): boolean =>
-  COMMISSION_FIELDS.some((field) => body[field] !== undefined);
+/** ¿La petición trae algo de la comisión de vendedores del paquete? */
+export const touchesCommission = (body: Record<string, unknown>): boolean => touchesScheme(body, 'sales');
 
 function commissionNumber(value: unknown): number | null {
   if (value === undefined || value === null || value === '') return null;
@@ -76,30 +140,66 @@ function commissionNumber(value: unknown): number | null {
  * el campo vacío.
  */
 export function parsePackageCommission(body: Record<string, unknown>): PackageCommission {
-  const { commissionType } = body;
+  return parseSchemeCommission(body, 'sales');
+}
+
+function parseSchemeCommission(body: Record<string, unknown>, scheme: CommissionScheme): PackageCommission {
+  const fields = SCHEME_FIELDS[scheme];
+  // El cuadro de vendedores conserva sus mensajes de siempre; los de cabina dicen cuál es.
+  const which = scheme === 'sales' ? '' : ` ${SCHEME_LABEL[scheme]}`;
+  const commissionType = body[fields.type];
   if (commissionType !== 'percentage' && commissionType !== 'fixed') {
-    throw new AppError('Indique la comisión del paquete: porcentaje o monto fijo', 400);
+    throw new AppError(`Indique la comisión${which} del paquete: porcentaje o monto fijo`, 400);
   }
 
   if (commissionType === 'percentage') {
-    const rate = commissionNumber(body.commissionRate);
+    const rate = commissionNumber(body[fields.rate]);
     if (rate === null) {
-      throw new AppError('Indique el porcentaje de comisión del paquete (0 si no paga comisión)', 400);
+      throw new AppError(`Indique el porcentaje de comisión${which} del paquete (0 si no paga comisión)`, 400);
     }
     if (!(rate >= 0 && rate <= 1)) {
-      throw new AppError('La tasa de comisión debe estar entre 0 y 1 (0% - 100%)', 400);
+      throw new AppError(`La tasa de comisión${which} debe estar entre 0 y 1 (0% - 100%)`, 400);
     }
     return { commissionType, commissionRate: rate, commissionFixedAmount: null };
   }
 
-  const fixed = commissionNumber(body.commissionFixedAmount);
+  const fixed = commissionNumber(body[fields.fixed]);
   if (fixed === null) {
-    throw new AppError('Indique el monto de comisión del paquete (0 si no paga comisión)', 400);
+    throw new AppError(`Indique el monto de comisión${which} del paquete (0 si no paga comisión)`, 400);
   }
   if (!(fixed >= 0)) {
-    throw new AppError('El monto fijo de comisión debe ser mayor o igual a 0', 400);
+    throw new AppError(`El monto fijo de comisión${which} debe ser mayor o igual a 0`, 400);
   }
   return { commissionType, commissionRate: null, commissionFixedAmount: Math.round(fixed * 100) / 100 };
+}
+
+/** Columnas de los cuadros de cabina que la petición trae, listas para guardar. */
+export type CabinCommissionData = Partial<Record<
+  | 'cabinChangeCommissionType' | 'cabinSaleCommissionType', 'percentage' | 'fixed'
+> & Record<
+  | 'cabinChangeCommissionRate' | 'cabinChangeCommissionFixedAmount'
+  | 'cabinSaleCommissionRate' | 'cabinSaleCommissionFixedAmount', number | null
+>>;
+
+/**
+ * Los cuadros de cabina del paquete («por cambio» y «por venta»). Son
+ * opcionales en la petición: la versión anterior de la pantalla no los envía
+ * (despliegue blue-green) y un cuadro que no llega no se toca. El que llega,
+ * llega completo: tipo y valor, igual que el de vendedores.
+ */
+export function parseCabinCommissions(body: Record<string, unknown>): CabinCommissionData {
+  const data: CabinCommissionData = {};
+  for (const scheme of ['cabin_change', 'cabin_sale'] as const) {
+    if (!touchesScheme(body, scheme)) continue;
+    const fields = SCHEME_FIELDS[scheme];
+    const parsed = parseSchemeCommission(body, scheme);
+    Object.assign(data, {
+      [fields.type]: parsed.commissionType,
+      [fields.rate]: parsed.commissionRate,
+      [fields.fixed]: parsed.commissionFixedAmount,
+    });
+  }
+  return data;
 }
 
 /**
@@ -168,17 +268,20 @@ export async function lockPackageCommissions(
  * sea) no crea otra y devuelve null; la única excepción es la que el sistema
  * canceló porque se deshizo la atención, que sí deja nacer una nueva.
  *
+ * Se calcula con el cuadro del paquete que le toca a quien lo vendió
+ * (commissionSchemeFor): vendedores, o personal de cabina «por cambio»
+ * (`replacedInterest`: ocupó el lugar del servicio de interés de la cita) o
+ * «por venta». Un cuadro de cabina en 0 no deja fila: antes de existir estos
+ * cuadros la venta en cabina no generaba comisión, y sin monto sigue sin hacerlo.
+ *
  * El llamador debe haber tomado antes el turno con lockPackageCommissions.
  */
 export async function ensurePackageCommission(
   tx: Prisma.TransactionClient,
   serviceInstance: CommissionableServiceInstance,
   appointmentId: string,
+  options: { replacedInterest?: boolean } = {},
 ): Promise<Commission | null> {
-  // La venta en cabina (upselling) no genera comisión sola: la registra una
-  // persona y la aprueba administración (manualCommission.service.ts).
-  if (serviceInstance.saleOrigin === 'upsell') return null;
-
   const existing = await tx.commission.findFirst({
     where: {
       serviceInstanceId: serviceInstance.id,
@@ -205,9 +308,14 @@ export async function ensurePackageCommission(
   });
   if (paidAsInterest) return null;
 
+  const scheme = commissionSchemeFor(
+    await sellerRoleName(tx, serviceInstance.createdById),
+    options.replacedInterest === true,
+  );
   const baseAmount = serviceInstance.finalPrice;
-  const effectiveCommission = resolveEffectiveCommission(serviceInstance.servicePackage);
+  const effectiveCommission = resolveEffectiveCommission(commissionSettingsOf(serviceInstance.servicePackage, scheme));
   const { commissionRate, commissionAmount } = calculateCommissionAmount(baseAmount, effectiveCommission);
+  if (scheme !== 'sales' && !(commissionAmount > 0)) return null;
 
   return tx.commission.create({
     data: {
@@ -220,10 +328,26 @@ export async function ensurePackageCommission(
       commissionRate,
       baseAmount,
       commissionAmount,
+      scheme,
       status: 'pending',
-      notes: `Comisión por asistencia a ${serviceInstance.service.name}`,
+      notes: COMMISSION_NOTE[scheme](serviceInstance.service.name),
     },
   });
+}
+
+const COMMISSION_NOTE: Record<CommissionScheme, (serviceName: string) => string> = {
+  sales: (name) => `Comisión por asistencia a ${name}`,
+  cabin_change: (name) => `Cambio en cabina a ${name}`,
+  cabin_sale: (name) => `Venta de ${name} (personal de cabina)`,
+};
+
+/** Rol de quien vendió: decide con qué cuadro del paquete se le paga. */
+export async function sellerRoleName(tx: Prisma.TransactionClient, userId: string): Promise<string | null> {
+  const seller = await tx.user.findUnique({
+    where: { id: userId },
+    select: { role: { select: { name: true } } },
+  });
+  return seller?.role?.name ?? null;
 }
 
 /**

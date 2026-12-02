@@ -107,9 +107,14 @@ const rawCommission = (instanceId: string | null, appointmentId: string, extra: 
 beforeAll(async () => {
   prisma = await connect();
   if (!prisma) return;
+  // Vendedores: su comisión sale del cuadro de vendedores del paquete (el de
+  // siempre). El personal de cabina tiene sus propios cuadros (interestCommissions).
+  const sales = await prisma.role.upsert({
+    where: { name: 'sales' }, update: {}, create: { name: 'sales', displayName: 'Ventas' },
+  });
   for (const [id, name] of [[sellerId, 'Vendedora'], [schedulerId, 'Recepción'], [adminId, 'Administración']]) {
     await prisma.user.create({
-      data: { id, email: `${id}@integracion.test`, passwordHash: 'x', firstName: name, lastName: 'Prueba' },
+      data: { id, email: `${id}@integracion.test`, passwordHash: 'x', firstName: name, lastName: 'Prueba', roleId: sales.id },
     });
   }
   await prisma.patient.create({
