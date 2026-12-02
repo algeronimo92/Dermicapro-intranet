@@ -1,0 +1,374 @@
+/* Deudas pendientes: resumen, filtros y lista de pacientes que deben. */
+
+.debts-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+}
+
+.debts-page .page-header { margin-bottom: 0; }
+
+/* ── Resumen ── */
+.debts-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--spacing-md);
+}
+
+.debts-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--spacing-md) var(--spacing-lg);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+}
+
+.debts-card__label {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.debts-card__value {
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.debts-card__sub {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.debts-card--unpaid .debts-card__value { color: var(--color-error); }
+.debts-card--partial .debts-card__value { color: var(--color-warning); }
+
+/* ── Filtros ── */
+.debts-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  align-items: center;
+}
+
+.debts-filters > * { flex: 1 1 190px; min-width: 0; }
+.debts-filters > .debts-search { flex: 2 1 260px; }
+
+.debts-search {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  height: var(--control-height);
+  padding: 0 var(--spacing-md);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-md);
+  color: var(--color-text-tertiary);
+}
+
+.debts-search:focus-within { border-color: var(--color-border-focus); }
+
+.debts-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  font-family: inherit;
+}
+
+.debts-search input::placeholder { color: var(--color-text-tertiary); }
+
+.debts-error {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: 0;
+  padding: var(--spacing-md);
+  border: 1px solid var(--color-error);
+  border-radius: var(--radius-lg);
+  background: var(--color-error-alpha-10);
+  color: var(--color-error);
+  font-size: var(--font-size-sm);
+}
+
+.debts-error .btn { margin-left: auto; }
+
+/* ── Lista ── */
+.debts-sheet {
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+  /* La lista se acomoda al ancho que le queda (el menú puede estar abierto o plegado). */
+  container-type: inline-size;
+}
+
+.debts-sheet__header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: var(--spacing-sm) var(--spacing-lg);
+  background: var(--color-bg-secondary);
+  border-bottom: 1px solid var(--color-border-secondary);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.debts-sheet__header strong { color: var(--color-text-primary); }
+
+.debts-sheet__clear {
+  margin-left: auto;
+  padding: 4px 12px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-alpha-10);
+  color: var(--color-primary-text);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.debts-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-3xl) var(--spacing-lg);
+  color: var(--color-text-tertiary);
+  text-align: center;
+}
+
+.debts-empty p { margin: 0; font-size: var(--font-size-sm); }
+
+.debts-table-wrap { overflow-x: auto; transition: opacity var(--transition-fast, 0.15s); }
+.debts-table-wrap--loading { opacity: 0.55; }
+
+.debts-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.debts-table th {
+  padding: 10px var(--spacing-md);
+  text-align: left;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--color-border-secondary);
+}
+
+.debts-table th:first-child,
+.debts-table td:first-child { padding-left: var(--spacing-lg); }
+
+.debts-table th.debts-table__num { text-align: right; }
+
+.debts-row { cursor: pointer; }
+.debts-row:hover,
+.debts-row--open { background: var(--color-bg-hover); }
+
+.debts-row td {
+  padding: 12px var(--spacing-md);
+  border-bottom: 1px solid var(--color-border-secondary);
+  vertical-align: middle;
+  color: var(--color-text-primary);
+}
+
+.debts-row--open td { border-bottom-color: transparent; }
+
+.debts-row td > span { display: block; }
+
+.debts-row__patient {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-width: 200px;
+}
+
+.debts-row__who { display: flex; flex-direction: column; min-width: 0; }
+
+.debts-row__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+
+.debts-row__toggle:hover { background: var(--color-bg-active); color: var(--color-text-primary); }
+.debts-row__toggle:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+
+.debts-row__name { font-weight: var(--font-weight-semibold); }
+
+.debts-row__meta {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.debts-row__debt {
+  text-align: right;
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.debts-row__paid {
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.debts-bar {
+  height: 5px;
+  min-width: 90px;
+  margin-top: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary);
+  overflow: hidden;
+}
+
+.debts-bar__fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--color-success);
+}
+
+.debts-tag {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+}
+
+.debts-row td > .debts-tag { display: inline-block; }
+
+.debts-tag--unpaid { background: var(--color-error-alpha-10); color: var(--color-error-dark); }
+.debts-tag--partial { background: var(--color-warning-alpha-10); color: var(--color-warning-dark); }
+
+/* ── Detalle del paciente ── */
+.debts-detail > td {
+  padding: 0 var(--spacing-lg) var(--spacing-md) calc(var(--spacing-lg) + 36px);
+  background: var(--color-bg-hover);
+  border-bottom: 1px solid var(--color-border-secondary);
+}
+
+.debts-detail__items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-primary);
+}
+
+.debts-item {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  padding: 10px var(--spacing-md);
+}
+
+.debts-item + .debts-item { border-top: 1px solid var(--color-border-secondary); }
+
+.debts-item__main,
+.debts-item__figures {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.debts-item__figures { align-items: flex-end; flex-shrink: 0; white-space: nowrap; }
+
+.debts-item__treatment { color: var(--color-text-primary); }
+.debts-item__sessions,
+.debts-item__meta,
+.debts-item__of {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.debts-item__link { color: var(--color-text-link); }
+.debts-item__debt { font-weight: var(--font-weight-semibold); font-variant-numeric: tabular-nums; }
+
+.debts-detail__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--spacing-md);
+  margin-top: var(--spacing-md);
+}
+
+.debts-detail__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px var(--spacing-lg);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.debts-detail__facts > span { display: inline-flex; align-items: center; gap: 6px; }
+.debts-detail__facts a { color: var(--color-text-link); }
+
+.debts-detail__actions { display: flex; gap: var(--spacing-sm); margin-left: auto; }
+.debts-detail__actions .btn { text-decoration: none; }
+
+/* ── Poco ancho: cada paciente es una tarjeta ── */
+@container (max-width: 760px) {
+  .debts-table thead { display: none; }
+  .debts-table,
+  .debts-table tbody { display: block; }
+
+  .debts-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px var(--spacing-md);
+    padding: var(--spacing-md);
+    border-bottom: 1px solid var(--color-border-secondary);
+  }
+
+  .debts-row--open { border-bottom-color: transparent; }
+
+  .debts-row td,
+  .debts-table td:first-child { padding: 0; border: none; }
+
+  .debts-row td:first-child { grid-column: 1 / -1; }
+  .debts-row__patient { min-width: 0; }
+  .debts-row__debt { text-align: left; }
+
+  .debts-row td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font-size: var(--font-size-xs);
+    color: var(--color-text-tertiary);
+    font-weight: var(--font-weight-normal);
+  }
+
+  .debts-detail { display: block; }
+  .debts-detail > td { display: block; padding: 0 var(--spacing-md) var(--spacing-md); }
+  .debts-item { flex-direction: column; gap: 6px; }
+  .debts-item__figures { align-items: flex-start; }
+}

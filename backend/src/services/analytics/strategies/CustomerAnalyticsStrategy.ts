@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
 import { getRefundedNetByOrder, orderBalance } from '../../paymentOrderBalance.service';
+import { getDebtors, sortDebtors, summarizeDebtors } from '../../debts.service';
 import {
   AnalyticsFilters,
   CustomerAnalyticsData,
@@ -19,7 +20,7 @@ export class CustomerAnalyticsStrategy extends BaseAnalyticsStrategy<CustomerAna
       this.getOverview(dateRange),
       this.getDemographics(),
       this.getLifetimeData(dateRange),
-      this.getAccountsReceivable(dateRange),
+      this.getAccountsReceivable(),
       this.getRetentionData(dateRange),
     ]);
 
@@ -217,86 +218,32 @@ export class CustomerAnalyticsStrategy extends BaseAnalyticsStrategy<CustomerAna
     };
   }
 
-  private async getAccountsReceivable(_dateRange: {
-    gte: Date;
-    lte: Date;
-  }): Promise<CustomerAnalyticsData['accountsReceivable']> {
-    // Obtener todos los pacientes con sus órdenes de pago pendientes y órdenes sin ODP
-    const patientsWithDebts = await this.prisma.patient.findMany({
-      include: {
-        paymentOrders: {
-          include: {
-            payments: true,
-          },
-        },
-        appointments: {
-          include: {
-            appointmentServices: {
-              include: {
-                serviceInstance: {
-                  include: {
-                    paymentOrder: true,
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
+  private async getAccountsReceivable(): Promise<CustomerAnalyticsData['accountsReceivable']> {
+    // La misma cuenta que el módulo Deudas y que «Deuda pendiente» en la ficha
+    // del paciente: lo que falta de cada orden de pago más los paquetes sin
+    // orden de pago que todavía hay que cobrar.
+    const debtors = await getDebtors(this.prisma);
+    const summary = summarizeDebtors(debtors);
+    const cents = (value: number) => Math.round(value * 100) / 100;
 
-    const refunded = await getRefundedNetByOrder(
-      this.prisma,
-      patientsWithDebts.flatMap((patient) => patient.paymentOrders.map((po) => po.id)),
-    );
-
-    const debtorsData = patientsWithDebts.map((patient) => {
-      // 1. Deuda de sus órdenes de pago, con la cuenta única. Una orden
-      //    cancelada no es deuda.
-      let paymentOrdersDebt = 0;
-      patient.paymentOrders.forEach((paymentOrder) => {
-        if (paymentOrder.status === 'cancelled') return;
-        paymentOrdersDebt += orderBalance(paymentOrder.totalAmount, paymentOrder.payments, refunded.get(paymentOrder.id)).balance;
+    const topDebtors = sortDebtors(debtors, 'debt')
+      .slice(0, 10)
+      .map((d) => {
+        const ordersWithoutPaymentOrder = cents(
+          d.items.filter((item) => item.kind === 'unbilled').reduce((sum, item) => sum + item.debt, 0),
+        );
+        return {
+          patientId: d.patient.id,
+          patientName: `${d.patient.firstName} ${d.patient.lastName}`,
+          totalDebt: d.debt,
+          paymentOrdersDebt: cents(d.debt - ordersWithoutPaymentOrder),
+          ordersWithoutPaymentOrder,
+        };
       });
-
-      // 2. Calcular deuda de órdenes sin orden de pago
-      const ordersWithoutPaymentOrderIds = new Set<string>();
-      let debtWithoutPaymentOrder = 0;
-
-      patient.appointments.forEach((apt) => {
-        apt.appointmentServices.forEach((as) => {
-          if (as.serviceInstance && as.serviceInstanceId && !as.serviceInstance.paymentOrder && !ordersWithoutPaymentOrderIds.has(as.serviceInstanceId)) {
-            ordersWithoutPaymentOrderIds.add(as.serviceInstanceId);
-            debtWithoutPaymentOrder += Number(as.serviceInstance.finalPrice) || 0;
-          }
-        });
-      });
-
-      const totalDebt = paymentOrdersDebt + debtWithoutPaymentOrder;
-
-      return {
-        patientId: patient.id,
-        patientName: `${patient.firstName} ${patient.lastName}`,
-        totalDebt: parseFloat(totalDebt.toFixed(2)),
-        paymentOrdersDebt: parseFloat(paymentOrdersDebt.toFixed(2)),
-        ordersWithoutPaymentOrder: parseFloat(debtWithoutPaymentOrder.toFixed(2)),
-      };
-    });
-
-    // Filtrar solo deudores (deuda > 0)
-    const debtors = debtorsData.filter((d) => d.totalDebt > 0);
-
-    const totalDebt = debtors.reduce((sum, d) => sum + d.totalDebt, 0);
-    const debtorCount = debtors.length;
-
-    // Top 10 deudores
-    const topDebtors = debtors
-      .sort((a, b) => b.totalDebt - a.totalDebt)
-      .slice(0, 10);
 
     return {
-      totalDebt: parseFloat(totalDebt.toFixed(2)),
-      debtorCount,
+      totalDebt: summary.totalDebt,
+      debtorCount: summary.patients,
       topDebtors,
     };
   }
