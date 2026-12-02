@@ -25,6 +25,11 @@ Se ha implementado un módulo completo y profesional para gestionar las comision
     cabina, o separando la cita ellos mismos (ej: S/ 50)
   Los paquetes que ya existían quedaron con los dos cuadros de cabina en 0 hasta
   que administración los llene. Un cuadro de cabina en 0 no genera comisión
+- **Separación mínima para cabina:** lo que el personal de cabina agenda sólo le
+  comisiona si la cita se separó con al menos **S/ 30 por paquete** (un x3 paga
+  una sola; dos paquetes en la cita, S/ 60). Lo que vende el mismo día de la
+  atención no la necesita, y a las vendedoras no se les exige. Reglas completas:
+  `ESPECIFICACION_COMISIONES_Y_GOLDEN_OFFER.md`
 
 ### 2. **Generación Automática**
 - **Una comisión por paquete vendido.** Nace al atender la **primera sesión** del

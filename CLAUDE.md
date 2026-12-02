@@ -304,6 +304,12 @@ App.tsx (routing) → Pages → Components
      or `cabin_sale` otherwise (an extra cabin sale, or cabin staff booking the
      appointment themselves). `commissions.scheme` keeps which one was used
      (null on manual ones). A cabin table at 0 creates no commission row.
+     Cabin staff only earn on what they **booked** (`saleOrigin` `booking`) when
+     the appointment holding the package's first session has non-voided
+     `reservation` payments of at least `CABIN_MIN_RESERVATION` (S/ 30) per
+     cabin-booked package scheduled there (`hasCabinReservation`,
+     `services/cabinReservation.service.ts`); an `upsell` needs none, and sales
+     are never asked. Full rules: `docs/negocio/ESPECIFICACION_COMISIONES_Y_GOLDEN_OFFER.md`.
    - The automatic commission belongs to whoever booked, for the service of
      interest, even when it was not performed: on attend,
      `ensureInterestCommissions` (`services/interestCommission.service.ts`)
