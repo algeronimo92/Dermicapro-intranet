@@ -128,6 +128,7 @@ const adminActions = [
   ['GET', '/analytics/financial'], ['GET', '/analytics/executive'], ['GET', '/analytics/operations'],
   ['GET', '/analytics/sales'], ['GET', '/analytics/customers'], ['GET', '/analytics/services'],
   ['GET', '/payments'], ['PUT', '/payments/payment'], ['POST', '/payments/payment/void'],
+  ['POST', '/payments/payment/correct'], // corregir un pago es anularlo y registrar otro
   ['DELETE', '/appointments/appointment'], ['DELETE', '/patients/patient'], ['PATCH', '/settings'],
   // Deshacer una conclusión descuenta saldo y devuelve el precio: sólo administración.
   ['POST', '/service-instances/package/conclude/revert/preview'], ['POST', '/service-instances/package/conclude/revert'],

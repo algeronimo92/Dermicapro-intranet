@@ -492,3 +492,29 @@
   gap: var(--spacing-xs);
   flex-shrink: 0;
 }
+
+/* ── Detalle de orden de pago: anular o corregir un pago ── */
+.pod-payment-hint {
+  margin: 0 0 var(--spacing-md);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.pod-payment-voided {
+  margin-top: var(--spacing-xs);
+  overflow-wrap: anywhere;
+}
+
+.pod-payment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-sm);
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--color-border-secondary);
+}
+
+@media (pointer: coarse) {
+  .pod-payment-actions .btn { min-height: 44px; }
+}

@@ -92,11 +92,13 @@ export class AdminDashboardStrategy extends BaseDashboardStrategy {
         paymentOrdersByStatus.find((i) => i.status === 'paid')?._sum.totalAmount
       ) || 0;
 
-    // Ingresos agrupados por método de pago
+    // Ingresos agrupados por método de pago. Por fecha del pago, como la caja
+    // y las analíticas: un pago corregido conserva la fecha del original aunque
+    // se haya registrado después.
     const rawPaymentsByMethod = await this.prisma.payment.groupBy({
       by: ['paymentMethod'],
       _sum: { amountPaid: true },
-      where: { ...COLLECTED_PAYMENTS, createdAt: dateRange },
+      where: { ...COLLECTED_PAYMENTS, paymentDate: dateRange },
     });
 
     const paymentsByMethod = rawPaymentsByMethod.map((p) => ({

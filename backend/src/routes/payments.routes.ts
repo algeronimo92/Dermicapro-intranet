@@ -5,6 +5,7 @@ import {
   createPayment,
   updatePayment,
   voidPayment,
+  correctPayment,
   uploadReceipt,
 } from '../controllers/payments.controller';
 import { authenticate, authorize } from '../middlewares/auth';
@@ -21,6 +22,7 @@ router.get('/:id', getPaymentById);
 router.post('/', createPayment);
 router.post('/:id/upload-receipt', uploadLimiter, receiptUpload.array('receipts', 3), processUpload, uploadReceipt);
 router.post('/:id/void', authorize(ROLES.ADMIN), voidPayment);
+router.post('/:id/correct', authorize(ROLES.ADMIN), correctPayment);
 router.put('/:id', authorize(ROLES.ADMIN), updatePayment);
 
 export default router;

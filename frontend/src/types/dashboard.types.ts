@@ -89,6 +89,26 @@ export interface CashBoxDay {
     patientName: string;
     createdByName: string;
   }>;
+  /**
+   * Pagos anulados hoy (sin los hechos con saldo a favor), del más reciente al
+   * más antiguo. Sólo informa: no cambia cobrado, retirado ni neto. Un backend
+   * anterior no lo envía.
+   */
+  voidedPayments?: Array<{
+    id: string;
+    voidedAt: string;
+    paymentDate: string;
+    amount: number;
+    method: string;
+    reason: string | null;
+    patientId: string;
+    patientName: string;
+    voidedByName: string | null;
+    /** Se anuló al corregirlo: en su lugar quedó otro pago con la misma fecha. */
+    isCorrection?: boolean;
+    /** El pago se cobró un día anterior al de hoy. */
+    fromEarlierDay: boolean;
+  }>;
 }
 
 // ============================================

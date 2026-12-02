@@ -12,6 +12,7 @@ import { Pagination } from '../components/Pagination';
 import { Select } from '../components/Select';
 import { paymentMethodLabel } from '../utils/paymentMethods';
 import { WithdrawalsPanel } from '../components/payments/WithdrawalsPanel';
+import { VoidPaymentModal } from '../components/VoidPaymentModal';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -87,9 +88,6 @@ export function PaymentsAdminPage() {
 
   // Void modal
   const [voidTarget, setVoidTarget] = useState<Payment | null>(null);
-  const [voidReason, setVoidReason] = useState('');
-  const [voidLoading, setVoidLoading] = useState(false);
-  const [voidError, setVoidError] = useState<string | null>(null);
 
   const [limit, setLimit] = useState(15);
 
@@ -141,28 +139,6 @@ export function PaymentsAdminPage() {
   };
 
   const hasFilters = !!appliedSearch || !!methodFilter || !!typeFilter || showVoided;
-
-  const openVoid = (p: Payment) => {
-    setVoidTarget(p);
-    setVoidReason('');
-    setVoidError(null);
-  };
-  const closeVoid = () => { if (voidLoading) return; setVoidTarget(null); };
-
-  const confirmVoid = async () => {
-    if (!voidTarget) return;
-    setVoidLoading(true);
-    setVoidError(null);
-    try {
-      await paymentsService.voidPayment(voidTarget.id, voidReason || undefined);
-      setVoidTarget(null);
-      load();
-    } catch (e: any) {
-      setVoidError(e?.response?.data?.error ?? 'Error al anular el pago');
-    } finally {
-      setVoidLoading(false);
-    }
-  };
 
   const activePayments = payments.filter(p => !p.voidedAt);
   const totalAmount    = activePayments.reduce((s, p) => s + Number(p.amountPaid), 0);
@@ -354,7 +330,7 @@ export function PaymentsAdminPage() {
               </thead>
               <tbody>
                 {payments.map((p, idx) => (
-                  <PaymentRow key={p.id} payment={p} striped={idx % 2 === 0} onVoid={() => openVoid(p)} />
+                  <PaymentRow key={p.id} payment={p} striped={idx % 2 === 0} onVoid={() => setVoidTarget(p)} />
                 ))}
               </tbody>
             </table>
@@ -380,92 +356,13 @@ export function PaymentsAdminPage() {
 
       {/* ── Void Modal ── */}
       {voidTarget && (
-        <div onClick={closeVoid} style={{ position: 'fixed', inset: 0, background: 'var(--color-bg-overlay)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 'var(--z-modal-backdrop)' as any, padding: 'var(--spacing-md)' }}>
-          <div onClick={e => e.stopPropagation()} style={{ background: 'var(--color-bg-primary)', borderRadius: 'var(--radius-2xl)', boxShadow: 'var(--shadow-2xl)', border: '1px solid var(--color-border-secondary)', width: '100%', maxWidth: 460, overflow: 'hidden' }}>
-
-            {/* Header */}
-            <div style={{ padding: 'var(--spacing-xl) var(--spacing-xl) var(--spacing-md)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--spacing-md)', textAlign: 'center' }}>
-              <div style={{ width: 56, height: 56, borderRadius: 'var(--radius-full)', background: 'var(--color-error-alpha-10)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Ban size={26} strokeWidth={1.75} color="var(--color-error)" />
-              </div>
-              <div>
-                <div style={{ fontSize: 'var(--font-size-xl)', fontWeight: 'var(--font-weight-bold)', color: 'var(--color-text-primary)', marginBottom: 6 }}>
-                  ¿Anular este pago?
-                </div>
-                <div style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', lineHeight: 'var(--line-height-normal)' }}>
-                  El pago quedará como <strong>anulado</strong> en el historial. El estado de la orden de pago asociada se recalculará excluyendo este monto.
-                </div>
-              </div>
-            </div>
-
-            {/* Payment details */}
-            <div style={{ margin: '0 var(--spacing-xl)', padding: 'var(--spacing-md)', borderRadius: 'var(--radius-lg)', background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border-secondary)', display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <DetailRow label="Paciente" value={`${voidTarget.patient?.firstName ?? ''} ${voidTarget.patient?.lastName ?? ''}`.trim() || '—'} />
-              <DetailRow label="Monto" value={formatCurrency(Number(voidTarget.amountPaid))} valueColor="var(--color-success-dark)" bold />
-              <DetailRow label="Método" value={paymentMethodLabel(voidTarget.paymentMethod)} />
-              <DetailRow label="Tipo" value={TYPE_LABELS[voidTarget.paymentType] ?? voidTarget.paymentType} />
-              <DetailRow label="Fecha" value={formatDate(voidTarget.paymentDate)} />
-              {voidTarget.paymentOrderId && (
-                <DetailRow label="Orden de pago" value={`#${voidTarget.paymentOrderId.slice(-8).toUpperCase()}`} valueColor="var(--color-primary)" />
-              )}
-              {voidTarget.notes && <DetailRow label="Notas" value={voidTarget.notes} />}
-            </div>
-
-            {/* Reason input */}
-            <div style={{ margin: 'var(--spacing-md) var(--spacing-xl) 0', display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <label style={labelStyle}>Motivo de anulación <span style={{ color: 'var(--color-text-disabled)', fontWeight: 'normal', textTransform: 'none', letterSpacing: 0 }}>(opcional)</span></label>
-              <textarea
-                value={voidReason}
-                onChange={e => setVoidReason(e.target.value)}
-                placeholder="Ej: Error en el monto, pago duplicado, etc."
-                rows={2}
-                style={{
-                  width: '100%', boxSizing: 'border-box',
-                  padding: '10px var(--spacing-md)',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1.5px solid var(--color-border-primary)',
-                  background: 'var(--color-bg-secondary)',
-                  color: 'var(--color-text-primary)',
-                  fontSize: 'var(--font-size-sm)', resize: 'vertical', outline: 'none',
-                  fontFamily: 'var(--font-family-base)',
-                  transition: 'border-color var(--transition-fast)',
-                }}
-                onFocus={e => e.currentTarget.style.borderColor = 'var(--color-primary)'}
-                onBlur={e => e.currentTarget.style.borderColor = 'var(--color-border-primary)'}
-              />
-            </div>
-
-            {voidError && (
-              <div style={{ margin: 'var(--spacing-sm) var(--spacing-xl) 0', padding: '10px var(--spacing-md)', borderRadius: 'var(--radius-md)', background: 'var(--color-error-alpha-10)', border: '1px solid var(--color-error)', color: 'var(--color-error)', fontSize: 'var(--font-size-sm)', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <AlertTriangle size={14} strokeWidth={2} />{voidError}
-              </div>
-            )}
-
-            {/* Actions */}
-            <div style={{ padding: 'var(--spacing-md) var(--spacing-xl) var(--spacing-xl)', display: 'flex', gap: 'var(--spacing-sm)' }}>
-              <button onClick={closeVoid} disabled={voidLoading} style={{ flex: 1, padding: '10px var(--spacing-md)', borderRadius: 'var(--radius-md)', border: '1.5px solid var(--color-border-primary)', background: 'var(--color-bg-secondary)', color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)', fontWeight: 'var(--font-weight-medium)', cursor: 'pointer', opacity: voidLoading ? 0.6 : 1 }}
-                onMouseEnter={e => { if (!voidLoading) e.currentTarget.style.background = 'var(--color-bg-tertiary)'; }}
-                onMouseLeave={e => e.currentTarget.style.background = 'var(--color-bg-secondary)'}
-              >
-                Cancelar
-              </button>
-              <button onClick={confirmVoid} disabled={voidLoading} style={{ flex: 1, padding: '10px var(--spacing-md)', borderRadius: 'var(--radius-md)', border: 'none', background: voidLoading ? 'var(--color-error-light)' : 'var(--color-error)', color: '#fff', fontSize: 'var(--font-size-sm)', fontWeight: 'var(--font-weight-semibold)', cursor: voidLoading ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
-                onMouseEnter={e => { if (!voidLoading) e.currentTarget.style.background = 'var(--color-error-dark)'; }}
-                onMouseLeave={e => { if (!voidLoading) e.currentTarget.style.background = 'var(--color-error)'; }}
-              >
-                {voidLoading
-                  ? <><RefreshCw size={14} strokeWidth={2} style={{ animation: 'spin 1s linear infinite' }} />Anulando…</>
-                  : <><Ban size={14} strokeWidth={2} />Confirmar anulación</>
-                }
-              </button>
-            </div>
-          </div>
-        </div>
+        <VoidPaymentModal
+          payment={voidTarget}
+          patientName={`${voidTarget.patient?.firstName ?? ''} ${voidTarget.patient?.lastName ?? ''}`.trim() || undefined}
+          onClose={() => setVoidTarget(null)}
+          onVoided={() => { setVoidTarget(null); load(); }}
+        />
       )}
-
-      <style>{`
-        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-      `}</style>
     </div>
   );
 }
@@ -641,13 +538,3 @@ function PaymentRow({ payment: p, striped, onVoid }: { payment: Payment; striped
     </tr>
   );
 }
-
-function DetailRow({ label, value, valueColor, bold }: { label: string; value: string; valueColor?: string; bold?: boolean }) {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-      <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', fontWeight: 'var(--font-weight-semibold)', textTransform: 'uppercase', letterSpacing: '0.05em', whiteSpace: 'nowrap' }}>{label}</span>
-      <span style={{ fontSize: 'var(--font-size-sm)', color: valueColor ?? 'var(--color-text-primary)', fontWeight: bold ? 'var(--font-weight-bold)' : 'var(--font-weight-medium)', textAlign: 'right', wordBreak: 'break-word' }}>{value}</span>
-    </div>
-  );
-}
-

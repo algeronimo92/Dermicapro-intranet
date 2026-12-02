@@ -1651,6 +1651,23 @@ dueña, `backend/src/services/inventory/`, `backend/src/constants/modules.ts` y
 
 - No se acepta un pago por encima de lo que falta de la orden. Si el paciente
   deja dinero de más, se registra con «Agregar saldo».
+- **Un pago mal registrado no se borra ni se edita: se anula.** Sólo
+  administración y **con motivo obligatorio**. Queda en el historial como
+  anulado, con quién lo anuló, cuándo y por qué, y la orden vuelve a deber ese
+  monto. Se hace desde **Pagos** o desde el detalle de la orden de pago («Anular
+  pago» junto a cada pago).
+- No se puede anular un abono de saldo o una reserva cuyo saldo ya se usó, ni un
+  pago de una orden que ya devolvió dinero a saldo (primero se deshace eso).
+- **Corregir pago** (detalle de la orden, sólo administración): cuando el monto
+  o el método estaban mal, anula el pago equivocado y registra el correcto en un
+  solo paso, con motivo. El pago corregido **conserva la fecha y los
+  comprobantes del original**, para que el dinero siga contando en el día en que
+  entró. Sólo para pagos de una orden que no se hicieron con saldo a favor, y el
+  monto corregido no puede pasar de lo que la orden debe sin ese pago.
+- **Caja de hoy** lista los «Pagos anulados hoy» (tachados, con motivo y quién):
+  ya no cuentan en Cobrado. Si el pago era de otro día lo dice, porque lo
+  cobrado de aquel día cambió; si fue una corrección, en su lugar quedó otro
+  pago con la misma fecha.
 
 ---
 

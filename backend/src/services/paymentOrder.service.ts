@@ -163,6 +163,8 @@ export class PaymentOrderService {
                 email: true,
               },
             },
+            // Quién anuló el pago: se muestra junto al motivo.
+            voidedBy: { select: { id: true, firstName: true, lastName: true } },
           },
         },
         createdBy: {

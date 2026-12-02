@@ -348,9 +348,27 @@ single instance, a consolidated order, creation from a list of
   `service_payment`, and `penalty`/`other` without an order and not paid with
   balance. Balance top-ups only through `POST /patients/:id/add-credit`,
   reservations only through the appointment.
-- Voiding a payment (`voidPayment`) runs locked inside the transaction, moves
-  the balance (a voided top-up or reservation takes its balance back: 409 if it
-  was already spent) and is rejected if the order already refunded money.
+- Voiding a payment (`voidPayment`, `POST /payments/:id/void`, admin only) needs
+  a reason (`parseVoidReason`: 400 without it; validated in the API, not by a
+  CHECK, because old voided payments have none). It runs locked inside the
+  transaction, moves the balance (a voided top-up or reservation takes its
+  balance back: 409 if it was already spent) and is rejected if the order
+  already refunded money. Screens: Pagos and «Anular pago» next to each payment
+  of the payment order detail (`VoidPaymentModal`).
+- Correcting a payment (`correctPayment`, `POST /payments/:id/correct`
+  `{ reason, amountPaid, paymentMethod, notes? }`, admin only, «Corregir» in the
+  payment order detail): one transaction that voids the wrong payment (reason
+  `Corrección: …`, `CORRECTION_REASON_PREFIX`) **first** and then registers the
+  right one, so the debt limit no longer counts the original. Only for
+  `payment_order_payment` not paid with `account_credit`, and the new method
+  cannot be `account_credit`. The new payment keeps the original `paymentDate`
+  and receipts (its `createdAt` is now): everything that reports collected money
+  filters by `paymentDate`, never `createdAt`. There is no column linking both
+  payments, only the reason prefix and the `payment_corrected` log.
+- `cashToday.voidedPayments`: payments voided today (not the ones paid with
+  balance), informative; `collected`/`net` do not change. `fromEarlierDay` and
+  `isCorrection` say whether another day's total changed and whether a
+  replacement payment exists.
 - The negotiated price of a sold package (`setNegotiatedPrice`, used by
   `orderPriceUpdates` in Editar cita and `priceOverrides` when creating the
   order) can only change while the package has no attended session, commission,
