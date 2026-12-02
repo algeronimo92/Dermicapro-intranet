@@ -1,4 +1,5 @@
-import { parseAmount, validateNewPayment, voidBalanceDelta } from '../payments.service';
+import { AppError } from '../../middlewares/errorHandler';
+import { parseAmount, parseVoidReason, validateNewPayment, voidBalanceDelta } from '../payments.service';
 
 jest.mock('../../config/database', () => ({ __esModule: true, default: {} }));
 
@@ -83,5 +84,35 @@ describe('voidBalanceDelta: qué le pasa al saldo a favor al anular un pago', ()
 
   it('reserva pagada con saldo: entró y salió, no cambia nada', () => {
     expect(voidBalanceDelta({ paymentType: 'reservation', paymentMethod: 'account_credit', amountPaid: 50 }).toNumber()).toBe(0);
+  });
+});
+
+describe('parseVoidReason: el motivo de anular o corregir un pago', () => {
+  const rejection = (...args: Parameters<typeof parseVoidReason>) => {
+    try {
+      parseVoidReason(...args);
+      return null;
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      return { status: error.statusCode, message: error.message };
+    }
+  };
+
+  it('devuelve el motivo sin espacios alrededor, por corto que sea', () => {
+    expect(parseVoidReason('  Monto equivocado  ')).toBe('Monto equivocado');
+    expect(parseVoidReason('x')).toBe('x');
+    expect(parseVoidReason('x'.repeat(500))).toHaveLength(500);
+  });
+
+  it.each([undefined, null, '', '   ', 5, {}, ['motivo']])('es obligatorio: %p', (raw) => {
+    expect(rejection(raw)).toEqual({ status: 400, message: 'Indique por qué se anula el pago' });
+  });
+
+  it('el mensaje cambia según para qué se pide', () => {
+    expect(rejection('', 'Indique por qué se corrige el pago')).toEqual({ status: 400, message: 'Indique por qué se corrige el pago' });
+  });
+
+  it('no pasa de 500 caracteres', () => {
+    expect(rejection('x'.repeat(501))).toEqual({ status: 400, message: 'El motivo no puede pasar de 500 caracteres' });
   });
 });
