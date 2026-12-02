@@ -21,6 +21,7 @@ import { formatDate } from '../utils/dateUtils';
 import PendingSessionsPicker from '../components/PendingSessionsPicker';
 import { ConcludeTreatmentModal } from '../components/ConcludeTreatmentModal';
 import { useAuth } from '../contexts/AuthContext';
+import { cabinReservationHint } from '../utils/cabinReservation';
 import { useToast } from '../contexts/ToastContext';
 import type { AdjustmentResult } from '../services/serviceInstances.service';
 import {
@@ -690,6 +691,13 @@ export const AppointmentFormPage: React.FC = () => {
     return { toDelete, toCreate, newOrders, orderPriceUpdates };
   };
 
+  // Al personal de cabina, lo que agenda sólo le comisiona con separación: se le dice aquí, antes de guardar.
+  const reservationHint = cabinReservationHint(
+    roleName,
+    new Set(allSessions.map((session) => session.tempPackageId).filter(Boolean)).size,
+    formData.reservationAmount,
+  );
+
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {};
 
@@ -1271,6 +1279,18 @@ export const AppointmentFormPage: React.FC = () => {
               step="0.01"
               min="0"
             />
+            {!isEditMode && reservationHint && (
+              <p
+                role="note"
+                data-testid="cabin-reservation-hint"
+                style={{
+                  margin: '-12px 0 0', fontSize: 'var(--font-size-xs)', lineHeight: 1.5,
+                  color: reservationHint.enough ? 'var(--color-success-dark)' : 'var(--color-text-secondary)',
+                }}
+              >
+                {reservationHint.text}
+              </p>
+            )}
 
             {!isEditMode && formData.reservationAmount && formData.reservationAmount > 0 && (
               <div className="input-group">

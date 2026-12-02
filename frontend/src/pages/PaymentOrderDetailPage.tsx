@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { GiftBadge } from '../components/GiftBadge';
 import { ImageViewer } from '../components/ImageViewer';
 import { useParams, useNavigate } from 'react-router-dom';
 import { paymentOrdersService } from '../services/paymentOrders.service';
@@ -254,7 +255,7 @@ export const PaymentOrderDetailPage: React.FC = () => {
               <div key={order.id}>
                 <div className="cinv-order" style={{ cursor: 'default' }}>
                   <div style={{ flex: 1 }}>
-                    <div className="cinv-order__name">{order.service?.name || 'Servicio'}</div>
+                    <div className="cinv-order__name">{order.service?.name || 'Servicio'} <GiftBadge isGift={order.isGift} /></div>
                     <div className="cinv-order__meta">
                       {order.totalSessions} {order.totalSessions === 1 ? 'sesión' : 'sesiones'} · {order.attendedSessions ?? 0} {(order.attendedSessions ?? 0) === 1 ? 'realizada' : 'realizadas'}
                       {order.concludedAt && ' · concluido'}

@@ -219,6 +219,10 @@ export interface Order {
   concludedBy?: Partial<User> | null;
   /** De dónde salió la venta: al separar la cita o en cabina (sin comisión automática). */
   saleOrigin?: SaleOrigin;
+  /** Venta de golden offer de la que salió este tratamiento (null = venta normal). */
+  goldenOfferSaleId?: string | null;
+  /** Es el regalo de una golden offer: va en S/ 0 y no genera comisión. */
+  isGift?: boolean;
   createdAt: string;
   patient?: Patient;
   service?: Service;

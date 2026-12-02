@@ -1,6 +1,6 @@
 # Especificación: comisiones por rol y golden offer
 
-**Estado:** borrador para revisión del dueño · 2 de diciembre de 2026
+**Estado:** reglas del dueño, construidas · actualizado el 3 de diciembre de 2026
 
 Este documento reúne las reglas dictadas por el dueño el 2 de diciembre de 2026.
 Es la referencia contra la que se construye lo que falta. Donde dice **Por
@@ -38,7 +38,7 @@ cambia con él. ✅
    igual la comisión de su servicio de interés**, aunque no se haya hecho. ✅
 4. Si en cabina su cita se cambia por una **golden offer**, la vendedora cobra
    igual la comisión de su servicio de interés (regla 3); cabina cobra el resto
-   hasta S/ 50 (sección 4). 🔧
+   hasta S/ 50 (sección 4). ✅
 5. El monto sale del cuadro «Vendedores» de cada paquete (sección 5). ✅
 6. Concluir un tratamiento antes de tiempo **no recalcula** la comisión: la
    comisión es por el servicio. ✅
@@ -51,10 +51,10 @@ cambia con él. ✅
 
 | Situación | Cabina cobra | Estado |
 |---|---|---|
-| Agenda una cita del paciente **con separación pagada** | **S/ 10 por paquete** (una vez, sea x1 o x3) | 🔧 (en el PR de separación mínima) |
+| Agenda una cita del paciente **con separación pagada** | **S/ 10 por paquete** (una vez, sea x1 o x3) | ✅ |
 | Vende un servicio **adicional** el mismo día de la atención | **S/ 10**, sin exigir separación | ✅ |
 | **Cambia** un servicio normal por otro | **Nada** | ✅ en los servicios ya cargados |
-| **Golden offer** (sección 4) | Hasta **S/ 50**: lo que queda después de la comisión de la vendedora | 🔧 |
+| **Golden offer** (sección 4) | Hasta **S/ 50**: lo que queda después de la comisión de la vendedora | ✅ |
 
 Excepciones al S/ 10:
 
@@ -71,7 +71,7 @@ igual para vendedoras y para cabina.
    x3 paga una sola separación de S/ 30, y dos paquetes agendados en la misma
    cita necesitan S/ 60. La separación es el adelanto registrado en la cita en
    que se agendó el paquete; si el paciente faltó y se reagendó, sigue valiendo.
-   Un adelanto anulado no cuenta. 🔧 (en el PR de separación mínima)
+   Un adelanto anulado no cuenta. ✅
 2. La separación se exige **solo a cabina**. La vendedora cobra por su servicio
    de interés aunque la cita no tenga adelanto. ✅
 3. Lo que cabina vende **el mismo día** de la atención comisiona sin separación. ✅
@@ -83,27 +83,19 @@ igual para vendedoras y para cabina.
    se paga cuando asiste a la nueva fecha. Vale también para las vendedoras. ✅
 6. La comisión es **una por paquete**, no por sesión, para vendedoras y cabina. ✅
 
-### 3.3 Cómo funciona hoy en producción
+### 3.3 Cómo lo hace el sistema
 
-Lo desplegado el 2 de diciembre (PR #145 y #146) es una versión anterior de
-estas reglas:
-
-- Cada paquete tiene dos cuadros de cabina, «por cambio» y «por venta».
-- La comisión nace cuando la cita se **atiende**, que es lo que pide la regla.
-- **No** exige separación ni monto mínimo (falta construirlo).
-- «Por venta» paga cuando cabina separa la cita o agrega un servicio adicional.
-- «Por cambio» paga cuando cabina reemplaza el servicio de interés.
-
-- Paga una sola vez por paquete, en su primera sesión atendida (correcto).
-
-Para acercarse a la regla final sin tocar código, los cuadros «por cambio» están
-en S/ 0 (salvo bioestimuladores, S/ 30) y los «por venta» en S/ 10.
+- Cada paquete tiene dos cuadros de cabina: «por cambio» (en S/ 0, porque un
+  cambio entre servicios normales no paga) y «por venta» (S/ 10; Long Lasting
+  S/ 10 por zona).
+- La comisión nace cuando el paciente asiste a la primera sesión del paquete.
+- Lo que cabina agendó exige la separación; lo que vende el mismo día, no.
+- En «Nueva cita», al personal de cabina se le avisa bajo el monto de reserva
+  cuánto debe separar para que la venta le comisione.
 
 ---
 
-## 4. Golden offer 🔧
-
-Nada de esta sección existe todavía en el sistema.
+## 4. Golden offer ✅
 
 1. **Qué es:** un conjunto de servicios distintos que se vende junto, con uno de
    ellos de **regalo**. Por ahora hay una sola: **bioestimulador + 1 sesión de
@@ -186,35 +178,71 @@ Precios de los servicios creados o completados el 2 de diciembre:
 
 ---
 
-## 6. Qué falta construir
+## 6. Dónde está cada regla
 
-1. **Separación obligatoria para la comisión de cabina:** al menos S/ 30 por
-   paquete, salvo lo vendido el mismo día de la atención. Programado y probado
-   en el PR de separación mínima; falta fusionarlo. Los S/ 500 de la golden
-   offer van con ella.
-2. **Golden offer:** catálogo de ofertas, opción «Cambiar por golden offer» solo
-   para cabina, separación mínima de S/ 500, regalo visible, cobro a precio de
-   lista si abandona, «el cliente desistió del regalo», y el reparto de los
-   S/ 50 entre vendedora y cabina.
+| Regla | Pantalla | Prueba automática |
+|---|---|---|
+| Crear una cita no crea orden de pago | Nueva cita | Verificado a mano en producción (2 dic) |
+| Cancelar sin usar: el paquete deja de sugerirse con «Ya no lo quiere» | Aviso al cancelar; Sesiones pendientes | `packageConclusion` |
+| x3 → x1 con orden sin pagar o pagada: recalcula y pasa la diferencia a saldo, a precio del servicio | Concluir tratamiento | `packageConclusion` |
+| Tres cuadros de comisión por paquete | Servicios → paquete | `packageCommission`, `interestCommissions` |
+| El rol decide el cuadro; administración es cabina | (automático al atender) | `interestCommissions` |
+| La vendedora cobra por su servicio de interés aunque se cambie | Comisiones | `interestCommissions` |
+| Cabina: S/ 10 por paquete; un cambio normal no paga | Comisiones | `interestCommissions` |
+| Cabina: separación mínima de S/ 30 por paquete | Nueva cita (aviso bajo «Monto de Reserva») | `interestCommissions` (9 casos) |
+| Lo vendido el mismo día comisiona sin separación | Editar cita | `interestCommissions` |
+| Se paga sólo si el paciente viene; reagendar conserva la comisión | (automático) | `interestCommissions`, `commissions` |
+| Golden offer: sólo cabina, con el paciente en atención | Cita → botón «Golden offer» | `goldenOffer` (frontend), flujo completo por API |
+| Golden offer: separación mínima de S/ 500 | Ventana de venta | `goldenOffers` |
+| Golden offer: S/ 2000, HIFU Rostro + Papada de regalo | Ventana de venta; etiqueta «Regalo» | `goldenOffers` |
+| Golden offer: S/ 50 repartidos (vendedora lo suyo, cabina el resto) | Comisiones | `goldenOffers` (4 casos) |
+| Regalo hecho y abandona lo pagado: se cobra a precio de lista | Concluir tratamiento (aviso) | `goldenOffers` (3 casos, con deshacer) |
+| «El cliente desistió del regalo» | Sesiones pendientes → «No quiere el regalo» | `goldenOffers` |
 
-Fuera de comisiones, encontrado durante las pruebas:
+## 6.1 Decisiones tomadas al construir
 
-- La API devuelve el `passwordHash` del portal del paciente en
-  `GET /patients/:id` y al crear una orden de pago. Hay que quitarlo.
+No cambian ninguna regla del dueño: llenan lo que las reglas no decían.
+
+1. **Cuándo se puede vender la golden offer:** sólo con la cita «en atención»
+   (el paciente está en cabina). Con la cita reservada o ya atendida, no.
+2. **Las asistentes también la venden.** Hasta ahora una asistente no podía
+   editar los tratamientos de una cita; para la golden offer sí puede, y sólo
+   para eso.
+3. **Como cambio**, el bioestimulador queda en la cita de hoy y el HIFU de
+   regalo queda en «Sesiones pendientes» para agendarlo. **Como venta
+   adicional**, los dos quedan pendientes de agendar.
+4. **La separación se cobra en el momento de vender** y queda como saldo a favor
+   del paciente (igual que cualquier reserva). No puede pasar del precio de la
+   oferta. Se paga con efectivo, Yape, Plin, tarjeta o transferencia.
+5. **La orden de pago de la oferta se crea a mano**, como todas (regla del dueño:
+   crear una cita no crea la orden).
+6. **La comisión de cabina por la oferta nace cuando el paciente se hace el
+   bioestimulador** (lo pagado), no el regalo. Si la separación se anula, no hay
+   comisión.
+7. **El regalo se cobra a precio de lista sólo si ya se hizo** y el paciente deja
+   lo pagado. Si administración deshace esa conclusión, vuelve a ser regalo.
+8. **El regalo sólo se cierra con el motivo «El cliente desistió del regalo»**, y
+   ese motivo no se puede usar en otro tratamiento.
+9. **Si el paciente se arrepiente de toda la oferta antes de empezar**, se
+   cancela lo pagado («Ya no lo quiere») y su separación queda como saldo a
+   favor; devolvérsela es un retiro de saldo, como siempre.
+10. **«Control» (servicio gratuito) no paga comisión a cabina.**
+11. **Seguridad:** las respuestas del sistema ya no incluyen los hashes de
+    contraseñas ni de PIN (antes viajaba el del portal del paciente).
+
+## 6.2 Lo que queda fuera
+
+- **Pantalla para crear y editar golden offers.** La oferta actual se cargó
+  directamente; una oferta nueva hoy la carga soporte. Falta la pantalla de
+  administración.
+- Si el adelanto de una cita se registra **después** de atender la primera
+  sesión, la comisión de cabina no nace sola: se registra con «Agregar comisión».
 - Si la segunda cita de un paquete ya está «en atención», no se puede concluir
   el tratamiento hasta regresarla a «reservada».
-- Al cancelar una cita sin usar el paquete, este solo deja de sugerirse si el
-  personal elige «Ya no lo quiere».
 
 ---
 
 ## 7. Decisiones pendientes
 
-| # | Pregunta |
-|---|---|
-| 1 | ¿«Control» (servicio gratuito) paga comisión a cabina? Hoy está en S/ 0. |
-
-Resueltas el 2 de diciembre: el bioestimulador sin golden offer paga S/ 10 a cabina; en una golden offer, si la vendedora ya cobra S/ 50 o más por su servicio de interés, cabina no cobra nada; la golden offer cuesta S/ 2000; el HIFU de regalo es
-Rostro + Papada; la comisión de cabina es una por paquete; la separación de
-S/ 30 es por paquete y solo se exige a cabina; lo vendido el mismo día comisiona
-sin separación; los S/ 10 se cargaron en todo el catálogo.
+Ninguna. Todas las preguntas abiertas quedaron respondidas por el dueño o
+decididas en la sección 6.1.

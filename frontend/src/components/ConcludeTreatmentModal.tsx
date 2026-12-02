@@ -6,6 +6,7 @@ import { PackageAdjustmentSummary } from './PackageAdjustmentSummary';
 import {
   AdjustmentResult,
   CONCLUDE_REASONS,
+  GIFT_DECLINED_REASON,
   ConcludeReason,
   ConclusionSummary,
   serviceInstancesService,
@@ -56,7 +57,10 @@ export const ConcludeTreatmentModal: React.FC<Props> = ({
   const loadSummary = useCallback(async () => {
     try {
       setLoadError(null);
-      setSummary(await serviceInstancesService.previewConclusion(serviceInstanceId));
+      const loaded = await serviceInstancesService.previewConclusion(serviceInstanceId);
+      setSummary(loaded);
+      // El regalo de una golden offer sólo se cierra con su propio motivo.
+      if (loaded.isGift) setReason(GIFT_DECLINED_REASON.value);
     } catch (err) {
       setSummary(null);
       setLoadError(apiErrorMessage(err, 'No se pudo calcular el resumen. Inténtelo de nuevo.'));
@@ -65,7 +69,10 @@ export const ConcludeTreatmentModal: React.FC<Props> = ({
 
   useEffect(() => { loadSummary(); }, [loadSummary]);
 
-  const title = (summary ? isCancellation(summary) : attendedSessions === 0) ? 'Cancelar tratamiento' : 'Concluir tratamiento';
+  const isGift = summary?.isGift === true;
+  const giftCharges = summary?.giftCharges ?? [];
+  const title = isGift ? 'Quitar el regalo'
+    : (summary ? isCancellation(summary) : attendedSessions === 0) ? 'Cancelar tratamiento' : 'Concluir tratamiento';
   const noteRequired = reason === 'other';
   const blocked = !summary || summary.blockers.length > 0;
   const formReady = !blocked && reason !== '' && (!noteRequired || note.trim() !== '');
@@ -130,6 +137,23 @@ export const ConcludeTreatmentModal: React.FC<Props> = ({
 
         {summary && !confirming && (
           <>
+            {isGift && (
+              <div className="alert alert-info" role="note" data-testid="gift-conclusion-note" style={{ marginBottom: 'var(--spacing-md)' }}>
+                Este tratamiento es un regalo de la golden offer. Si el paciente no lo quiere o no lo tolera, se quita:
+                no se le cobra nada y deja de aparecer como pendiente.
+              </div>
+            )}
+            {giftCharges.length > 0 && (
+              <div className="alert alert-warning" role="note" data-testid="gift-charge-note" style={{ marginBottom: 'var(--spacing-md)' }}>
+                {giftCharges.map((gift) => (
+                  <div key={gift.serviceInstanceId}>
+                    El paciente ya se hizo <strong>{gift.serviceName}</strong>, que era regalo de la golden offer. Al dejar
+                    lo que pagaba, deja de ser regalo y se cobra a precio de lista: <strong>{soles(gift.amount)}</strong>.
+                  </div>
+                ))}
+              </div>
+            )}
+
             <PackageAdjustmentSummary summary={summary} showCommissionNote={showCommissionNote} />
 
             <div style={{ marginBottom: 'var(--spacing-md)' }}>
@@ -139,11 +163,11 @@ export const ConcludeTreatmentModal: React.FC<Props> = ({
                 className="form-select"
                 value={reason}
                 onChange={(e) => setReason(e.target.value as ConcludeReason | '')}
-                disabled={saving}
+                disabled={saving || isGift}
                 style={{ width: '100%' }}
               >
-                <option value="">Seleccione un motivo…</option>
-                {CONCLUDE_REASONS.map((option) => (
+                {!isGift && <option value="">Seleccione un motivo…</option>}
+                {(isGift ? [GIFT_DECLINED_REASON] : CONCLUDE_REASONS).map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
               </select>

@@ -1,6 +1,7 @@
 import { Commission, Prisma } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { hasCabinReservation } from './cabinReservation.service';
+import { goldenOfferCabinCommission } from './goldenOffer.service';
 
 type Decimal = Prisma.Decimal;
 
@@ -35,6 +36,10 @@ export interface CommissionableServiceInstance {
   finalPrice: Decimal;
   /** 'upsell' = vendido en cabina (agregado en Editar cita por quien no separó la cita). */
   saleOrigin?: string | null;
+  /** Salió de una venta de golden offer: su comisión es la de la oferta, no la del paquete. */
+  goldenOfferSaleId?: string | null;
+  /** El regalo de una golden offer: no genera comisión. */
+  isGift?: boolean | null;
   service: { name: string };
   servicePackage: PackageCommissionTables;
 }
@@ -283,8 +288,15 @@ export async function ensurePackageCommission(
   tx: Prisma.TransactionClient,
   serviceInstance: CommissionableServiceInstance,
   appointmentId: string,
-  options: { replacedInterest?: boolean } = {},
+  options: {
+    replacedInterest?: boolean;
+    /** Lo que cobra quien separó la cita por el servicio de interés que este paquete reemplazó. */
+    sellerInterestCommission?: number;
+  } = {},
 ): Promise<Commission | null> {
+  // El regalo de una golden offer no comisiona.
+  if (serviceInstance.isGift) return null;
+
   const existing = await tx.commission.findFirst({
     where: {
       serviceInstanceId: serviceInstance.id,
@@ -310,6 +322,10 @@ export async function ensurePackageCommission(
     select: { id: true },
   });
   if (paidAsInterest) return null;
+
+  if (serviceInstance.goldenOfferSaleId) {
+    return createGoldenOfferCommission(tx, serviceInstance, appointmentId, options);
+  }
 
   const scheme = commissionSchemeFor(
     await sellerRoleName(tx, serviceInstance.createdById),
@@ -341,6 +357,46 @@ export async function ensurePackageCommission(
       scheme,
       status: 'pending',
       notes: COMMISSION_NOTE[scheme](serviceInstance.service.name),
+    },
+  });
+}
+
+/**
+ * La comisión de una golden offer es de quien la vendió en cabina y no sale
+ * de los cuadros del paquete sino de la oferta: su comisión total menos lo que
+ * cobra quien separó la cita por el servicio de interés que la oferta
+ * reemplazó. Si no reemplazó nada (el paciente se hizo lo suyo y además tomó
+ * la oferta), es el total. Exige que la separación de la venta siga en pie.
+ */
+async function createGoldenOfferCommission(
+  tx: Prisma.TransactionClient,
+  serviceInstance: CommissionableServiceInstance,
+  appointmentId: string,
+  options: { replacedInterest?: boolean; sellerInterestCommission?: number },
+): Promise<Commission | null> {
+  const replaced = options.replacedInterest === true;
+  const commissionAmount = await goldenOfferCabinCommission(
+    tx,
+    serviceInstance,
+    replaced ? options.sellerInterestCommission ?? 0 : 0,
+  );
+  if (commissionAmount === null) return null;
+
+  return tx.commission.create({
+    data: {
+      salesPersonId: serviceInstance.createdById,
+      appointmentId,
+      serviceInstanceId: serviceInstance.id,
+      serviceId: serviceInstance.serviceId,
+      servicePackageId: serviceInstance.servicePackageId,
+      commissionRate: 0,
+      baseAmount: serviceInstance.finalPrice,
+      commissionAmount,
+      scheme: replaced ? 'cabin_change' : 'cabin_sale',
+      status: 'pending',
+      notes: replaced
+        ? `Golden offer: cambio en cabina a ${serviceInstance.service.name}`
+        : `Golden offer: venta de ${serviceInstance.service.name}`,
     },
   });
 }
