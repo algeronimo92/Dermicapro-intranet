@@ -107,19 +107,73 @@ async function releaseOrphanedServiceInstanceDebt(
  * cada ServiceInstance que quede sin sesiones activas en ninguna cita, libera
  * la deuda pendiente asociada (ver releaseOrphanedServiceInstanceDebt).
  */
+/**
+ * Un tratamiento que la cancelación dejó sin ninguna cita y que nunca empezó.
+ * La pantalla pregunta por él: ¿el paciente va a reagendar o ya no lo quiere?
+ * Si nadie lo decide, seguiría saliendo para siempre como sesión pendiente.
+ */
+export interface PackageWithoutAppointment {
+  id: string;
+  serviceName: string;
+  packageLabel: string | null;
+  totalSessions: number;
+  finalPrice: number;
+}
+
+/** De los paquetes dados: los no concluidos, sin sesiones hechas y sin ninguna cita viva. */
+async function packagesLeftWithoutAppointment(
+  tx: Prisma.TransactionClient,
+  serviceInstanceIds: string[],
+): Promise<PackageWithoutAppointment[]> {
+  if (serviceInstanceIds.length === 0) return [];
+  const packages = await tx.serviceInstance.findMany({
+    where: {
+      id: { in: serviceInstanceIds },
+      concludedAt: null,
+      // Ni hecha ni agendada en ninguna cita; la de una cita a la que faltó
+      // todavía espera que se reagende, así que tampoco se pregunta por él.
+      appointmentServices: {
+        none: { deletedAt: null, appointment: { status: { not: 'cancelled' } } },
+      },
+    },
+    select: {
+      id: true, totalSessions: true, finalPrice: true,
+      service: { select: { name: true } },
+      servicePackage: { select: { label: true } },
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+  return packages.map((pkg) => ({
+    id: pkg.id,
+    serviceName: pkg.service.name,
+    packageLabel: pkg.servicePackage.label,
+    totalSessions: pkg.totalSessions,
+    finalPrice: Number(pkg.finalPrice),
+  }));
+}
+
 async function cancelAppointmentSessions(
   tx: Prisma.TransactionClient,
   appointmentId: string,
   userId: string,
-): Promise<void> {
+): Promise<PackageWithoutAppointment[]> {
   const activeSessions = await tx.session.findMany({
     where: { appointmentId, deletedAt: null },
     select: { id: true, serviceInstanceId: true },
   });
 
   if (activeSessions.length === 0) {
-    return;
+    return [];
   }
+
+  // Dos cancelaciones de citas del mismo tratamiento pasan de a una: la
+  // segunda ya ve dada de baja la sesión de la primera y avisa que quedó sin
+  // cita. Mismo orden de bloqueos que el resto: orden de pago y luego paquete.
+  await lockPackagesForScheduling(
+    tx,
+    activeSessions.map((s) => s.serviceInstanceId),
+    { withPaymentOrders: true },
+  );
 
   await tx.session.updateMany({
     where: { id: { in: activeSessions.map((s) => s.id) } },
@@ -134,6 +188,7 @@ async function cancelAppointmentSessions(
   for (const serviceInstanceId of affectedServiceInstanceIds) {
     await releaseOrphanedServiceInstanceDebt(tx, serviceInstanceId);
   }
+  return packagesLeftWithoutAppointment(tx, affectedServiceInstanceIds);
 }
 
 export const getAllAppointments = async (req: Request, res: Response): Promise<void> => {
@@ -568,6 +623,7 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
     const priceUpdates = list(sessionOperations?.orderPriceUpdates);
 
     // Ejecutar todas las operaciones dentro de una transacción
+    let packagesWithoutAppointment: PackageWithoutAppointment[] = [];
     const appointment = await prisma.$transaction(async (tx) => {
       const { status: currentStatus, patientId, scheduledDate: currentDate } = await lockAppointment(tx, id);
       assertAppointmentAsExpected({ status: currentStatus, scheduledDate: currentDate }, expected);
@@ -845,7 +901,7 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
       // PASO 3.6: Si la cita se está cancelando, liberar sesiones y deuda pendiente
       // ============================================
       if (status === 'cancelled') {
-        await cancelAppointmentSessions(tx, id, req.user!.id);
+        packagesWithoutAppointment = await cancelAppointmentSessions(tx, id, req.user!.id);
       }
 
       // ============================================
@@ -929,7 +985,9 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
       return updatedAppointment;
     });
 
-    res.json(appointment);
+    // Al cancelar: los tratamientos que quedaron sin cita y nunca empezaron,
+    // para que la pantalla pregunte qué pasa con ellos.
+    res.json(status === 'cancelled' ? { ...appointment, packagesWithoutAppointment } : appointment);
   } catch (error) {
     logUnexpectedError(req, error);
     if (error instanceof AppError) {
@@ -949,7 +1007,7 @@ export const deleteAppointment = async (req: Request, res: Response): Promise<vo
 
     // Soft delete: marca la cita como cancelada en lugar de eliminarla
     // Esto preserva el historial, comisiones y registros asociados
-    await prisma.$transaction(async (tx) => {
+    const packagesWithoutAppointment = await prisma.$transaction(async (tx) => {
       const { status: currentStatus } = await lockAppointment(tx, id);
       if (currentStatus === 'attended') {
         await releasePackageCommissions(tx, id);
@@ -960,7 +1018,7 @@ export const deleteAppointment = async (req: Request, res: Response): Promise<vo
         data: { status: 'cancelled' },
       });
 
-      await cancelAppointmentSessions(tx, id, req.user!.id);
+      const left = await cancelAppointmentSessions(tx, id, req.user!.id);
 
       await recordStatusChange(tx, {
         appointmentId: id,
@@ -969,9 +1027,10 @@ export const deleteAppointment = async (req: Request, res: Response): Promise<vo
         reason: changeReason,
         userId: req.user!.id,
       });
+      return left;
     });
 
-    res.json({ message: 'Cita cancelada correctamente' });
+    res.json({ message: 'Cita cancelada correctamente', packagesWithoutAppointment });
   } catch (error) {
     logUnexpectedError(req, error);
     if (error instanceof AppError) {

@@ -830,6 +830,57 @@
   margin-bottom: 6px;
 }
 
+/* Por qué el tratamiento sigue pendiente */
+.psp-reason {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  margin-bottom: 6px;
+}
+
+.psp-progress {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.psp-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--spacing-xs);
+  flex-shrink: 0;
+}
+
+/* «Ya no lo quiere» / «Concluir tratamiento»: secundaria y discreta */
+.psp-stop-btn {
+  padding: 4px 2px;
+  border: none;
+  background: none;
+  font-family: var(--font-family-base);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+  text-decoration: underline;
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+.psp-stop-btn:hover { color: var(--color-error); }
+.psp-stop-btn:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.psp-stop-note {
+  max-width: 220px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+  text-align: right;
+}
+
+@media (pointer: coarse) {
+  .psp-stop-btn { min-height: 44px; padding: 0 var(--spacing-sm); }
+}
+
 .psp-add-btn {
   display: inline-flex;
   align-items: center;
@@ -873,6 +924,16 @@
   }
   .psp-done-badge {
     align-self: flex-start;
+  }
+  .psp-actions {
+    align-items: stretch;
+  }
+  .psp-stop-btn {
+    align-self: center;
+  }
+  .psp-stop-note {
+    max-width: none;
+    text-align: left;
   }
 }
 

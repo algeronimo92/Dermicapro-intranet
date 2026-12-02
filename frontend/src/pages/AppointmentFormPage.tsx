@@ -19,6 +19,16 @@ import { nextFreeSessionNumber, occupiedSessionNumbers } from '../utils/sessionO
 import { apiErrorMessage } from '../utils/apiError';
 import { formatDate } from '../utils/dateUtils';
 import PendingSessionsPicker from '../components/PendingSessionsPicker';
+import { ConcludeTreatmentModal } from '../components/ConcludeTreatmentModal';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import type { AdjustmentResult } from '../services/serviceInstances.service';
+import {
+  canConcludeTreatments,
+  pendingTreatmentFacts,
+  seesCommissionNote,
+  treatmentStoppedText,
+} from '../utils/pendingTreatment';
 import {
   utcToLocal,
   localToUTC,
@@ -50,6 +60,11 @@ export const AppointmentFormPage: React.FC = () => {
   const [loadingData, setLoadingData] = useState(true);
   const [patientOrders, setPatientOrders] = useState<Order[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
+  // Tratamiento pendiente que se está concluyendo o cancelando desde «Sesiones pendientes».
+  const [stoppingOrder, setStoppingOrder] = useState<Order | null>(null);
+  const { user } = useAuth();
+  const toast = useToast();
+  const roleName = typeof user?.role === 'string' ? user.role : user?.role?.name;
   const [patientBlockedByApt, setPatientBlockedByApt] = useState<{
     status: 'reserved' | 'in_progress';
     service: string;
@@ -392,6 +407,26 @@ export const AppointmentFormPage: React.FC = () => {
     const servicePackageId = order.servicePackageId;
     setAllSessions(prev => [...prev, { servicePackageId, orderId: order.id, sessionNumber }]);
     if (errors.sessions) setErrors(prev => ({ ...prev, sessions: '' }));
+  };
+
+  /**
+   * El tratamiento se concluyó o canceló desde «Sesiones pendientes»: sale de la
+   * lista y del formulario sin recargar la página. Sólo puede tener sesiones
+   * nuevas en el formulario (con una ya guardada en esta cita no se ofrece).
+   */
+  const handleTreatmentStopped = (order: Order, result: AdjustmentResult) => {
+    setStoppingOrder(null);
+    setPatientOrders(prev => prev.filter(o => o.id !== order.id));
+    setAllSessions(prev => prev.filter(s => s.orderId !== order.id));
+    if (selectedSessionOrderId === order.id) setSelectedSessionOrderId('');
+    const baseName = order.service?.name || 'Tratamiento';
+    toast.success(treatmentStoppedText(
+      order.servicePackage?.label ? `${baseName} (${order.servicePackage.label})` : baseName,
+      pendingTreatmentFacts(order).attended,
+      result.balanceDelta,
+    ));
+    // Concluir pudo cancelar una cita reservada del paciente: se vuelve a pedir su situación.
+    if (formData.patientId) loadPatientOrders(formData.patientId);
   };
 
   const handleRemoveSession = (index: number) => {
@@ -905,6 +940,17 @@ export const AppointmentFormPage: React.FC = () => {
             orders={patientOrders}
             sessionsInForm={allSessions}
             onAdd={handleQuickAddFromOrder}
+            onStop={canConcludeTreatments(roleName) ? setStoppingOrder : undefined}
+          />
+        )}
+
+        {stoppingOrder && (
+          <ConcludeTreatmentModal
+            serviceInstanceId={stoppingOrder.id}
+            attendedSessions={pendingTreatmentFacts(stoppingOrder).attended}
+            showCommissionNote={seesCommissionNote(roleName)}
+            onClose={() => setStoppingOrder(null)}
+            onConcluded={(result) => handleTreatmentStopped(stoppingOrder, result)}
           />
         )}
 

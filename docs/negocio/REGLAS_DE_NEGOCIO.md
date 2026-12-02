@@ -807,6 +807,19 @@ haciéndose otro (un bioestimulador). Reglas del dueño:
   sí se hizo en esa cita.
 - Fuente: `backend/src/services/commissionRelease.service.ts`.
 
+### 9.8 Tratamiento que queda sin cita (2 de diciembre de 2026)
+
+- Cancelar una cita **nunca** cancela el tratamiento: puede ser para reagendar.
+- Si la cancelación deja un tratamiento sin ninguna cita (ni agendada, ni hecha,
+  ni una falta por reagendar), sin sesiones hechas y sin concluir, la pantalla
+  pregunta: «¿El paciente va a reagendar o ya no quiere el tratamiento?».
+  «Va a reagendar» no cambia nada; «Ya no lo quiere» es «Cancelar tratamiento»
+  (si pagó algo, va a su saldo a favor). Nada se borra: queda en el historial.
+- En Nueva cita, «Sesiones pendientes del paciente» dice por qué cada
+  tratamiento sigue ahí («Sin cita agendada · su cita del 7 dic se canceló el
+  2 dic», «Faltó a su cita del…», «Su cita del… quedó sin marcar») y ofrece
+  «Ya no lo quiere» (o «Concluir tratamiento» si ya tiene sesiones hechas).
+
 ---
 
 ## 10. Gestión de Facturas (Invoices)

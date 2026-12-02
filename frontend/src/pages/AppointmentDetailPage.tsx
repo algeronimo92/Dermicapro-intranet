@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { appointmentsService } from '../services/appointments.service';
 import { patientsService } from '../services/patients.service';
 import { usersService, StaffUser } from '../services/users.service';
-import { Appointment, Patient, Role } from '../types';
+import { Appointment, Patient, Role, type PackageWithoutAppointment } from '../types';
 import { Button } from '../components/Button';
 import { DetailSkeleton } from '../components/ui/Skeleton';
 import { UploadReservationModal } from '../components/UploadReservationModal';
@@ -27,6 +27,7 @@ import '../styles/state-transitions.css';
 import { allocatePaidByPackage } from '../utils/packagePayments';
 import { PackageEventNote } from '../components/PackageEventNote';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { PackagesWithoutAppointmentPrompt } from '../components/PackagesWithoutAppointmentPrompt';
 import { useToast } from '../contexts/ToastContext';
 import { apiErrorMessage } from '../utils/apiError';
 import { Info, Store } from 'lucide-react';
@@ -69,6 +70,8 @@ export const AppointmentDetailPage: React.FC = () => {
   // Comisiones de cabina (manuales) de esta cita y el tratamiento para el que se está registrando una.
   const [manualCommissions, setManualCommissions] = useState<Commission[]>([]);
   const [commissionTargetId, setCommissionTargetId] = useState<string | null>(null);
+  // Tratamientos que la cancelación de esta cita dejó sin ninguna cita: se pregunta por ellos.
+  const [leftWithoutAppointment, setLeftWithoutAppointment] = useState<PackageWithoutAppointment[] | null>(null);
   // Sube al registrar una: la lista se vuelve a pedir.
   const [manualCommissionsVersion, setManualCommissionsVersion] = useState(0);
   const [showUploadModal, setShowUploadModal] = useState(false);
@@ -1838,13 +1841,29 @@ export const AppointmentDetailPage: React.FC = () => {
           setAttendeeRequiredError(false);
           await appointmentsService.markAsAttended(appointment.id);
         } else {
-          await appointmentsService.updateAppointment(appointment.id, { status: newStatus });
+          const updated = await appointmentsService.updateAppointment(appointment.id, { status: newStatus });
+          // Al cancelar, el servidor dice qué tratamientos quedaron sin ninguna cita: se pregunta por ellos.
+          const left = newStatus === 'cancelled' ? updated.packagesWithoutAppointment ?? [] : [];
+          if (left.length > 0) setLeftWithoutAppointment(left);
         }
         await loadAppointment(appointment.id, true);
       }}
       disabled={false}
       fixedBottom={true}
     />
+
+    {leftWithoutAppointment && (
+      <PackagesWithoutAppointmentPrompt
+        packages={leftWithoutAppointment}
+        onDone={async (stopped) => {
+          setLeftWithoutAppointment(null);
+          if (stopped.length === 0) return;
+          // El precio, la deuda y el saldo a favor cambiaron: se vuelve a pedir todo.
+          setFinancialsVersion(version => version + 1);
+          await Promise.all([loadAppointment(appointment.id, true), loadPatientData(appointment.patientId)]);
+        }}
+      />
+    )}
 
     <ConfirmModal
       isOpen={photoToDelete !== null}

@@ -1,5 +1,5 @@
 import api from './api';
-import { Appointment, PaginatedResponse, AppointmentStatus } from '../types';
+import { Appointment, PackageWithoutAppointment, PaginatedResponse, AppointmentStatus } from '../types';
 import { getLocalDateString } from '../utils/dateUtils';
 
 export interface AppointmentServiceDto {
@@ -49,6 +49,12 @@ export interface RescheduleAppointmentResult {
   skippedSessions: number;
 }
 
+/** La cita tal como la devuelve `PUT /appointments/:id`. */
+export type UpdatedAppointment = Appointment & {
+  /** Sólo al cancelar: tratamientos de la cita que quedaron sin ninguna cita y nunca empezaron. */
+  packagesWithoutAppointment?: PackageWithoutAppointment[];
+};
+
 export interface AttendAppointmentDto {
   serviceId?: string;
   notes?: string;
@@ -87,8 +93,12 @@ export const appointmentsService = {
     return response.data;
   },
 
-  async updateAppointment(id: string, data: UpdateAppointmentDto): Promise<Appointment> {
-    const response = await api.put<Appointment>(`/appointments/${id}`, data);
+  /**
+   * Al cancelar (`status: 'cancelled'`) la respuesta trae además
+   * `packagesWithoutAppointment`: los tratamientos que quedaron sin ninguna cita.
+   */
+  async updateAppointment(id: string, data: UpdateAppointmentDto): Promise<UpdatedAppointment> {
+    const response = await api.put<UpdatedAppointment>(`/appointments/${id}`, data);
     return response.data;
   },
 
@@ -101,8 +111,12 @@ export const appointmentsService = {
     return response.data;
   },
 
-  async deleteAppointment(id: string): Promise<void> {
-    await api.delete(`/appointments/${id}`);
+  /** Cancela la cita. Devuelve los tratamientos que quedaron sin ninguna cita (vacío = nada que preguntar). */
+  async deleteAppointment(id: string): Promise<PackageWithoutAppointment[]> {
+    const response = await api.delete<{ message: string; packagesWithoutAppointment?: PackageWithoutAppointment[] }>(
+      `/appointments/${id}`,
+    );
+    return response.data.packagesWithoutAppointment ?? [];
   },
 
   async markAsAttended(id: string, data?: AttendAppointmentDto): Promise<Appointment> {

@@ -177,7 +177,7 @@ App.tsx (routing) → Pages → Components
 - `AppointmentAttendee` - Staff assigned to an appointment
 - `AppointmentNote` - Notes attached to appointments
 - `AppointmentChange` - Insert-only history of an appointment (`appointment_changes`): `kind` is `rescheduled` (with `fromDate`/`toDate`) or `status_changed` (with `fromStatus`/`toStatus`), optional `reason` (max 500), author and date. Written in the same transaction by `updateAppointment` (only when the date or the status really changes; optional body field `changeReason`), `deleteAppointment`, `markAsAttended`, the reschedule endpoint, and concluding a treatment or changing the package when they cancel a `reserved` appointment left empty (`cancelEmptiedAppointments`, reason «Tratamiento concluido» / «Cambio de paquete») (`services/appointmentChanges.service.ts`). Rescheduling a `no_show` appointment creates a new appointment: the row lives on the new one and `replacedAppointmentId` points to the missed one. No data before the table existed. Whoever can INSERT/UPDATE `appointments` needs SELECT+INSERT here (the migration grants it; a role given UPDATE on `appointments` later from Privilegios must also get this table)
-- `AppointmentInterest` - What the appointment was booked for ("servicio de interés", `appointment_interests`): one row per treatment with its own copy of service, package, price and seller, because the sold package may stop existing (`serviceInstanceId` becomes null when it is replaced in the cabin). Written when the appointment is created or a missed one is rescheduled (`addAppointmentInterests`), and corrected in Editar cita only by a "booking edit" (`isBookingEdit` in `services/appointmentInterest.service.ts`: the person who booked it, or an admin while it is still `reserved`). Appointments older than the table were backfilled with what they had (`source = 'backfill'`). Whoever can INSERT/UPDATE `appointments` has SELECT+INSERT+DELETE here (the migration grants it)
+- `AppointmentInterest` - What the appointment was booked for ("servicio de interés", `appointment_interests`): one row per treatment with its own copy of service, package, price and seller, because the sold package may stop existing (`serviceInstanceId` becomes null when it is replaced in the cabin). Written when the appointment is created or a missed one is rescheduled (`addAppointmentInterests`), and corrected in Editar cita only by a "booking edit" (`isBookingEdit` in `services/appointmentInterest.service.ts`: the person who booked it, or an admin while it is still `reserved`). Appointments older than the table were backfilled with what they had (`source = 'backfill'`); `20261202030000_reconcile_appointment_interests` filled the ones left out (created by the old backend during the blue-green window, and cancelled ones, from the sessions removed by «Cita cancelada»). Whoever can INSERT/UPDATE `appointments` has SELECT+INSERT+DELETE here (the migration grants it)
 - `Session` - Links an appointment to a `ServiceInstance` and its `sessionNumber`
 - `PatientRecord` - Medical history, photos, measurements
 - `PaymentOrder` - Bills covering one or more `ServiceInstance`s
@@ -347,6 +347,19 @@ App.tsx (routing) → Pages → Components
 - Cancelling an appointment releases the unpaid debt of a package left without
   sessions (`releaseOrphanedServiceInstanceDebt`), except for a concluded
   package or one with adjustments.
+- Cancelling never cancels the treatment, but it asks: `PUT /appointments/:id`
+  with `status: 'cancelled'` and `DELETE /appointments/:id` return
+  `packagesWithoutAppointment` (packages of that appointment left with no live
+  session in any non-cancelled appointment, no attended session and not
+  concluded; the packages are locked first so two concurrent cancels cannot both
+  miss it; for a billed package that takes `lockPaymentOrder`, so cancelling needs UPDATE on `payment_orders`, which the default grants give sales, medical_staff and assistant). The screens then ask «¿va a reagendar o ya no lo quiere?»
+  (`PackagesWithoutAppointmentPrompt`); «Ya no lo quiere» is the normal
+  conclusion flow (paid money goes to balance). «Sesiones pendientes» in
+  Nueva cita says why each treatment is still there (`utils/pendingTreatment.ts`)
+  and offers the same action. `GET /patients/:id` returns per treatment
+  `servicePackage` and `lastCancelledAppointment` (latest cancellation whose
+  session number has no new appointment, same rule as `withoutNewDate` in
+  Debts, `cancelledSessionNumber` for renumbered packages).
 - `ServiceInstance.completedSessions` is never written (always 0). Sessions done
   are counted from attended appointments (`countAttendedSessions`); the payment
   order endpoints return them as `attendedSessions`.
