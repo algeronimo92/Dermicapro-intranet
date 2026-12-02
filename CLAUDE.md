@@ -168,9 +168,9 @@ App.tsx (routing) → Pages → Components
 - `Role` - Roles with permissions (RBAC)
 - `User` - System users with roles (admin, medical_staff, assistant, sales)
 - `Patient` - Customer records with DNI (Peruvian ID)
-- `Service` - Treatment services (HIFU, laser, etc.)
-- `ServicePackage` - Purchasable variants of a `Service` (price, number of sessions). `unitPrice` is the price of one session without the package discount ("Precio por sesión sin descuento" in the catalog form): required, `unitPrice * sessions >= price` (API `services/servicePackagePricing.ts` + CHECK), and in a 1-session package it always equals `price`
-- `ServiceInstance` - A package sold to a patient; tracks `totalSessions` vs `completedSessions`. `unitSessionPrice` is a snapshot of the package's `unitPrice` taken when it is sold (`soldPackageSnapshot`, source `sale`; packages sold before the column got the catalog value, source `backfill`). Changing the catalog later does not change it
+- `Service` - Treatment services (HIFU, laser, etc.). `unitPrice` is the price of one loose session without package discount ("Precio por sesión sin descuento" in the service form): it belongs to the service, one value for all its packages; required by the API (`parseServiceUnitPrice`), nullable in the DB only for a service that has none yet (it accepts no packages until it is filled). A service has **no commission** (the `commission*` columns are obsolete and unused: kept only because the deploy is blue-green and the previous version still reads them; `services.controller.ts` leaves them out of the responses with `omit`; a later deploy drops them)
+- `ServicePackage` - Purchasable variants of a `Service`: its own `price`, number of sessions and **its own commission** (`commissionType` `percentage` with `commissionRate`, or `fixed` with `commissionFixedAmount`; required and complete, 0 = pays no commission; never inherited from the service: `parsePackageCommission` in `services/commission.service.ts`). A package cannot cost more than its loose sessions: `price <= sessions * Service.unitPrice`, also the 1-session one, which may cost less than the loose session but never more (API `services/servicePackagePricing.ts` `resolvePackagePricing`). `ServicePackage.unitPrice` is only a copy of `Service.unitPrice` kept by the API so the DB CHECK `service_packages_unit_price_covers_price` can still compare (a CHECK cannot look at another table): saving the service copies it to its non-deleted packages (rejected with the package's name if one would no longer fit, `assertPackagesFitUnitPrice`), and restoring a deleted package re-syncs and re-checks it. Service and package writes take turns with `lockServiceCatalog`. `unitPrice` sent in a package request is ignored
+- `ServiceInstance` - A package sold to a patient; tracks `totalSessions` vs `completedSessions`. `unitSessionPrice` is a snapshot of the catalog's price per loose session (the service's, read from the package's copy) taken when it is sold (`soldPackageSnapshot`, source `sale`; packages sold before the column got the catalog value, source `backfill`). Changing the catalog later does not change it
 - `ServiceInstanceAdjustment` - Insert-only history of what happened to a sold package after the sale (`kind`: `package_change`, `early_conclusion`, `conclusion_reversal`), with before/after of package and payment order and the balance credited. Written by concluding a treatment and undoing it (`services/packageAdjustment.service.ts`) and by changing the package before the first session (`services/packageChange.service.ts`)
 - `BalanceWithdrawal` - Money handed back to the patient against their account balance (cash, transfer, yape, plin; never a `Payment`). Voiding is `voided*` fields. Written by `services/balanceWithdrawal.service.ts` (see "Balance withdrawals"). `services/patientBalance.service.ts` `adjustPatientBalance(tx, patientId, delta)` is the helper new balance movements must use (locks the patient row, 409 if the balance is not enough)
 - `Appointment` - Scheduled visits (can have multiple sessions)
@@ -279,6 +279,10 @@ App.tsx (routing) → Pages → Components
    created the `ServiceInstance` and later sessions create nothing
    (`ensurePackageCommission` in `services/commission.service.ts`; the partial
    unique index `commissions_one_live_per_instance`, SQL only, is the safety net).
+   The amount comes from the sold package's own commission in the catalog
+   (`resolveEffectiveCommission(servicePackage)`: percentage of `finalPrice` or
+   fixed amount); there is no service-level default, and an empty percentage is
+   0 (it used to pay a hidden 5 %; the migration wrote it into each package).
    If the attendance is undone (the appointment leaves `attended`), a `pending`
    commission born in that appointment is cancelled by the system
    (`system_cancel_reason = 'appointment_reverted'`) and is born again at the next
@@ -593,7 +597,7 @@ Complex analytics architecture in `services/analytics/`:
    - `durationMinutes` (optional, default 60)
 2. System auto-creates the ServiceInstance when `tempPackageId` is used
 3. System creates the Session rows
-4. System creates Commission based on service settings
+4. No commission yet: it is born when the first session of the package is attended, from the package's own commission
 
 ### Attending an Appointment
 1. POST `/api/appointments/:id/attend` with:

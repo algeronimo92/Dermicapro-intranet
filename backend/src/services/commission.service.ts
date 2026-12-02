@@ -32,7 +32,7 @@ export interface CommissionableServiceInstance {
   servicePackageId: string;
   createdById: string;
   finalPrice: Decimal;
-  service: CommissionSettings & { name: string };
+  service: { name: string };
   servicePackage: CommissionSettings;
 }
 
@@ -48,23 +48,69 @@ export interface EffectiveCommission {
   commissionFixedAmount: number | null;
 }
 
-/**
- * Resuelve la configuración de comisión efectiva de un ServiceInstance:
- * si el ServicePackage vendido define su propio commissionType, ese bloque
- * completo prevalece sobre el del Service (nunca se mezclan campos de
- * ambos niveles, ej. type del padre + rate del hijo).
- */
-export function resolveEffectiveCommission(
-  service: CommissionSettings,
-  servicePackage: CommissionSettings
-): EffectiveCommission {
-  const settings = servicePackage.commissionType !== null ? servicePackage : service;
+/** Comisión de un paquete del catálogo, como se guarda. */
+export interface PackageCommission {
+  commissionType: 'percentage' | 'fixed';
+  commissionRate: number | null;
+  commissionFixedAmount: number | null;
+}
 
+const COMMISSION_FIELDS = ['commissionType', 'commissionRate', 'commissionFixedAmount'] as const;
+
+/** ¿La petición trae algo de la comisión del paquete? */
+export const touchesCommission = (body: Record<string, unknown>): boolean =>
+  COMMISSION_FIELDS.some((field) => body[field] !== undefined);
+
+function commissionNumber(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  const parsed = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+
+/**
+ * La comisión es de cada paquete y va completa: tipo y valor. No hay una
+ * comisión del servicio de la que heredar (no es lo mismo vender 1 sesión que
+ * un paquete de 3), así que un paquete sin comisión se dice con 0, no dejando
+ * el campo vacío.
+ */
+export function parsePackageCommission(body: Record<string, unknown>): PackageCommission {
+  const { commissionType } = body;
+  if (commissionType !== 'percentage' && commissionType !== 'fixed') {
+    throw new AppError('Indique la comisión del paquete: porcentaje o monto fijo', 400);
+  }
+
+  if (commissionType === 'percentage') {
+    const rate = commissionNumber(body.commissionRate);
+    if (rate === null) {
+      throw new AppError('Indique el porcentaje de comisión del paquete (0 si no paga comisión)', 400);
+    }
+    if (!(rate >= 0 && rate <= 1)) {
+      throw new AppError('La tasa de comisión debe estar entre 0 y 1 (0% - 100%)', 400);
+    }
+    return { commissionType, commissionRate: rate, commissionFixedAmount: null };
+  }
+
+  const fixed = commissionNumber(body.commissionFixedAmount);
+  if (fixed === null) {
+    throw new AppError('Indique el monto de comisión del paquete (0 si no paga comisión)', 400);
+  }
+  if (!(fixed >= 0)) {
+    throw new AppError('El monto fijo de comisión debe ser mayor o igual a 0', 400);
+  }
+  return { commissionType, commissionRate: null, commissionFixedAmount: Math.round(fixed * 100) / 100 };
+}
+
+/**
+ * La comisión con la que se calcula un paquete vendido: la de su paquete del
+ * catálogo. Un paquete sin tipo (sólo pudo crearlo la versión anterior, que
+ * heredaba del servicio) no paga comisión.
+ */
+export function resolveEffectiveCommission(servicePackage: CommissionSettings): EffectiveCommission {
   return {
-    commissionType: settings.commissionType ?? 'percentage',
-    commissionRate: settings.commissionRate !== null ? Number(settings.commissionRate) : null,
+    commissionType: servicePackage.commissionType ?? 'percentage',
+    commissionRate: servicePackage.commissionRate !== null ? Number(servicePackage.commissionRate) : null,
     commissionFixedAmount:
-      settings.commissionFixedAmount !== null ? Number(settings.commissionFixedAmount) : null,
+      servicePackage.commissionFixedAmount !== null ? Number(servicePackage.commissionFixedAmount) : null,
   };
 }
 
@@ -83,7 +129,9 @@ export function calculateCommissionAmount(
     };
   }
 
-  const commissionRate = commission.commissionRate ?? 0.05;
+  // Sin porcentaje no hay comisión. (Antes un porcentaje vacío pagaba 5 % sin
+  // que ninguna pantalla lo dijera; la migración lo dejó escrito en cada paquete.)
+  const commissionRate = commission.commissionRate ?? 0;
   return {
     commissionRate,
     commissionAmount: Number(baseAmount) * commissionRate,
@@ -139,7 +187,7 @@ export async function ensurePackageCommission(
   if (existing) return null;
 
   const baseAmount = serviceInstance.finalPrice;
-  const effectiveCommission = resolveEffectiveCommission(serviceInstance.service, serviceInstance.servicePackage);
+  const effectiveCommission = resolveEffectiveCommission(serviceInstance.servicePackage);
   const { commissionRate, commissionAmount } = calculateCommissionAmount(baseAmount, effectiveCommission);
 
   return tx.commission.create({

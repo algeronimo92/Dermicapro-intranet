@@ -6,22 +6,19 @@ export interface ServiceFormData {
   description?: string;
   icon?: string;
   isActive?: boolean;
-  commissionType?: 'percentage' | 'fixed';
-  commissionRate?: number | null;
-  commissionFixedAmount?: number | null;
-  commissionNotes?: string;
+  /** Precio de una sesión suelta, sin descuento de paquete. */
+  unitPrice: number;
 }
 
 export interface ServicePackageFormData {
   sessions: number;
   price: number;
-  /** Precio por sesión sin descuento; en un paquete de 1 sesión es su precio. */
-  unitPrice: number;
   label?: string;
   isActive?: boolean;
-  commissionType?: 'percentage' | 'fixed' | null;
-  commissionRate?: number | null;
-  commissionFixedAmount?: number | null;
+  /** La comisión es de cada paquete y va completa (0 = no paga comisión). */
+  commissionType: 'percentage' | 'fixed';
+  commissionRate: number | null;
+  commissionFixedAmount: number | null;
 }
 
 export const servicesService = {

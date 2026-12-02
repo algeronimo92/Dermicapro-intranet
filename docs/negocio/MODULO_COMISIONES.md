@@ -7,9 +7,13 @@ Se ha implementado un módulo completo y profesional para gestionar las comision
 ## ✨ Características Principales
 
 ### 1. **Configuración Flexible de Comisiones**
-- Cada servicio puede tener su propia tasa de comisión (ej: 10%, 15%, etc.)
-- Tasa configurable por servicio o tasa por defecto (10%)
-- Notas descriptivas por servicio
+- La comisión es de **cada paquete** del catálogo, no del servicio: no es lo
+  mismo vender 1 sesión que un paquete de 3 (ej: Hollywood Peel x1 = S/ 8,
+  x3 = S/ 18)
+- Puede ser un **porcentaje** del precio final de la venta o un **monto fijo**
+- Es obligatoria al crear el paquete; 0 significa «no paga comisión». No hay una
+  comisión por defecto del servicio de la que heredar (cambió el 2 de diciembre
+  de 2026; la migración dejó escrita en cada paquete la que venía heredando)
 
 ### 2. **Generación Automática**
 - **Una comisión por paquete vendido.** Nace al atender la **primera sesión** del
@@ -51,15 +55,19 @@ REJECTED  CANCELLED
 
 ## 🗄️ Cambios en la Base de Datos
 
-### Modelo de Servicio (actualizado)
+### Comisión en el catálogo
 ```prisma
-model Service {
-  // ... campos existentes
-  commissionRate  Decimal?  // Porcentaje de comisión (0.1000 = 10%)
-  commissionNotes String?   // Notas sobre la comisión
-  commissions     Commission[]
+model ServicePackage {
+  // ... sesiones, precio
+  commissionType        String?   // 'percentage' o 'fixed'
+  commissionRate        Decimal?  // Porcentaje (0.1000 = 10%), si es 'percentage'
+  commissionFixedAmount Decimal?  // Soles, si es 'fixed'
+  commissions           Commission[]
 }
 ```
+El servicio ya no tiene comisión. Sus columnas `commission_*` siguen en la tabla
+`services` sin uso (el despliegue es blue-green y la versión anterior aún las
+lee); se borran en un despliegue posterior.
 
 ### Modelo de Comisión (mejorado)
 ```prisma
@@ -167,16 +175,19 @@ POST   /api/commissions/batch/pay          // Pagar varias
 
 ### Para Administradores
 
-#### 1. Configurar Comisiones en Servicios
+#### 1. Configurar la comisión de cada paquete
+En Servicios, al crear o editar un paquete («Comisión de este paquete»):
 ```typescript
-// Al crear o editar un servicio:
+// POST /services/:serviceId/packages  ·  PUT /services/packages/:id
 {
-  name: "Láser Corporal",
-  basePrice: 500,
-  commissionRate: 0.12,  // 12% de comisión
-  commissionNotes: "Comisión especial por servicio premium"
+  sessions: 3,
+  price: 400,
+  commissionType: "percentage",  // o "fixed"
+  commissionRate: 0.12,          // 12 % del precio final de la venta
+  commissionFixedAmount: null    // soles, cuando es "fixed"
 }
 ```
+Sin comisión el paquete no se guarda; para que no pague se escribe 0.
 
 #### 2. Revisar Comisiones Pendientes
 1. Ir a `/commissions`
@@ -213,7 +224,7 @@ Se atiende la primera sesión de un paquete vendido
   ├── SÍ: no se crea otra (sesiones 2, 3…)
   └── NO: el sistema calcula la comisión con:
         - Precio final del paquete
-        - Tasa del paquete en el catálogo (o la del servicio)
+        - Comisión del paquete en el catálogo (porcentaje o monto fijo)
         ↓
       Se crea Commission con status: PENDING,
       a nombre de quien vendió el paquete
@@ -251,11 +262,11 @@ Se marcan como: PAID
 ## 📊 Ejemplo de Cálculo
 
 ```typescript
-// Servicio: Láser Corporal
-// Precio base: S/ 500
-// Descuento: S/ 50
+// Paquete: Láser Corporal x3
+// Precio del paquete: S/ 500
+// Descuento pactado: S/ 50
 // Precio final: S/ 450
-// Tasa comisión: 12%
+// Comisión del paquete: 12%
 
 const baseAmount = 450;  // Precio final del paquete
 const commissionRate = 0.12;  // 12%
@@ -318,21 +329,10 @@ Agregar enlace en el menú principal (solo para admin):
 )}
 ```
 
-### 3. Actualizar Página de Servicios
-Agregar campos de comisión al formulario de creación/edición de servicios:
-```tsx
-<div className="form-group">
-  <label>Tasa de Comisión (%):</label>
-  <input
-    type="number"
-    step="0.1"
-    min="0"
-    max="100"
-    value={commissionRate * 100}
-    onChange={(e) => setCommissionRate(Number(e.target.value) / 100)}
-  />
-</div>
-```
+### 3. Página de Servicios
+La comisión se escribe en el formulario de **cada paquete**
+(`ServicePackageFormModal`); el formulario del servicio pide el precio por
+sesión sin descuento y no tiene comisión.
 
 ## 📈 Mejoras Futuras Opcionales
 
@@ -366,8 +366,8 @@ La comisión puede ser cancelada manualmente por un administrador.
 ### ¿Se puede editar una comisión?
 No directamente. Si hay un error, se debe rechazar y generar una nueva manualmente.
 
-### ¿Qué pasa si cambio el precio de un servicio?
-Las comisiones ya generadas mantienen la tasa que tenían al momento de la venta (se hace copia).
+### ¿Qué pasa si cambio el precio o la comisión de un paquete?
+Las comisiones ya generadas no cambian: guardan la base y la tasa del día en que nacieron. El cambio vale para las que nazcan después.
 
 ### ¿Los vendedores pueden ver cuánto van a ganar?
 Sí, pueden ver todas sus comisiones y filtrar por estado para saber cuánto tienen pendiente, aprobado o ya pagado.

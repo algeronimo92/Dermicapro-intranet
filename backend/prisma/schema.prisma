@@ -196,11 +196,20 @@ model Service {
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime  @updatedAt @map("updated_at")
 
-  // Commission settings (default; ServicePackage puede sobreescribir)
-  commissionType        String?  @default("percentage") @map("commission_type") // 'percentage' o 'fixed'
-  commissionRate        Decimal? @map("commission_rate") @db.Decimal(5, 4) // Porcentaje de comisión (ej: 0.1000 = 10%)
-  commissionFixedAmount Decimal? @map("commission_fixed_amount") @db.Decimal(10, 2) // Monto fijo de comisión
-  commissionNotes       String?  @map("commission_notes") // Notas sobre la comisión de este servicio
+  /// Precio de una sesión suelta, sin descuento de paquete. Es del servicio:
+  /// ningún paquete suyo puede costar más que sus sesiones a este precio, y con
+  /// él se valoran las sesiones hechas cuando un tratamiento se deja a medias.
+  /// Null sólo en un servicio que todavía no lo tiene (no admite paquetes).
+  unitPrice Decimal? @map("unit_price") @db.Decimal(10, 2)
+
+  /// OBSOLETO: la comisión es de cada paquete (ServicePackage). Estas columnas
+  /// no se leen ni se escriben; siguen en la tabla porque el despliegue es
+  /// blue-green y la versión anterior aún las lee. Se borran en un despliegue
+  /// posterior al de 20261202010000_service_unit_price_package_commission.
+  commissionType        String?  @default("percentage") @map("commission_type")
+  commissionRate        Decimal? @map("commission_rate") @db.Decimal(5, 4)
+  commissionFixedAmount Decimal? @map("commission_fixed_amount") @db.Decimal(10, 2)
+  commissionNotes       String?  @map("commission_notes")
 
   // Relations
   packages         ServicePackage[]
@@ -217,9 +226,12 @@ model ServicePackage {
   serviceId String    @map("service_id")
   sessions  Int
   price     Decimal   @db.Decimal(10, 2)
-  /// Precio de una sesión suelta, sin el descuento del paquete. Con él se
-  /// valoran las sesiones hechas cuando un tratamiento se deja a medias.
-  /// CHECK en la base: unit_price * sessions >= price.
+  /// Copia de Service.unitPrice (precio de una sesión suelta). El dato es del
+  /// servicio; la copia existe para que la base pueda exigir con un CHECK que
+  /// el paquete no cueste más que sus sesiones sueltas
+  /// (unit_price * sessions >= price) y es la que se fotografía al vender. La
+  /// mantiene el API: al guardar el servicio se actualiza en sus paquetes
+  /// vigentes; un paquete eliminado conserva la suya hasta que se restaura.
   unitPrice Decimal   @map("unit_price") @db.Decimal(10, 2)
   label     String? // ej. "x6", "Paquete Premium"
   isActive  Boolean   @default(true) @map("is_active")
@@ -227,7 +239,11 @@ model ServicePackage {
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime  @updatedAt @map("updated_at")
 
-  // Override de comisión: si commissionType es null, hereda el bloque completo del Service padre
+  /// Comisión del paquete: 'percentage' (commissionRate, 0.1000 = 10 % del
+  /// precio final) o 'fixed' (commissionFixedAmount en soles). El API la exige
+  /// completa; 0 es «no paga comisión». Las columnas siguen siendo nullable
+  /// sólo porque la versión anterior aún podía crear paquetes sin ella: un
+  /// paquete sin tipo no paga comisión.
   commissionType        String?  @map("commission_type")
   commissionRate        Decimal? @map("commission_rate") @db.Decimal(5, 4)
   commissionFixedAmount Decimal? @map("commission_fixed_amount") @db.Decimal(10, 2)

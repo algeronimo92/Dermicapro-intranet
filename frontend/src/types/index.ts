@@ -168,9 +168,10 @@ export interface ServicePackage {
   serviceId: string;
   sessions: number;
   price: number;
-  /** Precio de una sesión suelta, sin el descuento del paquete. */
+  /** Copia del precio por sesión de su servicio (Service.unitPrice). */
   unitPrice: number;
   label?: string | null;
+  /** La comisión es de cada paquete; null sólo en uno anterior a esa regla (no paga). */
   commissionType?: 'percentage' | 'fixed' | null;
   commissionRate?: number | null;
   commissionFixedAmount?: number | null;
@@ -183,10 +184,8 @@ export interface Service {
   name: string;
   description?: string;
   icon?: string;
-  commissionType?: 'percentage' | 'fixed';
-  commissionRate?: number;
-  commissionFixedAmount?: number;
-  commissionNotes?: string;
+  /** Precio de una sesión suelta, sin descuento de paquete. Null: aún no lo tiene. */
+  unitPrice?: number | null;
   isActive: boolean;
   deletedAt?: string | null;
   packages?: ServicePackage[];

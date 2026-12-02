@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Service, ServicePackage } from '../types';
 import { servicesService } from '../services/services.service';
 import { Modal } from './Modal';
-import { savingsSummary, unitPriceError } from '../utils/packagePricing';
+import { formatSoles, packagePriceError, savingsSummary } from '../utils/packagePricing';
 
 interface ServicePackageFormModalProps {
   isOpen: boolean;
@@ -15,13 +15,18 @@ interface ServicePackageFormModalProps {
 const EMPTY_FORM = {
   sessions: '1',
   price: '',
-  unitPrice: '',
   label: '',
-  useOwnCommission: false,
   commissionType: 'percentage' as 'percentage' | 'fixed',
   commissionRate: '',
   commissionFixedAmount: '',
   isActive: true,
+};
+
+/** Un campo de número escrito y válido (0 cuenta; vacío no). */
+const typedAmount = (value: string): number | null => {
+  if (value.trim() === '') return null;
+  const parsed = parseFloat(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 };
 
 export const ServicePackageFormModal: React.FC<ServicePackageFormModalProps> = ({
@@ -41,14 +46,13 @@ export const ServicePackageFormModal: React.FC<ServicePackageFormModalProps> = (
       setForm({
         sessions: editingPackage.sessions.toString(),
         price: editingPackage.price.toString(),
-        unitPrice: editingPackage.sessions > 1 ? editingPackage.unitPrice.toString() : '',
         label: editingPackage.label || '',
-        useOwnCommission: !!editingPackage.commissionType,
         commissionType: (editingPackage.commissionType || 'percentage') as 'percentage' | 'fixed',
-        commissionRate: editingPackage.commissionRate
-          ? (parseFloat(editingPackage.commissionRate.toString()) * 100).toString()
+        // 0 es un valor válido («no paga comisión»): sólo queda vacío si no hay dato.
+        commissionRate: editingPackage.commissionRate !== null && editingPackage.commissionRate !== undefined
+          ? Number((parseFloat(editingPackage.commissionRate.toString()) * 100).toFixed(2)).toString()
           : '',
-        commissionFixedAmount: editingPackage.commissionFixedAmount
+        commissionFixedAmount: editingPackage.commissionFixedAmount !== null && editingPackage.commissionFixedAmount !== undefined
           ? editingPackage.commissionFixedAmount.toString()
           : '',
         isActive: editingPackage.isActive,
@@ -60,22 +64,38 @@ export const ServicePackageFormModal: React.FC<ServicePackageFormModalProps> = (
     }
   }, [isOpen, editingPackage]);
 
+  // El precio de una sesión suelta es del servicio: aquí sólo se muestra.
+  const serviceUnitPrice = service?.unitPrice !== null && service?.unitPrice !== undefined
+    ? Number(service.unitPrice)
+    : null;
+  const sessionsNumber = parseInt(form.sessions);
+  const priceNumber = parseFloat(form.price);
+  const summary = serviceUnitPrice === null
+    ? null
+    : savingsSummary(sessionsNumber, priceNumber, serviceUnitPrice);
+
+  const commissionRate = typedAmount(form.commissionRate);
+  const commissionFixedAmount = typedAmount(form.commissionFixedAmount);
+  // Referencia sobre el precio de lista; la comisión real sale del precio final de cada venta.
+  const commissionPreview = form.commissionType === 'percentage' && commissionRate !== null
+    && commissionRate <= 100 && Number.isFinite(priceNumber) && priceNumber >= 0
+    ? `${formatSoles((priceNumber * commissionRate) / 100)} si se vende a ${formatSoles(priceNumber)}. Se calcula sobre el precio final de cada venta.`
+    : null;
+
   const validate = (): boolean => {
-    const sessions = parseInt(form.sessions);
-    if (isNaN(sessions) || sessions < 1) { setError('El número de sesiones debe ser al menos 1'); return false; }
-    const price = parseFloat(form.price);
-    if (isNaN(price) || price < 0) { setError('El precio debe ser un número válido mayor o igual a 0'); return false; }
-    const unitError = unitPriceError(sessions, price, parseFloat(form.unitPrice));
-    if (unitError) { setError(unitError); return false; }
+    if (isNaN(sessionsNumber) || sessionsNumber < 1) { setError('El número de sesiones debe ser al menos 1'); return false; }
+    if (isNaN(priceNumber) || priceNumber < 0) { setError('El precio debe ser un número válido mayor o igual a 0'); return false; }
+    const priceError = packagePriceError(sessionsNumber, priceNumber, serviceUnitPrice);
+    if (priceError) { setError(priceError); return false; }
+    if (form.commissionType === 'percentage') {
+      if (commissionRate === null) { setError('Indique el porcentaje de comisión del paquete (0 si no paga comisión)'); return false; }
+      if (commissionRate > 100) { setError('El porcentaje de comisión no puede pasar de 100'); return false; }
+    } else if (commissionFixedAmount === null) {
+      setError('Indique el monto de comisión del paquete (0 si no paga comisión)');
+      return false;
+    }
     return true;
   };
-
-  // En un paquete de 1 sesión el precio por sesión es su mismo precio: no se pide.
-  const sessionsNumber = parseInt(form.sessions);
-  const isSingleSession = !(sessionsNumber > 1);
-  const summary = isSingleSession
-    ? null
-    : savingsSummary(sessionsNumber, parseFloat(form.price), parseFloat(form.unitPrice));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,20 +106,13 @@ export const ServicePackageFormModal: React.FC<ServicePackageFormModalProps> = (
     try {
       setLoading(true);
       const data = {
-        sessions: parseInt(form.sessions),
-        price: parseFloat(form.price),
-        unitPrice: isSingleSession ? parseFloat(form.price) : parseFloat(form.unitPrice),
+        sessions: sessionsNumber,
+        price: priceNumber,
         label: form.label.trim() || undefined,
         isActive: form.isActive,
-        commissionType: form.useOwnCommission ? form.commissionType : null,
-        commissionRate:
-          form.useOwnCommission && form.commissionType === 'percentage' && form.commissionRate
-            ? parseFloat(form.commissionRate) / 100
-            : null,
-        commissionFixedAmount:
-          form.useOwnCommission && form.commissionType === 'fixed' && form.commissionFixedAmount
-            ? parseFloat(form.commissionFixedAmount)
-            : null,
+        commissionType: form.commissionType,
+        commissionRate: form.commissionType === 'percentage' ? (commissionRate ?? 0) / 100 : null,
+        commissionFixedAmount: form.commissionType === 'fixed' ? commissionFixedAmount : null,
       };
 
       const saved = isEdit && editingPackage
@@ -173,34 +186,26 @@ export const ServicePackageFormModal: React.FC<ServicePackageFormModalProps> = (
             </div>
           </div>
 
-          <div>
-            <label className="field-label" htmlFor="package-unit-price">Precio por sesión sin descuento (S/) *</label>
-            <input
-              id="package-unit-price"
-              type="number"
-              step="0.01"
-              min="0"
-              value={isSingleSession ? form.price : form.unitPrice}
-              onChange={set('unitPrice')}
-              placeholder="0.00"
-              className="filter-select-modern"
-              style={{ width: '100%' }}
-              disabled={isSingleSession}
-            />
-            <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', marginTop: 4, marginBottom: 0 }}>
-              {isSingleSession
-                ? 'En un paquete de 1 sesión es su mismo precio.'
-                : 'Lo que cuesta una sesión comprada sola. Si el paciente deja el tratamiento a medias, las sesiones que se hizo se cobran a este precio.'}
-            </p>
-            {summary && (
-              <p
-                data-testid="package-savings"
-                style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--spacing-xs)', marginBottom: 0 }}
-              >
-                {summary}
+          {serviceUnitPrice === null ? (
+            <div className="alert alert-error" role="alert" data-testid="package-missing-unit-price">
+              Este servicio todavía no tiene precio por sesión sin descuento. Edite el servicio y complételo antes de guardar sus paquetes.
+            </div>
+          ) : (
+            <div data-testid="package-unit-price">
+              <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', margin: 0 }}>
+                Sesión suelta sin descuento: <strong>{formatSoles(serviceUnitPrice)}</strong>
+                <span style={{ color: 'var(--color-text-tertiary)' }}> · es del servicio y se cambia al editarlo</span>
               </p>
-            )}
-          </div>
+              {summary && (
+                <p
+                  data-testid="package-savings"
+                  style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--spacing-xs)', marginBottom: 0 }}
+                >
+                  {summary}
+                </p>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="field-label">Etiqueta</label>
@@ -220,23 +225,14 @@ export const ServicePackageFormModal: React.FC<ServicePackageFormModalProps> = (
             borderRadius: 'var(--radius-xl)',
             border: '1px solid var(--color-border-secondary)',
           }}>
-            <label className="checkbox-modern" style={{ marginBottom: form.useOwnCommission ? 'var(--spacing-md)' : 0 }}>
-              <input
-                type="checkbox"
-                checked={form.useOwnCommission}
-                onChange={set('useOwnCommission')}
-              />
-              <span className="checkbox-custom" />
-              <span style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)', fontWeight: 'var(--font-weight-medium)' }}>
-                Este paquete tiene su propia comisión
-              </span>
-            </label>
-            <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', marginTop: 4, marginBottom: form.useOwnCommission ? 'var(--spacing-md)' : 0 }}>
-              Si no se marca, hereda la comisión por defecto del servicio.
+            <div style={{ fontSize: 'var(--font-size-sm)', fontWeight: 'var(--font-weight-semibold)', color: 'var(--color-text-primary)', marginBottom: 'var(--spacing-xs)' }}>
+              Comisión de este paquete *
+            </div>
+            <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', marginTop: 0, marginBottom: 'var(--spacing-md)' }}>
+              Lo que gana quien vende este paquete. Cada paquete tiene la suya; escriba 0 si no paga comisión.
             </p>
 
-            {form.useOwnCommission && (
-              <>
+            <>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-md)' }}>
                   {(['percentage', 'fixed'] as const).map((type) => (
                     <label
@@ -279,6 +275,14 @@ export const ServicePackageFormModal: React.FC<ServicePackageFormModalProps> = (
                       className="filter-select-modern"
                       style={{ width: '100%' }}
                     />
+                    {commissionPreview && (
+                      <p
+                        data-testid="package-commission-preview"
+                        style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', marginTop: 4, marginBottom: 0 }}
+                      >
+                        {commissionPreview}
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <div>
@@ -295,8 +299,7 @@ export const ServicePackageFormModal: React.FC<ServicePackageFormModalProps> = (
                     />
                   </div>
                 )}
-              </>
-            )}
+            </>
           </div>
 
           <label className="checkbox-modern" style={{ alignSelf: 'start' }}>
@@ -324,7 +327,7 @@ export const ServicePackageFormModal: React.FC<ServicePackageFormModalProps> = (
           <button
             type="submit"
             className="action-btn primary"
-            disabled={loading}
+            disabled={loading || serviceUnitPrice === null}
           >
             {loading ? 'Guardando...' : isEdit ? 'Actualizar Paquete' : 'Crear Paquete'}
           </button>
