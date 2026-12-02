@@ -43,7 +43,7 @@ describe('cambio de paquete', () => {
       'De x3 · 3 sesiones a x1 · 1 sesión',
       'Precio: S/. 400.00 → S/. 180.00',
       'Total de la orden de pago: S/. 400.00 → S/. 180.00',
-      'Pasó a saldo a favor: S/. 220.00',
+      'Se sumó a su saldo a favor: S/. 220.00',
     ]);
   });
 
@@ -80,11 +80,11 @@ describe('conclusión', () => {
   it('dice de dónde sale lo que se cobra: sesiones × precio por sesión', () => {
     expect(packageEventTitle(conclusion())).toBe('Tratamiento concluido');
     expect(packageEventLines(conclusion())).toEqual([
-      'Realizadas 1 de 3 sesiones',
-      'Se cobra lo realizado: 1 sesión × S/. 180.00 = S/. 180.00',
+      'Sesiones hechas: 1 de 3',
+      'Se cobra lo hecho: 1 sesión × S/. 180.00 = S/. 180.00',
       'Precio: S/. 400.00 → S/. 180.00',
       'Total de la orden de pago: S/. 400.00 → S/. 180.00',
-      'Pasó a saldo a favor: S/. 20.00',
+      'Se sumó a su saldo a favor: S/. 20.00',
     ]);
   });
 
@@ -92,8 +92,8 @@ describe('conclusión', () => {
     expect(packageEventLines(conclusion({
       attendedSessions: 3, finalPriceAfter: 400, orderTotalAfter: 400, balanceDelta: 0,
     }))).toEqual([
-      'Realizadas 3 de 3 sesiones',
-      'Se cobra lo realizado: 3 sesiones × S/. 180.00 = S/. 540.00, con tope en el precio del paquete (S/. 400.00)',
+      'Sesiones hechas: 3 de 3',
+      'Se cobra lo hecho: 3 sesiones × S/. 180.00 = S/. 540.00, con tope en el precio del paquete (S/. 400.00)',
       'Precio: S/. 400.00 (no cambió)',
       'No movió el saldo a favor',
     ]);
@@ -103,17 +103,17 @@ describe('conclusión', () => {
     expect(packageEventLines(conclusion({
       attendedSessions: 0, finalPriceAfter: 0, orderTotalAfter: 0, balanceDelta: 200,
     }))).toEqual([
-      'Realizadas 0 de 3 sesiones',
-      'Sin sesiones realizadas: no se cobra nada',
+      'Sesiones hechas: 0 de 3',
+      'Sin sesiones hechas: no se cobra nada',
       'Precio: S/. 400.00 → S/. 0.00',
       'Total de la orden de pago: S/. 400.00 → S/. 0.00',
-      'Pasó a saldo a favor: S/. 200.00',
+      'Se sumó a su saldo a favor: S/. 200.00',
     ]);
   });
 
   it('una conclusión que luego se deshizo lo dice en el título', () => {
     expect(packageEventTitle(conclusion({ reverted: true }))).toBe('Tratamiento concluido (se deshizo después)');
-    expect(packageEventLines(conclusion({ reverted: true }))[1]).toBe('Se cobraba lo realizado: 1 sesión × S/. 180.00 = S/. 180.00');
+    expect(packageEventLines(conclusion({ reverted: true }))[1]).toBe('Se cobraba lo hecho: 1 sesión × S/. 180.00 = S/. 180.00');
   });
 });
 
@@ -127,7 +127,7 @@ describe('conclusión deshecha', () => {
     expect(packageEventLines(reversal)).toEqual([
       'Precio restablecido: S/. 180.00 → S/. 400.00',
       'Total de la orden de pago: S/. 180.00 → S/. 400.00',
-      'Se descontó del saldo a favor: S/. 20.00',
+      'Se descontó de su saldo a favor: S/. 20.00',
     ]);
   });
 });

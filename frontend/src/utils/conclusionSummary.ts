@@ -9,29 +9,45 @@ import { formatDate } from './dateUtils';
 export const soles = (amount: number): string => `S/. ${amount.toFixed(2)}`;
 
 const sessionsDone = (count: number): string =>
-  count === 1 ? 'la sesión realizada' : `las ${count} sesiones realizadas`;
+  count === 1 ? 'la sesión hecha' : `las ${count} sesiones hechas`;
 
-/** Por qué no hay nada que pasar a saldo, dicho para quien atiende. */
+/** «vale» o «valen», según cuántas sesiones. */
+const worth = (count: number): string => (count === 1 ? 'vale' : 'valen');
+
+/** Por qué no se suma nada a su saldo a favor, dicho para quien atiende. */
 export function noCreditExplanation(summary: ConclusionSummary): string | null {
+  const priceDrops = summary.finalPriceAfter < summary.finalPriceBefore;
+  const paidNet = soles(summary.paymentOrder?.paidNet ?? 0);
   switch (summary.noCreditReason) {
     case null:
       return null;
     case 'no_payment_order':
-      return 'Este tratamiento no está en ninguna orden de pago: no hay nada cobrado que devolver.';
+      if (summary.attendedSessions === 0) {
+        return 'Todavía no se le ha cobrado este tratamiento. Al cancelarlo, ya no se le cobrará nada.';
+      }
+      return priceDrops
+        ? `Todavía no se le ha cobrado este tratamiento. Se le cobrará solo lo hecho: ${soles(summary.finalPriceAfter)}.`
+        : `Todavía no se le ha cobrado este tratamiento. Queda por cobrar ${soles(summary.finalPriceAfter)}.`;
     case 'order_cancelled':
-      return 'Su orden de pago ya estaba cancelada: no hay nada cobrado que devolver.';
+      return 'El cobro de este tratamiento ya se había cancelado antes, así que no hay dinero que sumar a su saldo a favor.';
     case 'nothing_paid':
-      return 'Todavía no se ha pagado nada de esta orden.';
+      if (summary.attendedSessions === 0) {
+        return 'Todavía no ha pagado nada. Al cancelar el tratamiento, ya no lo debe.';
+      }
+      return priceDrops
+        ? `Todavía no ha pagado nada. De este tratamiento solo debe lo hecho: ${soles(summary.finalPriceAfter)}.`
+        : `Todavía no ha pagado nada. De este tratamiento debe ${soles(summary.finalPriceAfter)}.`;
     case 'sessions_cover_price':
-      return summary.attendedSessions === 1
-        ? 'La sesión realizada, a precio de sesión suelta, iguala o supera el precio del tratamiento.'
-        : `Las ${summary.attendedSessions} sesiones realizadas, a precio de sesión suelta, igualan o superan el precio del tratamiento.`;
+      return `${summary.attendedSessions === 1 ? 'La sesión hecha' : `Las ${summary.attendedSessions} sesiones hechas`}, `
+        + `a precio de sesión suelta, ${worth(summary.attendedSessions)} ${soles(summary.consumedValue)}: `
+        + `igual o más que el precio del tratamiento (${soles(summary.finalPriceBefore)}). No se le cobra más, pero tampoco sobra nada.`;
     case 'other_packages_first':
       return (summary.paymentOrder?.otherPackages ?? 0) > 1
-        ? 'Lo pagado cubre primero los otros tratamientos de la misma orden.'
-        : 'Lo pagado cubre primero el otro tratamiento de la misma orden.';
+        ? `Lo que pagó (${paidNet}) se usa primero para los otros tratamientos que se cobran junto con este, y no sobra nada.`
+        : `Lo que pagó (${paidNet}) se usa primero para el otro tratamiento que se cobra junto con este, y no sobra nada.`;
     case 'debt_remains':
-      return `Lo pagado (${soles(summary.paymentOrder?.paidNet ?? 0)}) no supera el valor de ${sessionsDone(summary.attendedSessions)}.`;
+      return `Ya pagó ${paidNet}, y ${sessionsDone(summary.attendedSessions)} a precio de sesión suelta `
+        + `${worth(summary.attendedSessions)} ${soles(summary.consumedValue)}: no sobra nada.`;
   }
 }
 
@@ -42,7 +58,7 @@ export function removedSessionLine(session: ConclusionSummary['removedSessions']
   const which = session.sessionNumber ? `sesión ${session.sessionNumber}` : 'sesión';
   const date = shortDate(session.scheduledDate);
   if (session.appointmentStatus === 'no_show') {
-    return `Se quitará la ${which} de la cita del ${date}, que sigue como «no asistió».`;
+    return `Se quitará la ${which} de la cita del ${date}. Esa cita sigue marcada como «no asistió».`;
   }
   return session.cancelsAppointment
     ? `Se cancelará la cita del ${date} (${which}).`
@@ -59,7 +75,9 @@ export const isCancellation = (summary: Pick<ConclusionSummary, 'attendedSession
 
 /** Texto del botón de confirmar. */
 export function confirmLabel(summary: ConclusionSummary): string {
-  if (summary.creditAmount > 0) return `Confirmar y pasar ${soles(summary.creditAmount)} a saldo`;
+  if (summary.creditAmount > 0) {
+    return `${isCancellation(summary) ? 'Cancelar' : 'Concluir'} y sumar ${soles(summary.creditAmount)} a su saldo a favor`;
+  }
   return isCancellation(summary) ? 'Cancelar tratamiento' : 'Concluir tratamiento';
 }
 

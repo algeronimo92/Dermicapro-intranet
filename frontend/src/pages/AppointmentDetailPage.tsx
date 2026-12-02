@@ -1798,7 +1798,7 @@ export const AppointmentDetailPage: React.FC = () => {
         onChanged={async (result) => {
           setChangingPackageId(null);
           setPackageNotice(result.balanceDelta > 0
-            ? `Paquete cambiado. ${soles(result.balanceDelta)} pasaron al saldo a favor del paciente.`
+            ? `Paquete cambiado. Se sumaron ${soles(result.balanceDelta)} a su saldo a favor.`
             : 'Paquete cambiado.');
           // El precio, lo pagado y el saldo a favor cambiaron: se vuelve a pedir todo.
           setFinancialsVersion(version => version + 1);
