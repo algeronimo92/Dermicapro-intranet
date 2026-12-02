@@ -174,6 +174,7 @@ describe('los filtros de la lista de retiros', () => {
     expect(parseWithdrawalListFilters({ page: '0', limit: '-5' })).toMatchObject({ page: 1, limit: 15 });
     expect(parseWithdrawalListFilters({ page: 'abc', limit: '1e3' })).toMatchObject({ page: 1, limit: 15 });
     expect(parseWithdrawalListFilters({ limit: '5000' })).toMatchObject({ limit: 100 });
+    expect(parseWithdrawalListFilters({ page: '999999999999999999999999' })).toMatchObject({ page: 1 });
   });
 
   it('un método que no es de retiro se rechaza', () => {

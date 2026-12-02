@@ -222,7 +222,8 @@ export interface WithdrawalListFilters {
 
 const positiveInt = (value: unknown, fallback: number): number => {
   const parsed = typeof value === 'string' && /^\d+$/.test(value) ? parseInt(value, 10) : NaN;
-  return Number.isFinite(parsed) && parsed >= 1 ? parsed : fallback;
+  // Con tope: un número descomunal no debe llegar a la consulta.
+  return Number.isFinite(parsed) && parsed >= 1 && parsed <= 1_000_000 ? parsed : fallback;
 };
 
 export function parseWithdrawalListFilters(query: unknown): WithdrawalListFilters {
@@ -316,21 +317,25 @@ export async function listBalanceWithdrawals(filters: WithdrawalListFilters): Pr
   const base = withdrawalListWhere(filters);
   const where = filters.includeVoided ? base : { ...base, voidedAt: null };
   // Una consulta tras otra: dentro del contexto del rol hay una sola conexión.
+  const total = await prisma.balanceWithdrawal.count({ where });
+  const totalPages = Math.max(1, Math.ceil(total / filters.limit));
+  // Una página más allá de la última (por ejemplo, tras anular la única fila de
+  // la última) se responde con la última que existe.
+  const page = Math.min(filters.page, totalPages);
   const rows = await prisma.balanceWithdrawal.findMany({
     where,
     select: LIST_FIELDS,
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    skip: (filters.page - 1) * filters.limit,
+    skip: (page - 1) * filters.limit,
     take: filters.limit,
   });
-  const total = await prisma.balanceWithdrawal.count({ where });
   const active = await prisma.balanceWithdrawal.aggregate({
     where: { ...base, voidedAt: null }, _count: { _all: true }, _sum: { amount: true },
   });
   const voidedCount = await prisma.balanceWithdrawal.count({ where: { ...base, voidedAt: { not: null } } });
   return {
     data: rows.map(toWithdrawalListItem),
-    pagination: { page: filters.page, limit: filters.limit, total, totalPages: Math.max(1, Math.ceil(total / filters.limit)) },
+    pagination: { page, limit: filters.limit, total, totalPages },
     totals: {
       activeCount: active._count._all,
       activeAmount: money(active._sum.amount ?? new Prisma.Decimal(0)),

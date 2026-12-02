@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Ban, Banknote, Eye, EyeOff, HandCoins, Search } from 'lucide-react';
 import {
@@ -58,20 +58,29 @@ export function WithdrawalsPanel() {
   const [showVoided, setShowVoided] = useState(false);
   const [voiding, setVoiding] = useState<WithdrawalListItem | null>(null);
 
+  // Sólo cuenta la respuesta de la última petición: una anterior que llegue tarde no pisa los filtros actuales.
+  const latestRequest = useRef(0);
+
   const load = useCallback(async () => {
+    const request = ++latestRequest.current;
     setLoading(true);
     setError(null);
     try {
-      setList(await balanceWithdrawalsService.list({
+      const result = await balanceWithdrawalsService.list({
         page, limit,
         method: method || undefined,
         search: appliedSearch || undefined,
         includeVoided: showVoided || undefined,
-      }));
+      });
+      if (request !== latestRequest.current) return;
+      setList(result);
+      // El servidor responde con la última página si la pedida ya no existe.
+      if (result.pagination.page !== page) setPage(result.pagination.page);
     } catch (err) {
+      if (request !== latestRequest.current) return;
       setError(apiErrorMessage(err, 'No se pudieron cargar los retiros de saldo.'));
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
   }, [page, limit, method, appliedSearch, showVoided]);
 

@@ -322,6 +322,10 @@ describe('la lista de retiros de toda la clínica (Pagos)', () => {
     expect(cash.data.map((w) => w.amount)).toEqual([10]);
     expect(cash.pagination).toEqual({ page: 2, limit: 1, total: 2, totalPages: 2 });
     expect(cash.totals).toEqual({ activeCount: 2, activeAmount: 30, voidedCount: 0 });
+    // Más allá de la última página se responde con la última.
+    const beyond = await list({ search, method: 'cash', limit: '1', page: '9' });
+    expect(beyond.data.map((w) => w.amount)).toEqual([10]);
+    expect(beyond.pagination).toEqual({ page: 2, limit: 1, total: 2, totalPages: 2 });
   });
 
   dbIt('busca por nombre y apellido del paciente', async (db) => {
