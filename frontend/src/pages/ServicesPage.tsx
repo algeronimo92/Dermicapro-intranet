@@ -11,6 +11,7 @@ import { PageListLayout } from '../components/templates';
 import { Pagination } from '../components/Pagination';
 import { useToast } from '../contexts/ToastContext';
 import { apiErrorMessage } from '../utils/apiError';
+import { commissionLabel, packageName, packageSavings } from '../utils/packagePricing';
 
 export function ServicesPage() {
   const { user } = useAuth();
@@ -152,16 +153,6 @@ export function ServicesPage() {
   const formatPrice = (price: number) =>
     new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' }).format(price);
 
-  const formatCommission = (source: { commissionType?: string | null; commissionRate?: number | null; commissionFixedAmount?: number | null }) => {
-    if (source.commissionType === 'percentage' && source.commissionRate) {
-      return `${(parseFloat(source.commissionRate.toString()) * 100).toFixed(0)}%`;
-    }
-    if (source.commissionType === 'fixed' && source.commissionFixedAmount) {
-      return formatPrice(source.commissionFixedAmount);
-    }
-    return '-';
-  };
-
   return (
     <PageListLayout
       title="Servicios"
@@ -205,7 +196,7 @@ export function ServicesPage() {
               <th style={{ width: 32 }} />
               <th>Nombre</th>
               <th>Descripción</th>
-              <th style={{ textAlign: 'center' }}>Comisión Default</th>
+              <th style={{ textAlign: 'right' }} title="Precio de una sesión suelta, sin descuento de paquete">Sesión suelta</th>
               <th style={{ textAlign: 'center' }}>Paquetes</th>
               <th style={{ textAlign: 'center' }}>Estado</th>
               <th style={{ textAlign: 'center' }}>Acciones</th>
@@ -223,6 +214,10 @@ export function ServicesPage() {
                 const isDeleted = !!service.deletedAt;
                 const isExpanded = expandedIds.has(service.id);
                 const packages = service.packages ?? [];
+                // El precio de una sesión suelta es del servicio; el ahorro de cada paquete sale de él.
+                const unitPrice = service.unitPrice !== null && service.unitPrice !== undefined
+                  ? Number(service.unitPrice)
+                  : null;
                 return (
                   <Fragment key={service.id}>
                     <tr className={isDeleted ? 'row-deleted' : ''}>
@@ -261,10 +256,18 @@ export function ServicesPage() {
                         )}
                       </td>
                       <td className="text-secondary">{service.description || '-'}</td>
-                      <td style={{ textAlign: 'center' }}>
-                        <span className="badge" style={{ background: 'var(--color-info-alpha-10)', color: 'var(--color-info-dark)' }}>
-                          {formatCommission(service)}
-                        </span>
+                      <td style={{ textAlign: 'right' }}>
+                        {unitPrice !== null ? (
+                          formatPrice(unitPrice)
+                        ) : (
+                          <span
+                            className="badge"
+                            style={{ background: 'var(--color-warning-alpha-10)', color: 'var(--color-warning-dark)' }}
+                            title="Edite el servicio y complete el precio por sesión sin descuento"
+                          >
+                            Falta
+                          </span>
+                        )}
                       </td>
                       <td style={{ textAlign: 'center' }}>
                         <span className="badge badge-info">
@@ -342,14 +345,16 @@ export function ServicesPage() {
                                     <span>Etiqueta</span>
                                     <span style={{ textAlign: 'center' }}>Sesiones</span>
                                     <span style={{ textAlign: 'right' }}>Precio</span>
-                                    <span style={{ textAlign: 'right' }} title="Precio de una sesión sin el descuento del paquete">Sesión suelta</span>
+                                    <span style={{ textAlign: 'right' }} title="Lo que ahorra el paciente frente a comprar las mismas sesiones sueltas">Ahorro</span>
                                     <span style={{ textAlign: 'center' }}>Comisión</span>
                                     <span style={{ textAlign: 'center' }}>Estado</span>
                                     <span style={{ textAlign: 'center' }}>Acciones</span>
                                   </div>
                                   {packages.map((pkg) => {
                                     const pkgDeleted = !!pkg.deletedAt;
-                                    const hasOverride = !!pkg.commissionType;
+                                    const savings = unitPrice === null
+                                      ? null
+                                      : packageSavings(pkg.sessions, Number(pkg.price), unitPrice);
                                     return (
                                       <div
                                         key={pkg.id}
@@ -364,22 +369,16 @@ export function ServicesPage() {
                                           fontSize: 'var(--font-size-sm)',
                                         }}
                                       >
-                                        <span>{pkg.label || 'Individual'}</span>
+                                        <span>{packageName(pkg)}</span>
                                         <span style={{ textAlign: 'center' }}>{pkg.sessions}</span>
                                         <span style={{ textAlign: 'right', fontWeight: 'var(--font-weight-bold)' }}>{formatPrice(pkg.price)}</span>
                                         <span style={{ textAlign: 'right', color: 'var(--color-text-secondary)' }}>
-                                          {pkg.sessions > 1 ? formatPrice(pkg.unitPrice) : '—'}
+                                          {savings && savings.savings > 0 ? formatPrice(savings.savings) : '—'}
                                         </span>
                                         <span style={{ textAlign: 'center' }}>
-                                          {hasOverride ? (
-                                            <span className="badge" style={{ background: 'var(--color-warning-alpha-10)', color: 'var(--color-warning-dark)' }}>
-                                              {formatCommission(pkg)}
-                                            </span>
-                                          ) : (
-                                            <span className="badge" style={{ background: 'var(--color-info-alpha-10)', color: 'var(--color-info-dark)' }}>
-                                              Hereda ({formatCommission(service)})
-                                            </span>
-                                          )}
+                                          <span className="badge" style={{ background: 'var(--color-info-alpha-10)', color: 'var(--color-info-dark)' }}>
+                                            {commissionLabel(pkg)}
+                                          </span>
                                         </span>
                                         <span style={{ textAlign: 'center' }}>
                                           <span className={pkg.isActive ? 'badge badge-success' : 'badge badge-error'}>
@@ -402,7 +401,7 @@ export function ServicesPage() {
                                               </button>
                                               <button
                                                 className="btn btn-danger btn-sm"
-                                                onClick={() => setDeletePackageModal({ id: pkg.id, label: pkg.label || 'Individual' })}
+                                                onClick={() => setDeletePackageModal({ id: pkg.id, label: packageName(pkg) })}
                                               >
                                                 Eliminar
                                               </button>

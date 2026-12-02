@@ -181,10 +181,10 @@ beforeAll(async () => {
     ],
   });
   await prisma.service.create({
-    data: { id: peelId, name: `Peel de prueba ${peelId}`, commissionType: 'percentage', commissionRate: 0.05 },
+    data: { id: peelId, name: `Peel de prueba ${peelId}`, unitPrice: 180 },
   });
   await prisma.servicePackage.create({
-    data: { id: x3Id, serviceId: peelId, sessions: 3, price: 400, unitPrice: 180, label: 'x3' },
+    data: { id: x3Id, serviceId: peelId, sessions: 3, price: 400, unitPrice: 180, label: 'x3', commissionType: 'percentage', commissionRate: 0.05 },
   });
 }, 30_000);
 

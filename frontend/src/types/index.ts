@@ -168,9 +168,10 @@ export interface ServicePackage {
   serviceId: string;
   sessions: number;
   price: number;
-  /** Precio de una sesión suelta, sin el descuento del paquete. */
+  /** Copia del precio por sesión de su servicio (Service.unitPrice). */
   unitPrice: number;
   label?: string | null;
+  /** La comisión es de cada paquete; null sólo en uno anterior a esa regla (no paga). */
   commissionType?: 'percentage' | 'fixed' | null;
   commissionRate?: number | null;
   commissionFixedAmount?: number | null;
@@ -183,10 +184,8 @@ export interface Service {
   name: string;
   description?: string;
   icon?: string;
-  commissionType?: 'percentage' | 'fixed';
-  commissionRate?: number;
-  commissionFixedAmount?: number;
-  commissionNotes?: string;
+  /** Precio de una sesión suelta, sin descuento de paquete. Null: aún no lo tiene. */
+  unitPrice?: number | null;
   isActive: boolean;
   deletedAt?: string | null;
   packages?: ServicePackage[];
@@ -209,6 +208,8 @@ export interface Order {
   concludedAt?: string | null;
   concludeReason?: string | null;
   concludedBy?: Partial<User> | null;
+  /** De dónde salió la venta: al separar la cita o en cabina (sin comisión automática). */
+  saleOrigin?: SaleOrigin;
   createdAt: string;
   patient?: Patient;
   service?: Service;
@@ -220,12 +221,36 @@ export interface Order {
   packageEvents?: PackageEvent[];
 }
 
+/** `booking`: lo vendió quien separó la cita. `upsell`: se vendió en cabina. */
+export type SaleOrigin = 'booking' | 'upsell';
+
+/** Servicio y paquete tal como los mandan la cita y las comisiones para «vino por / se hizo». */
+export interface TreatmentRef {
+  service: { id: string; name: string };
+  servicePackage: { id: string; label: string | null; sessions: number };
+}
+
+/**
+ * Servicio de interés: con qué se separó la cita (por qué vino el paciente).
+ * `serviceInstanceId: null` = ese servicio ya no está en la cita (en cabina se
+ * cambió por otro).
+ */
+export interface AppointmentInterest extends TreatmentRef {
+  id: string;
+  serviceInstanceId: string | null;
+  price: number;
+  source: 'booking' | 'backfill';
+  seller: { id: string; firstName: string; lastName: string };
+}
+
 export interface AppointmentService {
   id: string;
   appointmentId: string;
   serviceInstanceId: string;
   sessionNumber?: number | null;
   createdAt: string;
+  /** Sesión quitada de la cita. La lista de citas también las trae; el detalle no. */
+  deletedAt?: string | null;
   serviceInstance: Partial<Order> & { service?: Service; servicePackage?: ServicePackage };
   appointment?: Partial<Appointment>;
 }
@@ -272,6 +297,8 @@ export interface Appointment {
   attendedBy?: Partial<User>;
   attendees?: AppointmentAttendee[];
   appointmentServices?: AppointmentService[]; // TODAS las sesiones de esta cita
+  /** Con qué se separó la cita («vino por»). Sólo en el detalle de la cita. */
+  interests?: AppointmentInterest[];
   patientRecords?: PatientRecord[]; // Registros médicos de esta cita
   appointmentNotes?: AppointmentNote[]; // Notas de atención
 }

@@ -1,0 +1,562 @@
+import { randomUUID } from 'crypto';
+import { PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
+import {
+  SYSTEM_CANCEL_REASON,
+  ensurePackageCommission,
+  lockPackageCommissions,
+  releasePackageCommissions,
+} from '../../services/commission.service';
+import { addAppointmentInterests, removeAppointmentInterests } from '../../services/appointmentInterest.service';
+import { ensureInterestCommissions } from '../../services/interestCommission.service';
+import { createManualCommission } from '../../services/manualCommission.service';
+import { getCommissionReleases } from '../../services/commissionRelease.service';
+
+/**
+ * Servicio de interés, venta en cabina y comisión manual, contra PostgreSQL
+ * real: la vendedora separa la cita por HIFU y en cabina el paciente termina
+ * con un bioestimulador.
+ *  - La automática es de quien separó la cita, por el servicio de interés,
+ *    aunque no se haya hecho.
+ *  - La venta en cabina no genera comisión sola: se registra a mano.
+ *  - Ninguna se libera hasta que el paciente pagó al menos una parte.
+ *
+ * Necesitan DATABASE_URL de una base migrada. Sin conexión se saltan y lo
+ * dicen; en CI (variable CI) fallan.
+ */
+
+let prisma: PrismaClient | null = null;
+let skipReason: string | null = null;
+
+async function connect(): Promise<PrismaClient | null> {
+  const url = process.env.DATABASE_URL;
+  const fail = (reason: string) => {
+    if (process.env.CI) throw new Error(`Prueba de integración sin base en CI: ${reason}`);
+    skipReason = reason;
+    return null;
+  };
+  if (!url) return fail('no hay DATABASE_URL');
+  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: url, connectionTimeoutMillis: 3000 }) });
+  try {
+    await client.$queryRaw`SELECT 1`;
+  } catch (error) {
+    await client.$disconnect().catch(() => undefined);
+    return fail(`no se pudo conectar (${(error as Error).message})`);
+  }
+  return client;
+}
+
+const dbIt = (name: string, fn: (db: PrismaClient) => Promise<void>, timeout = 20_000) =>
+  it(name, async () => {
+    if (!prisma) {
+      console.warn(`[integración] SALTADA «${name}»: ${skipReason}`);
+      return;
+    }
+    await fn(prisma);
+  }, timeout);
+
+const sellerId = randomUUID(); // la vendedora que separa las citas
+const cabinId = randomUUID(); // personal de cabina
+const adminId = randomUUID();
+const inactiveId = randomUUID();
+const hifuId = randomUUID();
+const bioId = randomUUID();
+const hifuX1 = randomUUID(); // HIFU x1, S/ 500, comisión 10 % (S/ 50)
+const bioX1 = randomUUID(); // Bioestimulador x1, S/ 1200, comisión fija S/ 80
+const patientIds: string[] = [];
+const appointmentIds: string[] = [];
+
+const PACKAGE_INCLUDE = { service: true, servicePackage: true } as const;
+const patientId0 = (pkg: { patientId: string }) => pkg.patientId;
+
+async function newPatient(db: PrismaClient): Promise<string> {
+  const patient = await db.patient.create({
+    data: {
+      firstName: 'Paciente', lastName: 'Interés', sex: 'F',
+      dni: String(Math.floor(10_000_000 + Math.random() * 89_999_999)),
+      dateOfBirth: new Date('1990-01-01'), createdById: sellerId,
+    },
+  });
+  patientIds.push(patient.id);
+  return patient.id;
+}
+
+const sell = (
+  db: PrismaClient,
+  patientId: string,
+  what: 'hifu' | 'bio',
+  extra: { saleOrigin?: string; createdById?: string; finalPrice?: number; paymentOrderId?: string } = {},
+) =>
+  db.serviceInstance.create({
+    data: {
+      patientId,
+      serviceId: what === 'hifu' ? hifuId : bioId,
+      servicePackageId: what === 'hifu' ? hifuX1 : bioX1,
+      totalSessions: 1,
+      originalPrice: what === 'hifu' ? 500 : 1200,
+      finalPrice: extra.finalPrice ?? (what === 'hifu' ? 500 : 1200),
+      createdById: extra.createdById ?? sellerId,
+      saleOrigin: extra.saleOrigin ?? 'booking',
+      paymentOrderId: extra.paymentOrderId,
+    },
+    include: PACKAGE_INCLUDE,
+  });
+
+async function book(db: PrismaClient, patientId: string, instanceIds: string[], status: 'reserved' | 'attended' = 'reserved') {
+  const appointment = await db.appointment.create({
+    data: { patientId, scheduledDate: new Date(), createdById: sellerId, status },
+  });
+  appointmentIds.push(appointment.id);
+  for (const serviceInstanceId of instanceIds) {
+    await db.session.create({ data: { appointmentId: appointment.id, serviceInstanceId, sessionNumber: 1 } });
+  }
+  return appointment.id;
+}
+
+/**
+ * La historia completa: cita separada por HIFU; en cabina se quita el HIFU (su
+ * paquete se elimina) y se vende un bioestimulador. Devuelve la cita ya
+ * atendida y el bioestimulador.
+ */
+async function changedInCabin(db: PrismaClient, options: { withUpsell?: boolean } = {}) {
+  const patientId = await newPatient(db);
+  const hifu = await sell(db, patientId, 'hifu');
+  const appointmentId = await book(db, patientId, [hifu.id]);
+  await db.$transaction((tx) => addAppointmentInterests(tx, appointmentId, [hifu.id]));
+
+  // Cambio en cabina: como en Editar cita, la sesión y el paquete de HIFU desaparecen.
+  await db.session.deleteMany({ where: { serviceInstanceId: hifu.id } });
+  await db.serviceInstance.delete({ where: { id: hifu.id } });
+  const bio = await sell(db, patientId, 'bio', {
+    createdById: cabinId,
+    saleOrigin: options.withUpsell === false ? 'booking' : 'upsell',
+  });
+  await db.session.create({ data: { appointmentId, serviceInstanceId: bio.id, sessionNumber: 1 } });
+  await db.appointment.update({ where: { id: appointmentId }, data: { status: 'attended' } });
+  return { patientId, appointmentId, bio };
+}
+
+/** Lo que hace markAsAttended con las comisiones de la cita. */
+const attend = (db: PrismaClient, appointmentId: string, packages: Awaited<ReturnType<typeof sell>>[]) =>
+  db.$transaction(async (tx) => {
+    await lockPackageCommissions(tx, packages.map((pkg) => pkg.id));
+    const automatic = [];
+    for (const pkg of packages) automatic.push(await ensurePackageCommission(tx, pkg, appointmentId));
+    const interest = await ensureInterestCommissions(tx, appointmentId, packages);
+    return { automatic, interest };
+  });
+
+const manual = (db: PrismaClient, appointmentId: string, serviceInstanceId: string, extra: Record<string, unknown> = {}) =>
+  db.$transaction((tx) => createManualCommission(tx, {
+    appointmentId, serviceInstanceId, salesPersonId: cabinId, commissionAmount: 60,
+    notes: 'Vino por HIFU; se le ofreció el bioestimulador', createdById: cabinId, ...extra,
+  }));
+
+async function payOrder(db: PrismaClient, patientId: string, instanceIds: string[], amount: number) {
+  const order = await db.paymentOrder.create({ data: { patientId, totalAmount: 0, createdById: adminId } });
+  await db.serviceInstance.updateMany({ where: { id: { in: instanceIds } }, data: { paymentOrderId: order.id } });
+  if (amount > 0) {
+    await db.payment.create({
+      data: {
+        patientId, paymentOrderId: order.id, amountPaid: amount, paymentMethod: 'cash',
+        paymentType: 'payment_order_payment', paymentDate: new Date(), createdById: adminId,
+      },
+    });
+  }
+  return order.id;
+}
+
+const releaseOf = async (db: PrismaClient, commissionId: string) => {
+  const commission = await db.commission.findUniqueOrThrow({
+    where: { id: commissionId },
+    include: { appointment: { select: { status: true } } },
+  });
+  return (await getCommissionReleases(db, [commission])).get(commissionId);
+};
+
+beforeAll(async () => {
+  prisma = await connect();
+  if (!prisma) return;
+  for (const [id, name, isActive] of [
+    [sellerId, 'Vendedora', true], [cabinId, 'Cabina', true], [adminId, 'Administración', true], [inactiveId, 'Retirada', false],
+  ] as const) {
+    await prisma.user.create({
+      data: { id, email: `${id}@integracion.test`, passwordHash: 'x', firstName: name, lastName: 'Prueba', isActive },
+    });
+  }
+  await prisma.service.createMany({
+    data: [
+      { id: hifuId, name: `HIFU ${hifuId}`, unitPrice: 500 },
+      { id: bioId, name: `Bioestimulador ${bioId}`, unitPrice: 1200 },
+    ],
+  });
+  await prisma.servicePackage.createMany({
+    data: [
+      { id: hifuX1, serviceId: hifuId, sessions: 1, price: 500, unitPrice: 500, label: 'x1', commissionType: 'percentage', commissionRate: 0.1 },
+      { id: bioX1, serviceId: bioId, sessions: 1, price: 1200, unitPrice: 1200, label: 'x1', commissionType: 'fixed', commissionFixedAmount: 80 },
+    ],
+  });
+}, 30_000);
+
+afterAll(async () => {
+  if (!prisma) return;
+  const patients = { patientId: { in: patientIds } };
+  await prisma.commission.deleteMany({ where: { appointmentId: { in: appointmentIds } } });
+  await prisma.payment.deleteMany({ where: patients });
+  await prisma.appointment.deleteMany({ where: { id: { in: appointmentIds } } });
+  await prisma.serviceInstance.deleteMany({ where: patients });
+  await prisma.paymentOrder.deleteMany({ where: patients });
+  await prisma.patient.deleteMany({ where: { id: { in: patientIds } } });
+  await prisma.servicePackage.deleteMany({ where: { id: { in: [hifuX1, bioX1] } } });
+  await prisma.service.deleteMany({ where: { id: { in: [hifuId, bioId] } } });
+  await prisma.user.deleteMany({ where: { id: { in: [sellerId, cabinId, adminId, inactiveId] } } });
+  await prisma.$disconnect();
+}, 30_000);
+
+describe('servicio de interés de la cita', () => {
+  dbIt('guarda servicio, paquete, precio y vendedor de lo que se separó, sin repetir', async (db) => {
+    const patientId = await newPatient(db);
+    const hifu = await sell(db, patientId, 'hifu', { finalPrice: 450 });
+    const appointmentId = await book(db, patientId, [hifu.id]);
+
+    await db.$transaction((tx) => addAppointmentInterests(tx, appointmentId, [hifu.id, hifu.id]));
+    await db.$transaction((tx) => addAppointmentInterests(tx, appointmentId, [hifu.id]));
+
+    const rows = await db.appointmentInterest.findMany({ where: { appointmentId } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      serviceId: hifuId, servicePackageId: hifuX1, serviceInstanceId: hifu.id, sellerId, source: 'booking',
+    });
+    expect(Number(rows[0].price)).toBe(450);
+  });
+
+  dbIt('si el paquete se elimina en cabina, el interés sigue ahí sin paquete', async (db) => {
+    const { appointmentId } = await changedInCabin(db);
+
+    const rows = await db.appointmentInterest.findMany({ where: { appointmentId } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ serviceId: hifuId, serviceInstanceId: null, sellerId });
+  });
+
+  dbIt('quien separó la cita puede corregirlo: deja de ser el interés', async (db) => {
+    const patientId = await newPatient(db);
+    const hifu = await sell(db, patientId, 'hifu');
+    const appointmentId = await book(db, patientId, [hifu.id]);
+    await db.$transaction((tx) => addAppointmentInterests(tx, appointmentId, [hifu.id]));
+
+    await db.$transaction((tx) => removeAppointmentInterests(tx, appointmentId, [hifu.id]));
+
+    expect(await db.appointmentInterest.count({ where: { appointmentId } })).toBe(0);
+  });
+});
+
+describe('comisión automática: de quien separó la cita, por el servicio de interés', () => {
+  dbIt('vino por HIFU y en cabina se cambió por un bioestimulador: la vendedora cobra la del HIFU', async (db) => {
+    const { appointmentId, bio } = await changedInCabin(db);
+
+    const { automatic, interest } = await attend(db, appointmentId, [bio]);
+
+    // La venta en cabina no genera comisión sola.
+    expect(automatic).toEqual([null]);
+    expect(interest).toHaveLength(1);
+    expect(interest[0]).toMatchObject({
+      salesPersonId: sellerId, appointmentId, serviceId: hifuId, servicePackageId: hifuX1,
+      serviceInstanceId: null, status: 'pending', origin: 'automatic',
+    });
+    expect(Number(interest[0].baseAmount)).toBe(500);
+    expect(Number(interest[0].commissionAmount)).toBe(50); // 10 % del HIFU con que se separó
+    expect(interest[0].appointmentInterestId).not.toBeNull();
+    expect(interest[0].notes).toMatch(/^Vino por HIFU .*; en cabina se cambió por Bioestimulador /);
+  });
+
+  dbIt('atender dos veces no la duplica', async (db) => {
+    const { appointmentId, bio } = await changedInCabin(db);
+    await attend(db, appointmentId, [bio]);
+
+    expect((await attend(db, appointmentId, [bio])).interest).toEqual([]);
+    expect(await db.commission.count({ where: { appointmentId } })).toBe(1);
+  });
+
+  dbIt('si se deshace la atención se cancela, y vuelve a nacer al atender de nuevo', async (db) => {
+    const { appointmentId, bio } = await changedInCabin(db);
+    const first = (await attend(db, appointmentId, [bio])).interest[0];
+
+    await db.$transaction((tx) => releasePackageCommissions(tx, appointmentId));
+    expect(await db.commission.findUnique({ where: { id: first.id } })).toMatchObject({
+      status: 'cancelled', systemCancelReason: SYSTEM_CANCEL_REASON.APPOINTMENT_REVERTED,
+    });
+
+    const again = (await attend(db, appointmentId, [bio])).interest;
+    expect(again).toHaveLength(1);
+    expect(again[0].id).not.toBe(first.id);
+  });
+
+  dbIt('sin venta en cabina no hay nada que comisionar por el interés que no se hizo', async (db) => {
+    // El paciente simplemente no quiso el HIFU; lo otro lo vendió quien separó la cita.
+    const { appointmentId, bio } = await changedInCabin(db, { withUpsell: false });
+
+    const { automatic, interest } = await attend(db, appointmentId, [bio]);
+
+    expect(interest).toEqual([]);
+    // Y esa venta sí genera su comisión de siempre (fija de S/ 80).
+    expect(Number(automatic[0]!.commissionAmount)).toBe(80);
+  });
+
+  dbIt('el servicio de interés que sí se hizo cobra por el camino de siempre, una sola vez', async (db) => {
+    const patientId = await newPatient(db);
+    const hifu = await sell(db, patientId, 'hifu');
+    const appointmentId = await book(db, patientId, [hifu.id], 'attended');
+    await db.$transaction((tx) => addAppointmentInterests(tx, appointmentId, [hifu.id]));
+    const bio = await sell(db, patientId, 'bio', { createdById: cabinId, saleOrigin: 'upsell' });
+    await db.session.create({ data: { appointmentId, serviceInstanceId: bio.id, sessionNumber: 1 } });
+
+    const { automatic, interest } = await attend(db, appointmentId, [hifu, bio]);
+
+    expect(Number(automatic[0]!.commissionAmount)).toBe(50); // la del HIFU, de la vendedora
+    expect(automatic[1]).toBeNull(); // el agregado en cabina, a mano
+    expect(interest).toEqual([]);
+  });
+});
+
+describe('el paquete del interés sobrevive al cambio en cabina', () => {
+  /** Faltó a la cita A (queda no_show con su sesión); se reagenda en B y ahí se cambia en cabina. */
+  async function missedThenChanged(db: PrismaClient) {
+    const patientId = await newPatient(db);
+    const hifu = await sell(db, patientId, 'hifu');
+    const missed = await book(db, patientId, [hifu.id]);
+    await db.appointment.update({ where: { id: missed }, data: { status: 'no_show' } });
+    const appointmentId = await book(db, patientId, [hifu.id]);
+    await db.$transaction((tx) => addAppointmentInterests(tx, appointmentId, [hifu.id]));
+    // En cabina se quita el HIFU de B (soft delete); su paquete sigue vivo por la sesión de A.
+    await db.session.updateMany({ where: { appointmentId, serviceInstanceId: hifu.id }, data: { deletedAt: new Date() } });
+    const bio = await sell(db, patientId, 'bio', { createdById: cabinId, saleOrigin: 'upsell' });
+    await db.session.create({ data: { appointmentId, serviceInstanceId: bio.id, sessionNumber: 1 } });
+    await db.appointment.update({ where: { id: appointmentId }, data: { status: 'attended' } });
+    return { patientId, appointmentId, hifu, bio };
+  }
+
+  dbIt('tras un «no asistió» reagendado, la vendedora cobra igual su servicio de interés', async (db) => {
+    const { appointmentId, hifu, bio } = await missedThenChanged(db);
+
+    const { interest } = await attend(db, appointmentId, [bio]);
+
+    expect(interest).toHaveLength(1);
+    expect(interest[0]).toMatchObject({ salesPersonId: sellerId, serviceId: hifuId, serviceInstanceId: null });
+    expect(Number(interest[0].commissionAmount)).toBe(50);
+
+    // Si ese HIFU se retoma y se atiende después, no se paga otra vez.
+    const later = await book(db, patientId0(hifu), [hifu.id], 'attended');
+    expect((await attend(db, later, [hifu])).automatic).toEqual([null]);
+  });
+
+  dbIt('si el HIFU sigue agendado en otra cita, cobrará por su camino normal: aquí no nace nada', async (db) => {
+    const { patientId, appointmentId, hifu, bio } = await missedThenChanged(db);
+    await book(db, patientId, [hifu.id], 'reserved');
+
+    expect((await attend(db, appointmentId, [bio])).interest).toEqual([]);
+  });
+
+  dbIt('deshacer la atención cancela la automática pero deja viva la manual', async (db) => {
+    const { appointmentId, bio } = await changedInCabin(db);
+    const auto = (await attend(db, appointmentId, [bio])).interest[0];
+    const cabin = await manual(db, appointmentId, bio.id);
+
+    await db.$transaction((tx) => releasePackageCommissions(tx, appointmentId));
+
+    expect(await db.commission.findUnique({ where: { id: auto.id } })).toMatchObject({ status: 'cancelled' });
+    expect(await db.commission.findUnique({ where: { id: cabin.id } })).toMatchObject({ status: 'pending', systemCancelReason: null });
+  });
+
+  dbIt('la manual no es un segundo pago a quien ya cobra la automática de ese tratamiento', async (db) => {
+    const patientId = await newPatient(db);
+    const hifu = await sell(db, patientId, 'hifu');
+    const appointmentId = await book(db, patientId, [hifu.id], 'attended');
+    await attend(db, appointmentId, [hifu]);
+
+    await expect(manual(db, appointmentId, hifu.id, { salesPersonId: sellerId })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(manual(db, appointmentId, hifu.id)).resolves.toMatchObject({ salesPersonId: cabinId });
+  });
+});
+
+describe('comisión manual por un cambio en cabina', () => {
+  dbIt('se registra pendiente sobre un tratamiento de una cita atendida', async (db) => {
+    const { appointmentId, bio } = await changedInCabin(db);
+
+    const commission = await manual(db, appointmentId, bio.id);
+
+    expect(commission).toMatchObject({
+      salesPersonId: cabinId, createdById: cabinId, appointmentId, serviceInstanceId: bio.id,
+      serviceId: bioId, servicePackageId: bioX1, status: 'pending', origin: 'manual',
+      notes: 'Vino por HIFU; se le ofreció el bioestimulador',
+    });
+    expect(Number(commission.commissionAmount)).toBe(60);
+    expect(Number(commission.baseAmount)).toBe(1200);
+  });
+
+  dbIt('convive con la automática de la vendedora: son dos ventas y dos personas', async (db) => {
+    const { appointmentId, bio } = await changedInCabin(db);
+    await attend(db, appointmentId, [bio]);
+
+    await manual(db, appointmentId, bio.id);
+
+    const all = await db.commission.findMany({ where: { appointmentId }, orderBy: { createdAt: 'asc' } });
+    expect(all.map((c) => [c.origin, c.salesPersonId, Number(c.commissionAmount)])).toEqual([
+      ['automatic', sellerId, 50],
+      ['manual', cabinId, 60],
+    ]);
+  });
+
+  dbIt('una sola viva por tratamiento; tras rechazarla se puede registrar otra', async (db) => {
+    const { appointmentId, bio } = await changedInCabin(db);
+    const first = await manual(db, appointmentId, bio.id);
+
+    await expect(manual(db, appointmentId, bio.id)).rejects.toMatchObject({
+      statusCode: 409, message: 'Ese tratamiento ya tiene una comisión por cambio en cabina esperando aprobación',
+    });
+
+    await db.commission.update({ where: { id: first.id }, data: { status: 'rejected' } });
+    await expect(manual(db, appointmentId, bio.id)).resolves.toMatchObject({ status: 'pending' });
+  });
+
+  dbIt('sin asistencia no hay comisión', async (db) => {
+    const patientId = await newPatient(db);
+    const bio = await sell(db, patientId, 'bio');
+    const appointmentId = await book(db, patientId, [bio.id], 'reserved');
+
+    await expect(manual(db, appointmentId, bio.id)).rejects.toMatchObject({
+      statusCode: 409, message: 'La comisión se registra cuando la cita ya fue atendida',
+    });
+  });
+
+  dbIt('el tratamiento tiene que ser de esa cita, la persona activa y el monto no pasar del precio', async (db) => {
+    const { patientId, appointmentId, bio } = await changedInCabin(db);
+    const other = await sell(db, patientId, 'hifu');
+
+    await expect(manual(db, appointmentId, other.id)).rejects.toMatchObject({ statusCode: 400, message: 'Ese tratamiento no es de la cita elegida' });
+    await expect(manual(db, appointmentId, bio.id, { salesPersonId: inactiveId })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(manual(db, appointmentId, bio.id, { commissionAmount: 1200.01 })).rejects.toMatchObject({
+      statusCode: 400, message: 'La comisión no puede ser mayor que el precio del tratamiento (S/ 1200.00)',
+    });
+    expect(await db.commission.count({ where: { appointmentId } })).toBe(0);
+  });
+});
+
+describe('liberación: cita atendida y tratamiento pagado al menos en parte', () => {
+  dbIt('sin pago espera; con un pago parcial se libera', async (db) => {
+    const { patientId, appointmentId, bio } = await changedInCabin(db);
+    const commission = await manual(db, appointmentId, bio.id);
+
+    expect(await releaseOf(db, commission.id)).toEqual({ releasable: false, waitingFor: 'payment', paid: 0 });
+
+    const orderId = await payOrder(db, patientId, [bio.id], 0);
+    expect(await releaseOf(db, commission.id)).toMatchObject({ releasable: false, waitingFor: 'payment' });
+
+    await db.payment.create({
+      data: {
+        patientId, paymentOrderId: orderId, amountPaid: 300, paymentMethod: 'yape',
+        paymentType: 'payment_order_payment', paymentDate: new Date(), createdById: adminId,
+      },
+    });
+    expect(await releaseOf(db, commission.id)).toEqual({ releasable: true, waitingFor: null, paid: 300 });
+  });
+
+  dbIt('un pago anulado, una reserva o un abono de saldo no cuentan', async (db) => {
+    const { patientId, appointmentId, bio } = await changedInCabin(db);
+    const commission = await manual(db, appointmentId, bio.id);
+    const orderId = await payOrder(db, patientId, [bio.id], 0);
+    const base = { patientId, paymentMethod: 'cash' as const, paymentDate: new Date(), createdById: adminId };
+    await db.payment.create({
+      data: { ...base, paymentOrderId: orderId, amountPaid: 300, paymentType: 'payment_order_payment', voidedAt: new Date(), voidedById: adminId, voidReason: 'Error' },
+    });
+    await db.payment.create({ data: { ...base, appointmentId, amountPaid: 50, paymentType: 'reservation' } });
+    await db.payment.create({ data: { ...base, amountPaid: 100, paymentType: 'account_credit' } });
+
+    expect(await releaseOf(db, commission.id)).toMatchObject({ releasable: false, waitingFor: 'payment', paid: 0 });
+  });
+
+  dbIt('en una orden con dos tratamientos lo pagado cubre primero el que se vendió antes', async (db) => {
+    const patientId = await newPatient(db);
+    const hifu = await sell(db, patientId, 'hifu');
+    const bio = await sell(db, patientId, 'bio', { createdById: cabinId, saleOrigin: 'upsell' });
+    const appointmentId = await book(db, patientId, [hifu.id, bio.id], 'attended');
+    const { automatic } = await attend(db, appointmentId, [hifu, bio]);
+    const cabin = await manual(db, appointmentId, bio.id);
+
+    // S/ 400 no alcanzan a cubrir el HIFU (S/ 500): al bioestimulador no le llega nada.
+    const orderId = await payOrder(db, patientId, [hifu.id, bio.id], 400);
+    expect(await releaseOf(db, automatic[0]!.id)).toMatchObject({ releasable: true, paid: 400 });
+    expect(await releaseOf(db, cabin.id)).toMatchObject({ releasable: false, waitingFor: 'payment', paid: 0 });
+
+    await db.payment.create({
+      data: {
+        patientId, paymentOrderId: orderId, amountPaid: 200, paymentMethod: 'cash',
+        paymentType: 'payment_order_payment', paymentDate: new Date(), createdById: adminId,
+      },
+    });
+    expect(await releaseOf(db, cabin.id)).toMatchObject({ releasable: true, paid: 100 });
+  });
+
+  dbIt('la del servicio de interés que no se hizo se libera cuando se paga lo que sí se hizo', async (db) => {
+    const { patientId, appointmentId, bio } = await changedInCabin(db);
+    const interest = (await attend(db, appointmentId, [bio])).interest[0];
+
+    expect(await releaseOf(db, interest.id)).toMatchObject({ releasable: false, waitingFor: 'payment' });
+    await payOrder(db, patientId, [bio.id], 150);
+    expect(await releaseOf(db, interest.id)).toEqual({ releasable: true, waitingFor: null, paid: 150 });
+  });
+
+  dbIt('un tratamiento gratuito no tiene nada que pagar: basta la asistencia', async (db) => {
+    const patientId = await newPatient(db);
+    const free = await sell(db, patientId, 'hifu', { finalPrice: 0 });
+    const appointmentId = await book(db, patientId, [free.id], 'attended');
+    const { automatic } = await attend(db, appointmentId, [free]);
+
+    expect(await releaseOf(db, automatic[0]!.id)).toEqual({ releasable: true, waitingFor: null, paid: 0 });
+  });
+
+  dbIt('si la cita deja de estar atendida, espera la asistencia', async (db) => {
+    const { patientId, appointmentId, bio } = await changedInCabin(db);
+    const commission = await manual(db, appointmentId, bio.id);
+    await payOrder(db, patientId, [bio.id], 300);
+    await db.appointment.update({ where: { id: appointmentId }, data: { status: 'in_progress' } });
+
+    expect(await releaseOf(db, commission.id)).toMatchObject({ releasable: false, waitingFor: 'attendance' });
+  });
+});
+
+describe('reglas que sostiene la base', () => {
+  dbIt('por tratamiento: una automática viva y una manual viva, nunca dos del mismo origen', async (db) => {
+    const patientId = await newPatient(db);
+    const hifu = await sell(db, patientId, 'hifu');
+    const appointmentId = await book(db, patientId, [hifu.id], 'attended');
+    const row = (origin: string, extra: Record<string, unknown> = {}) => db.commission.create({
+      data: {
+        salesPersonId: sellerId, appointmentId, serviceInstanceId: hifu.id, serviceId: hifuId, servicePackageId: hifuX1,
+        commissionRate: 0, baseAmount: 500, commissionAmount: 10, origin, ...extra,
+      },
+    });
+
+    await row('automatic');
+    await row('manual', { createdById: cabinId });
+    // Índice único parcial commissions_one_live_per_instance (tratamiento, origen).
+    const duplicated = /Unique constraint failed on the fields: \(`service_instance_id`,\s*`origin`\)/;
+    await expect(row('automatic')).rejects.toThrow(duplicated);
+    await expect(row('manual', { createdById: cabinId })).rejects.toThrow(duplicated);
+  });
+
+  dbIt('una manual siempre dice quién la registró; el origen y la venta sólo admiten sus valores', async (db) => {
+    const patientId = await newPatient(db);
+    const hifu = await sell(db, patientId, 'hifu');
+    const appointmentId = await book(db, patientId, [hifu.id], 'attended');
+    const row = (data: Record<string, unknown>) => db.commission.create({
+      data: {
+        salesPersonId: sellerId, appointmentId, serviceInstanceId: hifu.id, serviceId: hifuId, servicePackageId: hifuX1,
+        commissionRate: 0, baseAmount: 500, commissionAmount: 10, ...data,
+      },
+    });
+
+    await expect(row({ origin: 'manual' })).rejects.toThrow(/commissions_manual_has_author/);
+    await expect(row({ origin: 'regalo' })).rejects.toThrow(/commissions_origin_check/);
+    await expect(sell(db, patientId, 'bio', { saleOrigin: 'otro' })).rejects.toThrow(/service_instances_sale_origin_check/);
+  });
+});

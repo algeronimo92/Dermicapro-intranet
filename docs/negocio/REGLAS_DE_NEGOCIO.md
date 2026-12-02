@@ -200,39 +200,52 @@ if (existingPatient) {
 
 ## 3. Gestión de Servicios (Services)
 
-### 3.1 Creación de Servicios
+### 3.1 Servicio y paquetes: quién guarda qué
 
-**Fuente:** `backend/src/controllers/services.controller.ts` líneas 50-81
+> Reescrito el 2 de diciembre de 2026. Antes el servicio tenía una «comisión
+> por defecto» que sus paquetes heredaban, y el precio por sesión se escribía
+> en cada paquete.
 
-**Reglas:**
-- Campos requeridos: `name`, `basePrice`
-- El `basePrice` debe ser mayor o igual a 0
-- `defaultSessions` debe ser al menos 1 (por defecto es 1)
-- Por defecto `isActive` es `true`
-- Campos opcionales: `description`, `isActive`
+**Fuente:** `backend/src/controllers/services.controller.ts`,
+`backend/src/controllers/servicePackages.controller.ts`,
+`backend/src/services/servicePackagePricing.ts` y `parsePackageCommission` en
+`backend/src/services/commission.service.ts`.
 
-**Validaciones:**
-```typescript
-if (!name || !basePrice) {
-  return res.status(400).json({ message: 'Nombre y precio son requeridos' });
-}
+| Dato | De quién es | Regla |
+|---|---|---|
+| Nombre, descripción, activo | Servicio | `name` obligatorio |
+| **Precio por sesión sin descuento** (sesión suelta) | **Servicio** | Obligatorio al crear, ≥ 0. Uno solo para todos sus paquetes |
+| Sesiones y **precio de venta** | Paquete | `sessions` ≥ 1, `price` ≥ 0 |
+| **Comisión** | **Paquete** | Obligatoria y completa: porcentaje (0–100 %) o monto fijo (≥ 0). 0 = no paga comisión |
 
-if (basePrice < 0) {
-  return res.status(400).json({ message: 'El precio debe ser mayor o igual a 0' });
-}
+- **Un paquete no puede costar más que sus sesiones sueltas**:
+  `precio ≤ sesiones × precio por sesión del servicio`. Vale para todos, también
+  para el de 1 sesión, que puede costar menos que la sesión suelta (una
+  promoción) pero no más. El motivo: con el precio por sesión se valoran las
+  sesiones hechas cuando un tratamiento se deja a medias (§ «Concluir el
+  tratamiento»); si el paquete costara más, un tratamiento completo dejaría
+  dinero «por devolver».
+- **La comisión no se hereda.** No es lo mismo vender 1 sesión que un paquete de
+  3, así que cada paquete dice la suya. Un paquete sin comisión no se guarda
+  (400); para que no pague se escribe 0.
+- Un servicio sin precio por sesión (sólo puede ser uno anterior a esta regla y
+  sin paquetes) no admite paquetes hasta que se le complete.
+- Sólo el administrador crea, edita, elimina o restaura servicios y paquetes.
 
-if (defaultSessions !== undefined && defaultSessions < 1) {
-  return res.status(400).json({ message: 'El número de sesiones debe ser al menos 1' });
-}
-```
+### 3.2 Cambiar precios del catálogo
 
-### 3.2 Actualización de Servicios
-
-**Fuente:** `backend/src/controllers/services.controller.ts` líneas 83-121
-
-**Reglas:**
-- Mismas validaciones que creación
-- Se puede actualizar: `name`, `description`, `basePrice`, `defaultSessions`, `isActive`
+- **Cambiar el precio por sesión del servicio** lo cambia para todos sus
+  paquetes vigentes. Se rechaza (400, nombrando el paquete) si alguno quedaría
+  costando más que sus sesiones sueltas: primero se baja ese paquete.
+- **Cambiar el precio o las sesiones de un paquete** se revisa contra el precio
+  por sesión del servicio. Activar, desactivar o renombrar no revisa nada.
+- **Restaurar un paquete eliminado**: vuelve con el precio por sesión que el
+  servicio tiene hoy, y sólo si su precio todavía cabe.
+- **Los paquetes ya vendidos no cambian**: cada uno guarda la foto del precio por
+  sesión del día de su venta. Las comisiones ya generadas tampoco.
+- En la base, el paquete lleva una copia del precio por sesión de su servicio
+  (`service_packages.unit_price`): la mantiene el API y sobre ella un CHECK
+  repite la regla del precio.
 
 ### 3.3 Eliminación de Servicios (Soft Delete)
 
@@ -699,8 +712,10 @@ model PatientRecord {
   tres.)
 - Es de **quien vendió el paquete** (quien lo creó en el sistema), no de quien
   agendó o atendió la cita.
-- Base: el precio final del paquete ese día. Tasa: la del paquete en el
-  catálogo o, si no tiene, la del servicio.
+- Base: el precio final del paquete ese día. Comisión: la del **paquete** en el
+  catálogo (porcentaje sobre esa base, o monto fijo). Cada paquete tiene la suya
+  y no hay una comisión del servicio de la que heredar (§3.1); un paquete con
+  comisión 0 genera una comisión de S/ 0.
 - Fuente: `ensurePackageCommission` en `backend/src/services/commission.service.ts`.
   El índice único parcial `commissions_one_live_per_instance` impide que haya
   dos vivas del mismo paquete.
@@ -720,7 +735,8 @@ model PatientRecord {
 `pending` → `approved` → `paid`, más `rejected` (la rechaza administración, con
 motivo) y `cancelled`.
 
-- Aprobar, rechazar y pagar: sólo administración. Ventas ve las suyas.
+- Aprobar, rechazar y pagar: sólo administración. Ventas y el personal de
+  cabina (médico, asistente) ven las suyas.
 - Si se **deshace la atención** de la cita que generó la comisión: una
   `pending` la cancela el sistema (`system_cancel_reason = 'appointment_reverted'`)
   y vuelve a nacer en la siguiente sesión atendida; una `approved` o `paid`
@@ -733,6 +749,63 @@ motivo) y `cancelled`.
 
 - Los totales de un vendedor suman sólo comisiones `pending`, `approved` y
   `paid` (`EARNED_COMMISSION_STATUSES`). Las rechazadas y canceladas no cuentan.
+
+### 9.5 Servicio de interés y venta en cabina (2 de diciembre de 2026)
+
+El paciente separa la cita por un servicio (HIFU) y en cabina puede terminar
+haciéndose otro (un bioestimulador). Reglas del dueño:
+
+- **Servicio de interés.** La cita guarda con qué se separó
+  (`appointment_interests`: servicio, paquete, precio y quién lo vendió). No
+  cambia cuando en cabina se hace otra cosa. Sólo lo corrige **quien separó la
+  cita**, o administración mientras la cita sigue agendada. La cita y la
+  comisión muestran «vino por» y «se hizo». Las citas anteriores al 2 de
+  diciembre de 2026 quedaron con lo que tenían ese día.
+- **Venta en cabina (upselling).** Lo que agrega a la cita alguien que no la
+  separó (el personal de cabina, o administración con el paciente ya en
+  atención) queda como `sale_origin = 'upsell'`: **no genera comisión
+  automática**. La comisión de ese cambio se registra a mano (§9.6).
+- **La automática es de quien separó la cita, por el servicio de interés,
+  también si no se hizo.** Si en cabina el servicio de interés se cambió por
+  otro (su paquete ya no existe y la cita tiene una venta en cabina), al
+  atender la cita nace la comisión de ese servicio de interés para quien lo
+  vendió, con la comisión de ese paquete del catálogo sobre el precio con que
+  se separó. Si el paciente simplemente no quiso el servicio y no hubo venta en
+  cabina, no nace nada. Fuente: `ensureInterestCommissions` en
+  `backend/src/services/interestCommission.service.ts`.
+- Concluir un tratamiento antes de tiempo **no** cambia su comisión (se
+  mantiene §9.2). Si un paquete se cambia por otro antes de la primera sesión,
+  la comisión nace sobre el paquete que quedó.
+
+### 9.6 Comisión manual por cambio en cabina
+
+- La registra quien hizo el cambio (ventas, médico, asistente: para sí mismo) o
+  administración (para cualquier persona activa), en Comisiones → «Agregar
+  comisión» o desde el detalle de la cita.
+- Va siempre contra una **cita atendida** y **uno de los tratamientos** que se
+  hicieron en ella. Monto a mano (mayor que 0, nunca más que el precio del
+  tratamiento) y explicación obligatoria.
+- Nace `pending`: administración la aprueba (puede corregir el monto) o la
+  rechaza.
+- **Por tratamiento puede haber una comisión automática viva y una manual
+  viva** (son dos personas y dos ventas), nunca dos del mismo origen
+  (`commissions.origin`; índice `commissions_one_live_per_instance` sobre
+  tratamiento + origen).
+- Fuente: `backend/src/services/manualCommission.service.ts`, `POST /api/commissions`.
+
+### 9.7 Cuándo se libera una comisión
+
+- Una comisión (automática o manual) sólo se puede **aprobar** cuando el
+  paciente **vino a su cita** (atendida) y **pagó al menos una parte del
+  tratamiento**. Mientras tanto se ve como «Esperando pago» y no entra en la
+  aprobación en lote.
+- «Pagó una parte» es lo pagado neto de la orden de pago repartido entre sus
+  tratamientos en el orden en que se vendieron (el mismo reparto de «Estado de
+  pago» de la cita). Una reserva o un abono de saldo todavía no es pago del
+  tratamiento. Un tratamiento gratuito no tiene nada que pagar.
+- La del servicio de interés que no se hizo se libera cuando hay pago de lo que
+  sí se hizo en esa cita.
+- Fuente: `backend/src/services/commissionRelease.service.ts`.
 
 ---
 
@@ -1597,8 +1670,9 @@ dueña, `backend/src/services/inventory/`, `backend/src/constants/modules.ts` y
   con su paquete y, cuando decide parar, el tratamiento se **concluye** desde su
   ficha (o se **cancela**, si no se hizo ninguna sesión).
 - Las sesiones realizadas se cobran al **precio de sesión suelta** (sin el
-  descuento del paquete). Ese precio es el del catálogo el día de la venta
-  («Precio por sesión sin descuento»).
+  descuento del paquete). Ese precio es el del **servicio** en el catálogo el
+  día de la venta («Precio por sesión sin descuento», §3.1); cambiarlo después
+  no cambia los paquetes ya vendidos.
 
   ```
   valor consumido = sesiones realizadas × precio de sesión suelta

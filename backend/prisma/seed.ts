@@ -21,17 +21,14 @@ interface GroupedServicePackage {
   price: number;
   unitPrice: number;
   label: string;
-  commissionType: string | null;
+  commissionType: string;
   commissionRate: number | null;
   commissionFixedAmount: number | null;
 }
 
 interface GroupedService {
   name: string;
-  commissionType: string;
-  commissionRate: number | null;
-  commissionFixedAmount: number | null;
-  commissionNotes: string | null;
+  unitPrice: number;
   packages: GroupedServicePackage[];
 }
 
@@ -47,14 +44,6 @@ function packageLabel(name: string): string {
   return match ? `x${match[1]}` : "Individual";
 }
 
-function sameCommission(a: RawServiceTemplate, b: RawServiceTemplate): boolean {
-  return (
-    (a.commissionType ?? null) === (b.commissionType ?? null) &&
-    (a.commissionRate ?? null) === (b.commissionRate ?? null) &&
-    (a.commissionFixedAmount ?? null) === (b.commissionFixedAmount ?? null)
-  );
-}
-
 function groupServiceTemplates(raw: RawServiceTemplate[]): GroupedService[] {
   const groups = new Map<string, RawServiceTemplate[]>();
   for (const item of raw) {
@@ -64,36 +53,33 @@ function groupServiceTemplates(raw: RawServiceTemplate[]): GroupedService[] {
   }
 
   return Array.from(groups.entries()).map(([baseName, items]) => {
-    // La comisión default del Service es la de la variante de 1 sesión
-    // (o la primera del grupo si no hay variante individual).
-    const canonical = items.find((i) => i.defaultSessions === 1) ?? items[0];
-    // Precio por sesión sin descuento: el de la variante de 1 sesión; si el
-    // tratamiento no la tiene, precio/sesiones (sin descuento aparente).
+    // Precio por sesión sin descuento, uno por servicio: el de la variante de
+    // 1 sesión; si el tratamiento no la tiene (o algún paquete costaría más que
+    // sus sesiones sueltas), el mayor precio/sesiones (sin descuento aparente).
     const single = items.find((i) => i.defaultSessions === 1);
-    const unitPriceFor = (item: RawServiceTemplate) =>
-      Math.max(
-        single?.basePrice ?? 0,
-        Math.ceil((item.basePrice * 100) / item.defaultSessions) / 100
-      );
+    const unitPrice = Math.max(
+      single?.basePrice ?? 0,
+      ...items.map(
+        (item) => Math.ceil((item.basePrice * 100) / item.defaultSessions) / 100
+      )
+    );
 
     return {
       name: baseName,
-      commissionType: canonical.commissionType ?? "percentage",
-      commissionRate: canonical.commissionRate ?? null,
-      commissionFixedAmount: canonical.commissionFixedAmount ?? null,
-      commissionNotes: canonical.commissionNotes ?? null,
+      unitPrice,
       packages: items.map((item) => {
-        const inheritsDefault = sameCommission(item, canonical);
+        // La comisión es de cada paquete (ej. Hollywood Peel x1 = S/ 8 y
+        // x3 = S/ 18); 0 es «no paga comisión».
+        const fixed = item.commissionType === "fixed";
         return {
           sessions: item.defaultSessions,
           price: item.basePrice,
-          unitPrice: unitPriceFor(item),
+          // Copia del precio del servicio (la base la compara con el precio).
+          unitPrice,
           label: packageLabel(item.name),
-          // Solo se guarda override si la comisión del paquete difiere
-          // de la del servicio (ej. Hollywood Peel x1=S/8 vs x3=S/18).
-          commissionType: inheritsDefault ? null : item.commissionType ?? null,
-          commissionRate: inheritsDefault ? null : item.commissionRate ?? null,
-          commissionFixedAmount: inheritsDefault ? null : item.commissionFixedAmount ?? null,
+          commissionType: fixed ? "fixed" : "percentage",
+          commissionRate: fixed ? null : item.commissionRate ?? 0,
+          commissionFixedAmount: fixed ? item.commissionFixedAmount ?? 0 : null,
         };
       }),
     };
@@ -337,7 +323,7 @@ async function main() {
     // ─── GENERAL ───
     {
       name: "Consulta",
-      basePrice: 50.0,
+      basePrice: 30.0,
       defaultSessions: 1,
       commissionType: "fixed",
       commissionFixedAmount: 5.0,
@@ -1217,10 +1203,7 @@ async function main() {
     await prisma.service.create({
       data: {
         name: service.name,
-        commissionType: service.commissionType,
-        commissionRate: service.commissionRate,
-        commissionFixedAmount: service.commissionFixedAmount,
-        commissionNotes: service.commissionNotes,
+        unitPrice: service.unitPrice,
         packages: { create: service.packages },
       },
     });

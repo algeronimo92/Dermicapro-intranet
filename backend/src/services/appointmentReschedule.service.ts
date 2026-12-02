@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { recordReschedule } from './appointmentChanges.service';
 import { assertAppointmentAsExpected, type ExpectedAppointment } from './appointmentExpectation';
+import { addAppointmentInterests } from './appointmentInterest.service';
 import {
   assertCanSchedule,
   loadPackageSchedules,
@@ -171,6 +172,8 @@ export async function rescheduleAppointment(
       },
     });
   }
+  // La cita nueva nace con el mismo motivo: los tratamientos que se reagendan.
+  await addAppointmentInterests(tx, created.id, requests.map((request) => request.serviceInstanceId));
   await recordReschedule(tx, {
     appointmentId: created.id,
     fromDate: current.scheduledDate,

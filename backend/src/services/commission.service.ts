@@ -32,7 +32,9 @@ export interface CommissionableServiceInstance {
   servicePackageId: string;
   createdById: string;
   finalPrice: Decimal;
-  service: CommissionSettings & { name: string };
+  /** 'upsell' = venta en cabina: no genera comisión sola. */
+  saleOrigin?: string | null;
+  service: { name: string };
   servicePackage: CommissionSettings;
 }
 
@@ -48,23 +50,69 @@ export interface EffectiveCommission {
   commissionFixedAmount: number | null;
 }
 
-/**
- * Resuelve la configuración de comisión efectiva de un ServiceInstance:
- * si el ServicePackage vendido define su propio commissionType, ese bloque
- * completo prevalece sobre el del Service (nunca se mezclan campos de
- * ambos niveles, ej. type del padre + rate del hijo).
- */
-export function resolveEffectiveCommission(
-  service: CommissionSettings,
-  servicePackage: CommissionSettings
-): EffectiveCommission {
-  const settings = servicePackage.commissionType !== null ? servicePackage : service;
+/** Comisión de un paquete del catálogo, como se guarda. */
+export interface PackageCommission {
+  commissionType: 'percentage' | 'fixed';
+  commissionRate: number | null;
+  commissionFixedAmount: number | null;
+}
 
+const COMMISSION_FIELDS = ['commissionType', 'commissionRate', 'commissionFixedAmount'] as const;
+
+/** ¿La petición trae algo de la comisión del paquete? */
+export const touchesCommission = (body: Record<string, unknown>): boolean =>
+  COMMISSION_FIELDS.some((field) => body[field] !== undefined);
+
+function commissionNumber(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  const parsed = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+
+/**
+ * La comisión es de cada paquete y va completa: tipo y valor. No hay una
+ * comisión del servicio de la que heredar (no es lo mismo vender 1 sesión que
+ * un paquete de 3), así que un paquete sin comisión se dice con 0, no dejando
+ * el campo vacío.
+ */
+export function parsePackageCommission(body: Record<string, unknown>): PackageCommission {
+  const { commissionType } = body;
+  if (commissionType !== 'percentage' && commissionType !== 'fixed') {
+    throw new AppError('Indique la comisión del paquete: porcentaje o monto fijo', 400);
+  }
+
+  if (commissionType === 'percentage') {
+    const rate = commissionNumber(body.commissionRate);
+    if (rate === null) {
+      throw new AppError('Indique el porcentaje de comisión del paquete (0 si no paga comisión)', 400);
+    }
+    if (!(rate >= 0 && rate <= 1)) {
+      throw new AppError('La tasa de comisión debe estar entre 0 y 1 (0% - 100%)', 400);
+    }
+    return { commissionType, commissionRate: rate, commissionFixedAmount: null };
+  }
+
+  const fixed = commissionNumber(body.commissionFixedAmount);
+  if (fixed === null) {
+    throw new AppError('Indique el monto de comisión del paquete (0 si no paga comisión)', 400);
+  }
+  if (!(fixed >= 0)) {
+    throw new AppError('El monto fijo de comisión debe ser mayor o igual a 0', 400);
+  }
+  return { commissionType, commissionRate: null, commissionFixedAmount: Math.round(fixed * 100) / 100 };
+}
+
+/**
+ * La comisión con la que se calcula un paquete vendido: la de su paquete del
+ * catálogo. Un paquete sin tipo (sólo pudo crearlo la versión anterior, que
+ * heredaba del servicio) no paga comisión.
+ */
+export function resolveEffectiveCommission(servicePackage: CommissionSettings): EffectiveCommission {
   return {
-    commissionType: settings.commissionType ?? 'percentage',
-    commissionRate: settings.commissionRate !== null ? Number(settings.commissionRate) : null,
+    commissionType: servicePackage.commissionType ?? 'percentage',
+    commissionRate: servicePackage.commissionRate !== null ? Number(servicePackage.commissionRate) : null,
     commissionFixedAmount:
-      settings.commissionFixedAmount !== null ? Number(settings.commissionFixedAmount) : null,
+      servicePackage.commissionFixedAmount !== null ? Number(servicePackage.commissionFixedAmount) : null,
   };
 }
 
@@ -83,7 +131,9 @@ export function calculateCommissionAmount(
     };
   }
 
-  const commissionRate = commission.commissionRate ?? 0.05;
+  // Sin porcentaje no hay comisión. (Antes un porcentaje vacío pagaba 5 % sin
+  // que ninguna pantalla lo dijera; la migración lo dejó escrito en cada paquete.)
+  const commissionRate = commission.commissionRate ?? 0;
   return {
     commissionRate,
     commissionAmount: Number(baseAmount) * commissionRate,
@@ -113,7 +163,7 @@ export async function lockPackageCommissions(
 }
 
 /**
- * Una comisión por paquete vendido: nace al atender su primera sesión y es de
+ * Una comisión automática por paquete vendido: nace al atender su primera sesión y es de
  * quien vendió el paquete. Si el paquete ya tiene una comisión (del estado que
  * sea) no crea otra y devuelve null; la única excepción es la que el sistema
  * canceló porque se deshizo la atención, que sí deja nacer una nueva.
@@ -125,9 +175,15 @@ export async function ensurePackageCommission(
   serviceInstance: CommissionableServiceInstance,
   appointmentId: string,
 ): Promise<Commission | null> {
+  // La venta en cabina (upselling) no genera comisión sola: la registra una
+  // persona y la aprueba administración (manualCommission.service.ts).
+  if (serviceInstance.saleOrigin === 'upsell') return null;
+
   const existing = await tx.commission.findFirst({
     where: {
       serviceInstanceId: serviceInstance.id,
+      // Sólo las automáticas: una manual por un cambio en cabina convive con ella.
+      origin: 'automatic',
       // Con NULL, "distinto de" no se cumple en SQL: hay que pedirlo aparte.
       OR: [
         { systemCancelReason: null },
@@ -138,8 +194,19 @@ export async function ensurePackageCommission(
   });
   if (existing) return null;
 
+  // Su servicio de interés ya se comisionó cuando en cabina se cambió por otro
+  // (interestCommission.service.ts): si el paquete se retoma, no se paga otra vez.
+  const paidAsInterest = await tx.commission.findFirst({
+    where: {
+      appointmentInterest: { serviceInstanceId: serviceInstance.id },
+      status: { in: ['pending', 'approved', 'paid'] },
+    },
+    select: { id: true },
+  });
+  if (paidAsInterest) return null;
+
   const baseAmount = serviceInstance.finalPrice;
-  const effectiveCommission = resolveEffectiveCommission(serviceInstance.service, serviceInstance.servicePackage);
+  const effectiveCommission = resolveEffectiveCommission(serviceInstance.servicePackage);
   const { commissionRate, commissionAmount } = calculateCommissionAmount(baseAmount, effectiveCommission);
 
   return tx.commission.create({
@@ -173,8 +240,8 @@ export async function releasePackageCommissions(
 ): Promise<number> {
   // Bloquea las comisiones de la cita: una aprobación simultánea espera y no
   // se cuela entre la comprobación y la cancelación.
-  const rows = await tx.$queryRaw<{ id: string; status: string }[]>`
-    SELECT id, status::text AS status FROM commissions
+  const rows = await tx.$queryRaw<{ id: string; status: string; origin: string }[]>`
+    SELECT id, status::text AS status, origin FROM commissions
     WHERE appointment_id = ${appointmentId} AND status IN ('pending', 'approved', 'paid')
     ORDER BY id FOR UPDATE`;
 
@@ -184,10 +251,14 @@ export async function releasePackageCommissions(
       409,
     );
   }
-  if (rows.length === 0) return 0;
+  // Sólo las automáticas: vuelven a nacer solas al atender de nuevo. Una manual
+  // la escribió una persona y no renacería; se queda pendiente («esperando
+  // asistencia») hasta que la cita se atienda otra vez o administración la rechace.
+  const automatic = rows.filter((row) => row.origin !== 'manual');
+  if (automatic.length === 0) return 0;
 
   const { count } = await tx.commission.updateMany({
-    where: { id: { in: rows.map((row) => row.id) } },
+    where: { id: { in: automatic.map((row) => row.id) } },
     data: { status: 'cancelled', systemCancelReason: SYSTEM_CANCEL_REASON.APPOINTMENT_REVERTED },
   });
   return count;

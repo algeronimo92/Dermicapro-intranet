@@ -1,25 +1,77 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { Check, X, Banknote, Plus, Clock } from 'lucide-react';
 import { Role } from '../types';
 import { DatePicker } from '../components/DatePicker';
-import commissionsService, { Commission, CommissionsFilters } from '../services/commissions.service';
-import { usersService } from '../services/users.service';
+import commissionsService, {
+  Commission,
+  CommissionOrigin,
+  CommissionsFilters,
+  CommissionsResponse,
+} from '../services/commissions.service';
+import { usersService, StaffUser } from '../services/users.service';
 import '../styles/commissions-page.css';
+import '../styles/manual-commission.css';
 import { TableSkeleton } from '../components/ui/Skeleton';
 import { Pagination } from '../components/Pagination';
 import { Select } from '../components/Select';
 import { IconButton } from '../components/ui/IconButton';
-import { Check, X, Banknote } from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { Button } from '../components/Button';
+import { AddCommissionModal } from '../components/commissions/AddCommissionModal';
+import { VisitSummaryLine } from '../components/commissions/VisitSummaryLine';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { apiErrorMessage } from '../utils/apiError';
+import { cameForDone, doneTreatments, summarizeVisit } from '../utils/appointmentInterest';
+import {
+  approveBlockedReason,
+  canSelect,
+  COMMISSION_KIND_HINT,
+  COMMISSION_KIND_LABEL,
+  commissionKind,
+  commissionStatusLabel,
+  parseCommissionAmount,
+  waitingLabel,
+} from '../utils/commissionRules';
+import { formatDate, parseLocalDate } from '../utils/dateUtils';
+import { formatSoles } from '../utils/money';
+
+const STATUS_BADGE: Record<string, string> = {
+  pending: 'badge-warning',
+  approved: 'badge-info',
+  paid: 'badge-success',
+  cancelled: 'badge-error',
+  rejected: 'badge-error',
+};
+
+const shortDate = (iso: string): string => formatDate(iso, { year: 'numeric', month: 'short', day: 'numeric' });
+
+const personName = (person?: { firstName: string; lastName: string } | null): string =>
+  person ? `${person.firstName} ${person.lastName}` : '—';
+
+/** «Vino por / se hizo» de la cita de una comisión. */
+const visitOf = (commission: Commission) => cameForDone(summarizeVisit(
+  commission.appointment?.interests,
+  doneTreatments(commission.appointment?.appointmentServices),
+));
+
+/** De dónde sale el monto: la tasa sobre el precio, o el precio del tratamiento en una manual. */
+const amountBasis = (commission: Commission): string => {
+  const base = formatSoles(commission.baseAmount);
+  if (commissionKind(commission) === 'manual') return `Precio del tratamiento: ${base}`;
+  const rate = Number(commission.commissionRate);
+  return rate > 0 ? `${(rate * 100).toFixed(1)}% de ${base}` : `Monto fijo · precio ${base}`;
+};
 
 const CommissionsPage = () => {
   const toast = useToast();
+  const { user } = useAuth();
+  const roleName = typeof user?.role === 'string' ? user.role : user?.role?.name;
+  const isAdmin = roleName === Role.admin;
+  const ids = useId();
+
   const [commissions, setCommissions] = useState<Commission[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [selectedCommissions, setSelectedCommissions] = useState<Set<string>>(new Set());
 
   // Paginación
@@ -30,15 +82,17 @@ const CommissionsPage = () => {
 
   // Filtros
   const [statusFilter, setStatusFilter] = useState<string>('');
+  const [originFilter, setOriginFilter] = useState<'' | CommissionOrigin>('');
   const [salesPersonFilter, setSalesPersonFilter] = useState<string>('');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
 
   // Datos auxiliares
-  const [salesPersons, setSalesPersons] = useState<any[]>([]);
-  const [summary, setSummary] = useState<any>(null);
+  const [staff, setStaff] = useState<StaffUser[]>([]);
+  const [summary, setSummary] = useState<CommissionsResponse['summary'] | null>(null);
 
-  // Modal states
+  // Modales
+  const [showAddModal, setShowAddModal] = useState(false);
   const [showApproveModal, setShowApproveModal] = useState(false);
   /** Comisión a pagar, o 'batch' para las seleccionadas. */
   const [payTarget, setPayTarget] = useState<Commission | 'batch' | null>(null);
@@ -48,57 +102,76 @@ const CommissionsPage = () => {
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [selectedCommission, setSelectedCommission] = useState<Commission | null>(null);
   const [actionNotes, setActionNotes] = useState('');
+  /** Monto con el que se aprueba una comisión manual (administración puede corregirlo). */
+  const [approveAmount, setApproveAmount] = useState('');
+  const [approveAmountError, setApproveAmountError] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [paymentReference, setPaymentReference] = useState('');
 
   useEffect(() => {
-    loadSalesPersons();
-  }, []);
+    // Sólo administración filtra por persona: el resto ve sus propias comisiones.
+    if (!isAdmin) return;
+    usersService.getStaff().then(setStaff).catch(() => setStaff([]));
+  }, [isAdmin]);
+
+  // Lo que se pide al servidor. Cambia con la página, los filtros o al pulsar una acción (`reloadKey`).
+  const [reloadKey, setReloadKey] = useState(0);
+  const request = useMemo(() => {
+    const filters: CommissionsFilters = { page, limit };
+    if (statusFilter) filters.status = statusFilter;
+    if (originFilter) filters.origin = originFilter;
+    if (isAdmin && salesPersonFilter) filters.salesPersonId = salesPersonFilter;
+    if (startDate) filters.startDate = startDate;
+    if (endDate) filters.endDate = endDate;
+    return { filters, reloadKey };
+  }, [page, limit, statusFilter, originFilter, isAdmin, salesPersonFilter, startDate, endDate, reloadKey]);
+  /** La última petición que terminó, y con qué error. */
+  const [settled, setSettled] = useState<{ request: typeof request; error: string | null } | null>(null);
+  const loading = settled?.request !== request;
+  const error = settled?.request === request ? settled.error : null;
+  const loadedOnce = settled !== null;
+  const loadCommissions = () => setReloadKey(key => key + 1);
 
   useEffect(() => {
-    loadCommissions();
-  }, [page, limit, statusFilter, salesPersonFilter, startDate, endDate]);
+    let active = true;
+    commissionsService.getAllCommissions(request.filters)
+      .then((response) => {
+        if (!active) return;
+        setCommissions(response.data || []);
+        setTotalPages(response.pagination?.totalPages || 1);
+        setTotal(response.pagination?.total || 0);
+        setSummary(response.summary || null);
+        setSettled({ request, error: null });
+      })
+      .catch((err) => {
+        if (!active) return;
+        setCommissions([]);
+        setTotalPages(1);
+        setTotal(0);
+        setSummary(null);
+        setSettled({
+          request,
+          error: apiErrorMessage(err, 'No se pudieron cargar las comisiones. Revise su conexión y vuelva a intentarlo.'),
+        });
+      });
+    return () => { active = false; };
+  }, [request]);
 
-  const loadSalesPersons = async () => {
-    try {
-      const users = await usersService.getAllUsers({ roleName: Role.sales });
-      setSalesPersons(users);
-    } catch (err) {
-      console.error('Error loading sales persons:', err);
-    }
+  const hasFilters = !!(statusFilter || originFilter || salesPersonFilter || startDate || endDate);
+  const clearFilters = () => {
+    setStatusFilter('');
+    setOriginFilter('');
+    setSalesPersonFilter('');
+    setStartDate('');
+    setEndDate('');
+    setPage(1);
   };
 
-  const loadCommissions = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-
-      const filters: CommissionsFilters = {
-        page,
-        limit,
-      };
-
-      if (statusFilter) filters.status = statusFilter;
-      if (salesPersonFilter) filters.salesPersonId = salesPersonFilter;
-      if (startDate) filters.startDate = startDate;
-      if (endDate) filters.endDate = endDate;
-
-      const response = await commissionsService.getAllCommissions(filters);
-      setCommissions(response.data || []);
-      setTotalPages(response.pagination?.totalPages || 1);
-      setTotal(response.pagination?.total || 0);
-      setSummary(response.summary || null);
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Error al cargar comisiones');
-      setCommissions([]);
-      setTotalPages(1);
-      setTotal(0);
-      setSummary(null);
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Sólo se marcan las que tienen una acción en lote: pendientes ya liberadas
+  // (aprobar) y aprobadas (pagar). Una que espera pago o asistencia no se marca.
+  const selectable = commissions.filter(canSelect);
+  const allSelected = selectable.length > 0 && selectable.every(c => selectedCommissions.has(c.id));
 
   const handleSelectCommission = (id: string) => {
     const newSelected = new Set(selectedCommissions);
@@ -111,27 +184,35 @@ const CommissionsPage = () => {
   };
 
   const handleSelectAll = () => {
-    if (!commissions || commissions.length === 0) return;
-    if (selectedCommissions.size === commissions.length) {
-      setSelectedCommissions(new Set());
-    } else {
-      setSelectedCommissions(new Set(commissions.map(c => c.id)));
-    }
+    if (selectable.length === 0) return;
+    setSelectedCommissions(allSelected ? new Set() : new Set(selectable.map(c => c.id)));
   };
 
   const handleApprove = (commission: Commission) => {
     setSelectedCommission(commission);
     setActionNotes('');
+    setApproveAmount(Number(commission.commissionAmount).toFixed(2));
+    setApproveAmountError(null);
     setModalError(null);
     setShowApproveModal(true);
   };
 
   const confirmApprove = async () => {
     if (!selectedCommission) return;
+    let correctedAmount: number | undefined;
+    if (commissionKind(selectedCommission) === 'manual') {
+      const parsed = parseCommissionAmount(approveAmount, Number(selectedCommission.baseAmount));
+      if (!parsed.ok) {
+        setApproveAmountError(parsed.error);
+        document.getElementById(`${ids}-approve-amount`)?.focus();
+        return;
+      }
+      correctedAmount = parsed.value;
+    }
     setSaving(true);
     setModalError(null);
     try {
-      await commissionsService.approveCommission(selectedCommission.id, actionNotes);
+      await commissionsService.approveCommission(selectedCommission.id, actionNotes || undefined, correctedAmount);
       setShowApproveModal(false);
       toast.success('Comisión aprobada');
       loadCommissions();
@@ -230,73 +311,138 @@ const CommissionsPage = () => {
     .filter(c => selectedCommissions.has(c.id))
     .reduce((sum, c) => sum + Number(c.commissionAmount || 0), 0);
 
-  const getStatusBadgeClass = (status: string) => {
-    switch (status) {
-      case 'pending':
-        return 'badge-warning';
-      case 'approved':
-        return 'badge-info';
-      case 'paid':
-        return 'badge-success';
-      case 'cancelled':
-      case 'rejected':
-        return 'badge-danger';
-      default:
-        return 'badge-secondary';
-    }
+  // ── Piezas que comparten la tabla (escritorio) y las tarjetas (celular) ──
+
+  const renderCheckbox = (commission: Commission) => {
+    const enabled = canSelect(commission);
+    const reason = approveBlockedReason(commission) ?? 'Esta comisión ya no tiene acciones en lote';
+    return (
+      <input
+        type="checkbox"
+        className="commission-check"
+        checked={selectedCommissions.has(commission.id)}
+        disabled={!enabled}
+        title={enabled ? undefined : reason}
+        aria-label={`Seleccionar la comisión de ${personName(commission.salesPerson)}${enabled ? '' : ` (${reason})`}`}
+        onChange={() => handleSelectCommission(commission.id)}
+      />
+    );
   };
 
-  const getStatusText = (status: string) => {
-    switch (status) {
-      case 'pending':
-        return 'Pendiente';
-      case 'approved':
-        return 'Aprobada';
-      case 'paid':
-        return 'Pagada';
-      case 'cancelled':
-        return 'Cancelada';
-      case 'rejected':
-        return 'Rechazada';
-      default:
-        return status;
-    }
+  const renderKind = (commission: Commission) => {
+    const kind = commissionKind(commission);
+    return (
+      <span className="commission-kind">
+        <span className="commission-kind__service">{commission.service?.name || 'Sin servicio'}</span>
+        <span className={`commission-kind__badge commission-kind__badge--${kind}`} title={COMMISSION_KIND_HINT[kind]}>
+          {COMMISSION_KIND_LABEL[kind]}
+        </span>
+        {kind === 'manual' && commission.createdBy && commission.createdBy.id !== commission.salesPersonId && (
+          <span className="commission-kind__meta">Registró: {personName(commission.createdBy)}</span>
+        )}
+        {kind === 'manual' && commission.notes && (
+          <span className="commission-kind__meta commission-kind__note" title={commission.notes}>«{commission.notes}»</span>
+        )}
+      </span>
+    );
   };
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('es-PE', {
-      style: 'currency',
-      currency: 'PEN',
-    }).format(amount);
+  const renderStatus = (commission: Commission) => {
+    const waiting = waitingLabel(commission);
+    return (
+      <span className="commission-status">
+        <span className={`badge ${STATUS_BADGE[commission.status] ?? 'badge-info'}`}>
+          {commissionStatusLabel(commission.status)}
+        </span>
+        {waiting && (
+          <span className="commission-waiting" title={approveBlockedReason(commission) ?? undefined}>
+            <Clock size={12} aria-hidden="true" />
+            {waiting}
+          </span>
+        )}
+        {commission.status === 'paid' && commission.paidAt && (
+          <span className="commission-kind__meta">Pagada el {shortDate(commission.paidAt)}</span>
+        )}
+        {commission.status === 'rejected' && commission.rejectionReason && (
+          <span className="commission-kind__meta commission-kind__note" title={commission.rejectionReason}>
+            Motivo: {commission.rejectionReason}
+          </span>
+        )}
+      </span>
+    );
   };
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('es-PE', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    });
+  const renderActions = (commission: Commission) => {
+    const blocked = approveBlockedReason(commission);
+    return (
+      <span className="icon-btn-group">
+        {commission.status === 'pending' && (
+          <>
+            <IconButton
+              tone="success"
+              icon={<Check size={16} strokeWidth={2.5} />}
+              label="Aprobar comisión"
+              onClick={() => handleApprove(commission)}
+              disabled={blocked !== null}
+              disabledReason={blocked ?? undefined}
+            />
+            <IconButton
+              tone="danger"
+              icon={<X size={16} strokeWidth={2.5} />}
+              label="Rechazar comisión"
+              onClick={() => handleReject(commission)}
+            />
+          </>
+        )}
+        {commission.status === 'approved' && (
+          <IconButton
+            tone="primary"
+            icon={<Banknote size={16} strokeWidth={2} />}
+            label="Marcar como pagada"
+            onClick={() => openPayModal(commission)}
+          />
+        )}
+      </span>
+    );
   };
 
-  if (loading && commissions.length === 0) return <TableSkeleton rows={8} columns={7} />;
+  const emptyMessage = hasFilters
+    ? 'Ninguna comisión coincide con estos filtros. Cambie los filtros o límpielos para ver todas.'
+    : isAdmin
+      ? 'Todavía no hay comisiones. Las automáticas nacen al atender la primera sesión de un tratamiento; las de cabina se registran con «Agregar comisión».'
+      : 'Todavía no tiene comisiones. Las automáticas aparecen cuando se atiende una cita que usted separó; las de una venta en cabina se registran con «Agregar comisión».';
+
+  if (!loadedOnce) return <TableSkeleton rows={8} columns={7} />;
+
+  const columnCount = isAdmin ? 8 : 5;
+  const approving = selectedCommission;
+  const approvingManual = !!approving && commissionKind(approving) === 'manual';
+  const approvingBlocked = approving ? approveBlockedReason(approving) : null;
 
   return (
     <div className="commissions-page">
       <div className="page-header">
         <div>
-          <h1>Gestión de Comisiones</h1>
-          <p className="subtitle">Administra las comisiones de los vendedores</p>
+          <h1>{isAdmin ? 'Gestión de Comisiones' : 'Mis comisiones'}</h1>
+          <p className="subtitle">
+            {isAdmin
+              ? 'Apruebe y pague las comisiones del personal. Una comisión se puede aprobar cuando el paciente vino a su cita y pagó al menos una parte del tratamiento.'
+              : 'Sus comisiones y en qué estado están. Se liberan cuando el paciente vino a su cita y pagó al menos una parte del tratamiento.'}
+          </p>
         </div>
+        <Button variant="primary" onClick={() => setShowAddModal(true)}>
+          <Plus size={16} aria-hidden="true" /> Agregar comisión
+        </Button>
       </div>
 
       {/* Summary Cards */}
       {summary && summary.totals && summary.totals.length > 0 && (
         <div className="summary-cards">
-          {summary.totals.map((item: any) => (
+          {summary.totals.map((item) => (
             <div key={item.status} className={`summary-card summary-card--${item.status}`}>
-              <div className="summary-label">{getStatusText(item.status)}</div>
-              <div className="summary-value">{formatCurrency(item.amount)}</div>
-              <div className="summary-count">{item.count} comisiones</div>
+              <div className="summary-label">{commissionStatusLabel(item.status)}</div>
+              <div className="summary-value">{formatSoles(item.amount)}</div>
+              <div className="summary-count">{item.count === 1 ? '1 comisión' : `${item.count} comisiones`}</div>
             </div>
           ))}
         </div>
@@ -324,23 +470,39 @@ const CommissionsPage = () => {
           </div>
 
           <div className="filter-group">
-            <label className="field-label">Vendedor</label>
+            <label className="field-label">Tipo</label>
             <Select
-              aria-label="Filtrar por vendedor"
-              value={salesPersonFilter}
-              onChange={(e) => { setSalesPersonFilter(e.target.value); setPage(1); }}
+              aria-label="Filtrar por tipo de comisión"
+              value={originFilter}
+              onChange={(e) => { setOriginFilter(e.target.value as '' | CommissionOrigin); setPage(1); }}
               options={[
-                { value: '', label: 'Todos' },
-                ...(salesPersons ?? []).map((person) => ({ value: person.id, label: `${person.firstName} ${person.lastName}` })),
+                { value: '', label: 'Todas' },
+                { value: 'automatic', label: 'Automáticas' },
+                { value: 'manual', label: 'Cabina (manuales)' },
               ]}
             />
           </div>
+
+          {isAdmin && (
+            <div className="filter-group">
+              <label className="field-label">Persona</label>
+              <Select
+                aria-label="Filtrar por persona"
+                value={salesPersonFilter}
+                onChange={(e) => { setSalesPersonFilter(e.target.value); setPage(1); }}
+                options={[
+                  { value: '', label: 'Todas' },
+                  ...staff.map((person) => ({ value: person.id, label: `${person.firstName} ${person.lastName}` })),
+                ]}
+              />
+            </div>
+          )}
 
           <div className="filter-group">
             <label className="field-label">Desde</label>
             <DatePicker
               value={startDate}
-              onChange={setStartDate}
+              onChange={(value) => { setStartDate(value); setPage(1); }}
               maxDate={new Date()}
               placeholder="Fecha inicio"
             />
@@ -350,23 +512,14 @@ const CommissionsPage = () => {
             <label className="field-label">Hasta</label>
             <DatePicker
               value={endDate}
-              onChange={setEndDate}
+              onChange={(value) => { setEndDate(value); setPage(1); }}
               maxDate={new Date()}
-              minDate={startDate ? new Date(startDate + 'T12:00:00') : undefined}
+              minDate={startDate ? parseLocalDate(startDate) : undefined}
               placeholder="Fecha fin"
             />
           </div>
 
-          <button
-            className="btn btn-secondary"
-            style={{ alignSelf: 'flex-end' }}
-            onClick={() => {
-              setStatusFilter('');
-              setSalesPersonFilter('');
-              setStartDate('');
-              setEndDate('');
-            }}
-          >
+          <button type="button" className="btn btn-secondary commissions-clear" onClick={clearFilters}>
             Limpiar filtros
           </button>
 
@@ -374,7 +527,7 @@ const CommissionsPage = () => {
       </div>
 
       {/* Batch Actions */}
-      {selectedCommissions.size > 0 && (
+      {isAdmin && selectedCommissions.size > 0 && (
         <div className="batch-actions">
           <span>{selectedCommissions.size} seleccionadas</span>
           <button className="btn btn-primary btn-sm" onClick={handleBatchApprove}>
@@ -389,110 +542,95 @@ const CommissionsPage = () => {
         </div>
       )}
 
-      {error && <div className="alert alert-error">{error}</div>}
+      {error && <div className="alert alert-error" role="alert">{error}</div>}
 
-      {/* Commissions Table */}
-      <div className="table-container">
+      {/* Escritorio: tabla */}
+      <div className="table-container commissions-desktop" aria-busy={loading}>
         <table className="commissions-table">
           <thead>
             <tr>
-              <th>
-                <input
-                  type="checkbox"
-                  checked={selectedCommissions.size === commissions.length && commissions.length > 0}
-                  onChange={handleSelectAll}
-                />
-              </th>
-              <th>Vendedor</th>
-              <th>Servicio</th>
+              {isAdmin && (
+                <th>
+                  <input
+                    type="checkbox"
+                    className="commission-check"
+                    checked={allSelected}
+                    disabled={selectable.length === 0}
+                    aria-label="Seleccionar todas las que se pueden aprobar o pagar"
+                    onChange={handleSelectAll}
+                  />
+                </th>
+              )}
+              {isAdmin && <th>Persona</th>}
+              <th>Comisión por</th>
               <th>Paciente</th>
-              <th>Fecha Cita</th>
-              <th>Estado Cita</th>
-              <th>Base</th>
-              <th>Tasa</th>
-              <th>Comisión</th>
+              <th>Cita</th>
+              <th className="num">Comisión</th>
               <th>Estado</th>
-              <th>Acciones</th>
+              {isAdmin && <th>Acciones</th>}
             </tr>
           </thead>
           <tbody>
-            {commissions && commissions.length > 0 ? commissions.map((commission) => (
+            {commissions.length > 0 ? commissions.map((commission) => (
               <tr key={commission.id}>
+                {isAdmin && <td>{renderCheckbox(commission)}</td>}
+                {isAdmin && <td>{personName(commission.salesPerson)}</td>}
+                <td>{renderKind(commission)}</td>
                 <td>
-                  <input
-                    type="checkbox"
-                    checked={selectedCommissions.has(commission.id)}
-                    onChange={() => handleSelectCommission(commission.id)}
-                  />
-                </td>
-                <td>
-                  {commission.salesPerson?.firstName} {commission.salesPerson?.lastName}
-                </td>
-                <td>{commission.service?.name || '-'}</td>
-                <td>
-                  {commission.appointment?.patient.firstName}{' '}
-                  {commission.appointment?.patient.lastName}
-                </td>
-                <td>{formatDate(commission.appointment?.scheduledDate || commission.createdAt)}</td>
-                <td>
-                  <span className={`badge ${commission.appointment?.status === 'attended' ? 'badge-success' : 'badge-warning'}`}>
-                    {commission.appointment?.status === 'attended' ? 'Atendida' : commission.appointment?.status || 'N/A'}
+                  {personName(commission.appointment?.patient)}
+                  <span className="commission-kind__meta commission-date">
+                    {shortDate(commission.appointment?.scheduledDate || commission.createdAt)}
                   </span>
                 </td>
-                <td>{formatCurrency(commission.baseAmount)}</td>
-                <td>{(commission.commissionRate * 100).toFixed(1)}%</td>
-                <td className="amount">{formatCurrency(commission.commissionAmount)}</td>
-                <td>
-                  <span className={`badge ${getStatusBadgeClass(commission.status)}`}>
-                    {getStatusText(commission.status)}
-                  </span>
+                <td><VisitSummaryLine visit={visitOf(commission)} /></td>
+                <td className="num">
+                  <span className="commission-amount">{formatSoles(commission.commissionAmount)}</span>
+                  <span className="commission-kind__meta">{amountBasis(commission)}</span>
                 </td>
-                <td className="actions">
-                  <span className="icon-btn-group">
-                    {commission.status === 'pending' && (
-                      <>
-                        <IconButton
-                          tone="success"
-                          icon={<Check size={16} strokeWidth={2.5} />}
-                          label="Aprobar comisión"
-                          onClick={() => handleApprove(commission)}
-                          disabled={commission.appointment?.status !== 'attended'}
-                          disabledReason="Se puede aprobar cuando la cita esté atendida"
-                        />
-                        <IconButton
-                          tone="danger"
-                          icon={<X size={16} strokeWidth={2.5} />}
-                          label="Rechazar comisión"
-                          onClick={() => handleReject(commission)}
-                        />
-                      </>
-                    )}
-                    {commission.status === 'approved' && (
-                      <IconButton
-                        tone="primary"
-                        icon={<Banknote size={16} strokeWidth={2} />}
-                        label="Marcar como pagada"
-                        onClick={() => openPayModal(commission)}
-                      />
-                    )}
-                  </span>
-                  {commission.status === 'paid' && commission.paidAt && (
-                    <small className="text-muted">
-                      Pagada: {formatDate(commission.paidAt)}
-                    </small>
-                  )}
-                </td>
+                <td>{renderStatus(commission)}</td>
+                {isAdmin && <td className="actions">{renderActions(commission)}</td>}
               </tr>
             )) : (
               <tr>
-                <td colSpan={11} style={{ textAlign: 'center', padding: '2rem' }}>
-                  {loading ? 'Cargando...' : 'No hay comisiones para mostrar'}
+                <td colSpan={columnCount} className="commissions-empty">
+                  {loading ? 'Cargando comisiones…' : error ? 'No se pudieron cargar las comisiones.' : emptyMessage}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+
+      {/* Celular: una tarjeta por comisión */}
+      <ul className="commission-cards" aria-busy={loading}>
+        {commissions.length > 0 ? commissions.map((commission) => (
+          <li key={commission.id} className="commission-card">
+            <div className="commission-card__top">
+              {isAdmin && renderCheckbox(commission)}
+              <div className="commission-card__who">
+                {isAdmin && <span className="commission-card__person">{personName(commission.salesPerson)}</span>}
+                <span className="commission-card__patient">
+                  Paciente: {personName(commission.appointment?.patient)} · {shortDate(commission.appointment?.scheduledDate || commission.createdAt)}
+                </span>
+              </div>
+              <span className="commission-card__amount">
+                <span className="commission-amount">{formatSoles(commission.commissionAmount)}</span>
+              </span>
+            </div>
+            {renderKind(commission)}
+            <VisitSummaryLine visit={visitOf(commission)} />
+            <span className="commission-kind__meta">{amountBasis(commission)}</span>
+            <div className="commission-card__bottom">
+              {renderStatus(commission)}
+              {isAdmin && renderActions(commission)}
+            </div>
+          </li>
+        )) : (
+          <li className="commissions-empty">
+            {loading ? 'Cargando comisiones…' : error ? 'No se pudieron cargar las comisiones.' : emptyMessage}
+          </li>
+        )}
+      </ul>
 
       <Pagination
         currentPage={page}
@@ -504,29 +642,82 @@ const CommissionsPage = () => {
         itemLabel="comisiones"
       />
 
+      {/* Agregar una comisión de cabina */}
+      {showAddModal && (
+        <AddCommissionModal
+          onClose={() => setShowAddModal(false)}
+          onCreated={() => {
+            setShowAddModal(false);
+            toast.success('Comisión registrada. Queda pendiente hasta que administración la apruebe.');
+            loadCommissions();
+          }}
+        />
+      )}
+
       {/* Aprobar */}
       <Modal
-        isOpen={showApproveModal && !!selectedCommission}
+        isOpen={showApproveModal && !!approving}
         onClose={() => !saving && setShowApproveModal(false)}
         title="Aprobar comisión"
         size="small"
       >
-        {selectedCommission && (
+        {approving && (
           <div className="commission-modal">
             <dl className="commission-modal__facts">
-              <dt>Vendedor</dt>
-              <dd>{selectedCommission.salesPerson?.firstName} {selectedCommission.salesPerson?.lastName}</dd>
-              <dt>Monto</dt>
-              <dd>{formatCurrency(selectedCommission.commissionAmount)}</dd>
+              <dt>Persona</dt>
+              <dd>{personName(approving.salesPerson)}</dd>
+              <dt>Tipo</dt>
+              <dd>{COMMISSION_KIND_LABEL[commissionKind(approving)]}</dd>
+              <dt>Cita</dt>
+              <dd><VisitSummaryLine visit={visitOf(approving)} /></dd>
+              {!approvingManual && (
+                <>
+                  <dt>Monto</dt>
+                  <dd>{formatSoles(approving.commissionAmount)}</dd>
+                </>
+              )}
+              {approvingManual && approving.createdBy && (
+                <>
+                  <dt>Registró</dt>
+                  <dd>{personName(approving.createdBy)}</dd>
+                </>
+              )}
             </dl>
-            {selectedCommission.appointment?.status !== 'attended' && (
-              <div className="alert alert-warning" role="alert">
-                La cita de esta comisión todavía no está atendida. Se podrá aprobar cuando el paciente asista.
+            {approvingManual && approving.notes && (
+              <p className="commission-modal__note">
+                <span className="commission-kind__meta">Qué se hizo en cabina</span>
+                {approving.notes}
+              </p>
+            )}
+            {approvingBlocked && (
+              <div className="alert alert-warning" role="alert">{approvingBlocked}.</div>
+            )}
+            {approvingManual && (
+              <div className="form-group">
+                <label htmlFor={`${ids}-approve-amount`}>Monto a aprobar (S/)</label>
+                <input
+                  id={`${ids}-approve-amount`}
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  value={approveAmount}
+                  onChange={(e) => { setApproveAmount(e.target.value); setApproveAmountError(null); }}
+                  aria-invalid={!!approveAmountError}
+                  aria-describedby={`${ids}-approve-amount-hint`}
+                />
+                {approveAmountError && <span className="error-message" role="alert">{approveAmountError}</span>}
+                <span className="commission-kind__meta" id={`${ids}-approve-amount-hint`}>
+                  Lo escribió quien registró la comisión. Puede corregirlo: hasta {formatSoles(approving.baseAmount)},
+                  el precio del tratamiento.
+                </span>
               </div>
             )}
             <div className="form-group">
               <label htmlFor="commission-approve-notes">Notas (opcional)</label>
               <textarea id="commission-approve-notes" value={actionNotes} onChange={(e) => setActionNotes(e.target.value)} rows={3} />
+              {approvingManual && (
+                <span className="commission-kind__meta">Si escribe una nota, reemplaza la explicación de quien la registró.</span>
+              )}
             </div>
             {modalError && <div className="alert alert-error" role="alert">{modalError}</div>}
             <div className="modal-actions">
@@ -535,7 +726,7 @@ const CommissionsPage = () => {
                 variant="primary"
                 onClick={confirmApprove}
                 isLoading={saving}
-                disabled={saving || selectedCommission.appointment?.status !== 'attended'}
+                disabled={saving || approvingBlocked !== null}
               >
                 Aprobar comisión
               </Button>
@@ -550,7 +741,7 @@ const CommissionsPage = () => {
         title="Aprobar comisiones"
         variant="primary"
         message={`¿Aprobar las ${selectedCommissions.size} comisiones seleccionadas?`}
-        details={<>Total: <strong>{formatCurrency(selectedTotal)}</strong>. Las que no estén pendientes o cuya cita no esté atendida no se aprueban.</>}
+        details={<>Total: <strong>{formatSoles(selectedTotal)}</strong>. Sólo se aprueban las pendientes; las que ya estaban aprobadas quedan igual. Las de cabina se aprueban con el monto que tienen: para corregirlo, apruébelas una por una.</>}
         confirmLabel="Aprobar"
         loading={saving}
         loadingLabel="Aprobando..."
@@ -574,14 +765,14 @@ const CommissionsPage = () => {
                   <dt>Comisiones</dt>
                   <dd>{selectedCommissions.size}</dd>
                   <dt>Total</dt>
-                  <dd>{formatCurrency(selectedTotal)}</dd>
+                  <dd>{formatSoles(selectedTotal)}</dd>
                 </>
               ) : (
                 <>
-                  <dt>Vendedor</dt>
-                  <dd>{payTarget.salesPerson?.firstName} {payTarget.salesPerson?.lastName}</dd>
+                  <dt>Persona</dt>
+                  <dd>{personName(payTarget.salesPerson)}</dd>
                   <dt>Monto</dt>
-                  <dd>{formatCurrency(payTarget.commissionAmount)}</dd>
+                  <dd>{formatSoles(payTarget.commissionAmount)}</dd>
                 </>
               )}
             </dl>
@@ -633,10 +824,10 @@ const CommissionsPage = () => {
         {selectedCommission && (
           <div className="commission-modal">
             <dl className="commission-modal__facts">
-              <dt>Vendedor</dt>
-              <dd>{selectedCommission.salesPerson?.firstName} {selectedCommission.salesPerson?.lastName}</dd>
+              <dt>Persona</dt>
+              <dd>{personName(selectedCommission.salesPerson)}</dd>
               <dt>Monto</dt>
-              <dd>{formatCurrency(selectedCommission.commissionAmount)}</dd>
+              <dd>{formatSoles(selectedCommission.commissionAmount)}</dd>
             </dl>
             <div className="form-group">
               <label htmlFor="commission-reject-reason">Motivo del rechazo</label>

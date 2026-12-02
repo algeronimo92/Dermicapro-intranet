@@ -1,6 +1,7 @@
 import express from 'express';
 import {
   getAllCommissions,
+  createCommission,
   getCommissionById,
   getCommissionsSummaryBySales,
   approveCommission,
@@ -24,7 +25,15 @@ router.use(authenticate);
  * Vendedores: solo sus comisiones
  * Admin: todas las comisiones
  */
-router.get('/', authorize(ROLES.ADMIN, ROLES.SALES), getAllCommissions);
+router.get('/', authorize(ROLES.ADMIN, ROLES.SALES, ROLES.MEDICAL_STAFF, ROLES.ASSISTANT), getAllCommissions);
+
+/**
+ * POST /api/commissions
+ * Registrar a mano la comisión de un cambio en cabina (upselling) sobre una
+ * cita atendida. Nace pendiente y la aprueba administración.
+ * Admin: para cualquier persona. El resto: la suya.
+ */
+router.post('/', authorize(ROLES.ADMIN, ROLES.SALES, ROLES.MEDICAL_STAFF, ROLES.ASSISTANT), createCommission);
 
 /**
  * GET /api/commissions/summary
@@ -57,7 +66,7 @@ router.post('/batch/pay', authorize(ROLES.ADMIN), batchMarkAsPaid);
  * Vendedores: solo su comisión
  * Admin: cualquier comisión
  */
-router.get('/:id', authorize(ROLES.ADMIN, ROLES.SALES), getCommissionById);
+router.get('/:id', authorize(ROLES.ADMIN, ROLES.SALES, ROLES.MEDICAL_STAFF, ROLES.ASSISTANT), getCommissionById);
 
 /**
  * POST /api/commissions/:id/approve
