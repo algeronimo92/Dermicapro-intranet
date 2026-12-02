@@ -5,6 +5,7 @@
  */
 describe("Cambiar paquete desde la cita", () => {
   let appointmentId: string;
+  let patientId: string;
   let targetPackageId: string;
 
   before(() => {
@@ -27,6 +28,7 @@ describe("Cambiar paquete desde la cita", () => {
           phone: "945678123",
         },
       }).then(({ body: patient }) => {
+        patientId = patient.id;
         cy.request({ method: "GET", url: "/api/services", headers }).then(
           ({ body: services }) => {
             // Un servicio con al menos dos paquetes activos: se vende uno y se cambia por otro.
@@ -88,5 +90,25 @@ describe("Cambiar paquete desde la cita", () => {
     cy.contains("Paquete cambiado", { timeout: 8000 })
       .scrollIntoView()
       .should("be.visible");
+  });
+
+  it("el cambio queda escrito en la cita y en el historial del paciente", () => {
+    // En la cita, junto al tratamiento: de qué paquete a cuál y qué pasó con el saldo.
+    cy.loginAsAdminAndVisit(`/appointments/${appointmentId}`);
+    cy.get('[data-testid="package-event"][data-kind="package_change"]', {
+      timeout: 8000,
+    })
+      .should("contain.text", "Cambio de paquete")
+      .and("contain.text", "Precio:")
+      .and("contain.text", "saldo a favor");
+
+    // Y en el historial, aunque el cambio no haya movido saldo.
+    cy.visit(`/patients/${patientId}/history`);
+    cy.get(
+      '[data-testid="history-package-event"][data-kind="package_change"]',
+      { timeout: 8000 },
+    )
+      .should("contain.text", "Cambio de paquete")
+      .and("contain.text", "No movió el saldo a favor");
   });
 });

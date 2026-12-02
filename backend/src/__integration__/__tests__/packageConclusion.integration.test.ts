@@ -9,6 +9,7 @@ import {
   previewConclusionReversal,
   revertConclusion,
 } from '../../services/packageAdjustment.service';
+import { getPackageEvents } from '../../services/packageHistory.service';
 import { getBalanceMovements } from '../../services/patientBalanceHistory.service';
 import { paymentOrderService } from '../../services/paymentOrder.service';
 import { recalculatePaymentOrder } from '../../services/paymentOrderBalance.service';
@@ -555,6 +556,35 @@ describe('reintentos y operaciones simultáneas', () => {
 });
 
 describe('deshacer una conclusión', () => {
+  dbIt('la historia del paquete cuenta la conclusión con su cuenta y, después, que se deshizo', async (db) => {
+    const sold = await sell(db);
+    await conclude(sold.packageId, { reason: 'other', note: 'Se muda a Lima' });
+
+    expect(await getPackageEvents(db, { patientId: sold.patientId })).toMatchObject([{
+      kind: 'early_conclusion',
+      serviceInstanceId: sold.packageId,
+      paymentOrderId: sold.orderId,
+      packageBefore: { sessions: 3 },
+      packageAfter: { sessions: 3 },
+      attendedSessions: 2,
+      unitPriceUsed: 180,
+      finalPriceBefore: 400,
+      finalPriceAfter: 360,
+      orderTotalBefore: 400,
+      orderTotalAfter: 360,
+      balanceDelta: 40,
+      reasonText: 'Otro: Se muda a Lima',
+      reverted: false,
+    }]);
+
+    await revert(sold.packageId);
+    // De lo más reciente a lo más antiguo: la conclusión sigue en la historia, marcada como deshecha.
+    expect(await getPackageEvents(db, { serviceInstanceId: { in: [sold.packageId] } })).toMatchObject([
+      { kind: 'conclusion_reversal', finalPriceBefore: 360, finalPriceAfter: 400, balanceDelta: -40, reasonText: 'Clic equivocado', reverted: false },
+      { kind: 'early_conclusion', balanceDelta: 40, reverted: true },
+    ]);
+  });
+
   dbIt('devuelve el precio, descuenta el saldo y deja la orden como estaba; no devuelve las sesiones', async (db) => {
     const sold = await sell(db);
     const concluded = await conclude(sold.packageId);

@@ -107,6 +107,35 @@ export interface CreditTransaction {
 }
 
 /**
+ * Lo que le pasó a un paquete vendido después de la venta (cambio de paquete,
+ * conclusión, conclusión deshecha), con el antes y el después. Los nombres y el
+ * motivo vienen resueltos del servidor.
+ */
+export interface PackageEvent {
+  id: string;
+  kind: 'package_change' | 'early_conclusion' | 'conclusion_reversal';
+  serviceInstanceId: string;
+  paymentOrderId: string | null;
+  appointmentId: string | null;
+  serviceName: string | null;
+  date: string;
+  createdBy: { id: string; firstName: string; lastName: string } | null;
+  packageBefore: { label: string | null; sessions: number };
+  packageAfter: { label: string | null; sessions: number };
+  finalPriceBefore: number;
+  finalPriceAfter: number;
+  orderTotalBefore: number | null;
+  orderTotalAfter: number | null;
+  attendedSessions: number;
+  unitPriceUsed: number | null;
+  /** Con signo: lo que sumó (o restó, al deshacer) al saldo a favor. */
+  balanceDelta: number;
+  reasonText: string | null;
+  /** La conclusión ya fue deshecha. */
+  reverted: boolean;
+}
+
+/**
  * Un movimiento del saldo a favor: un abono, una reserva, un pago hecho con
  * saldo, una devolución por tratamiento concluido... El sentido y el texto
  * vienen resueltos del servidor; la pantalla sólo los pinta.
@@ -187,6 +216,8 @@ export interface Order {
   createdBy?: Partial<User>;
   appointmentServices?: AppointmentService[];
   paymentOrder?: Partial<PaymentOrder>;
+  /** Historia del paquete (donde el servidor la envía: paciente y detalle de orden). */
+  packageEvents?: PackageEvent[];
 }
 
 export interface AppointmentService {
