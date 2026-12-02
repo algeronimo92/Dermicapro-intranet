@@ -15,6 +15,7 @@ import { useAuth } from '../contexts/AuthContext';
 import '../styles/patient-payment-orders.css';
 import { paymentMethodIcon, paymentMethodLabel } from '../utils/paymentMethods';
 import { orderFigures } from '../utils/paymentOrderBalance';
+import { PackageEventNote } from '../components/PackageEventNote';
 
 const getReceiptUrl = (url: string | null | undefined): string | null => {
   if (!url) return null;
@@ -239,14 +240,23 @@ export const PaymentOrderDetailPage: React.FC = () => {
         {paymentOrder.orders && paymentOrder.orders.length > 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
             {paymentOrder.orders.map(order => (
-              <div key={order.id} className="cinv-order" style={{ cursor: 'default' }}>
-                <div style={{ flex: 1 }}>
-                  <div className="cinv-order__name">{order.service?.name || 'Servicio'}</div>
-                  <div className="cinv-order__meta">
-                    {order.totalSessions} {order.totalSessions === 1 ? 'sesión' : 'sesiones'} · {order.attendedSessions ?? 0} {(order.attendedSessions ?? 0) === 1 ? 'realizada' : 'realizadas'}
+              <div key={order.id}>
+                <div className="cinv-order" style={{ cursor: 'default' }}>
+                  <div style={{ flex: 1 }}>
+                    <div className="cinv-order__name">{order.service?.name || 'Servicio'}</div>
+                    <div className="cinv-order__meta">
+                      {order.totalSessions} {order.totalSessions === 1 ? 'sesión' : 'sesiones'} · {order.attendedSessions ?? 0} {(order.attendedSessions ?? 0) === 1 ? 'realizada' : 'realizadas'}
+                      {order.concludedAt && ' · concluido'}
+                    </div>
                   </div>
+                  <div className="cinv-order__price">S/. {Number(order.finalPrice).toFixed(2)}</div>
                 </div>
-                <div className="cinv-order__price">S/. {Number(order.finalPrice).toFixed(2)}</div>
+                {/* Por qué vale lo que vale: cambio de paquete, conclusión, conclusión deshecha. */}
+                {(order.packageEvents?.length ?? 0) > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, margin: '6px 0 0 var(--spacing-md)' }}>
+                    {order.packageEvents!.map(event => <PackageEventNote key={event.id} event={event} />)}
+                  </div>
+                )}
               </div>
             ))}
           </div>

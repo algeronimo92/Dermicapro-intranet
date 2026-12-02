@@ -6,6 +6,7 @@ import { PaymentOrderFactory } from '../services/paymentOrder.factory';
 import { parseStartOfDay } from '../utils/dateUtils';
 import { getRefundedNetByOrder, orderBalance } from '../services/paymentOrderBalance.service';
 import { countAttendedSessions, withAttendedSessions } from '../services/appointmentSessions.service';
+import { getPackageEvents, groupByPackage } from '../services/packageHistory.service';
 
 export const getAllPaymentOrders = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -101,11 +102,16 @@ export const getPaymentOrderById = async (req: Request, res: Response): Promise<
 
     const paymentOrder = await paymentOrderService.getPaymentOrderById(id);
     const refunded = await getRefundedNetByOrder(prisma, [id]);
+    const orders = await withAttendedSessions(prisma, paymentOrder.orders ?? []);
+    // Por qué cada tratamiento vale lo que vale: cambio de paquete, conclusión, conclusión deshecha.
+    const packageEvents = groupByPackage(
+      await getPackageEvents(prisma, { serviceInstanceId: { in: orders.map((o) => o.id) } }),
+    );
 
     res.json({
       ...paymentOrder,
       // Sesiones realizadas de cada paquete, contadas de sus citas atendidas.
-      orders: await withAttendedSessions(prisma, paymentOrder.orders ?? []),
+      orders: orders.map((o) => ({ ...o, packageEvents: packageEvents.get(o.id) ?? [] })),
       ...orderBalance(paymentOrder.totalAmount, paymentOrder.payments ?? [], refunded.get(id)),
     });
   } catch (error) {

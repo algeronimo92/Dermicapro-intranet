@@ -4,6 +4,8 @@ import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import { parseStartOfDay } from '../utils/dateUtils';
 import { hashPassword } from '../utils/password';
 import { BALANCE_PAYMENTS, getBalanceMovements } from '../services/patientBalanceHistory.service';
+import { getRefundedNetByOrder, orderBalance } from '../services/paymentOrderBalance.service';
+import { getPackageEvents, groupByPackage } from '../services/packageHistory.service';
 
 export const getAllPatients = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -207,6 +209,9 @@ export const getPatientById = async (req: Request, res: Response): Promise<void>
                     amountPaid: true,
                     paymentMethod: true,
                     paymentDate: true,
+                    // Con estos dos se sabe si el pago cuenta como pagado de la orden.
+                    paymentType: true,
+                    voidedAt: true,
                   },
                 },
               },
@@ -224,7 +229,24 @@ export const getPatientById = async (req: Request, res: Response): Promise<void>
       throw new AppError('Paciente no encontrado', 404);
     }
 
-    res.json(patient);
+    // Lo pagado y lo que falta de cada orden con la cuenta única (sin pagos
+    // anulados y descontando lo que la orden ya devolvió a saldo), y la
+    // historia de cada paquete (cambio de paquete, conclusión, deshecha).
+    const paymentOrderIds = [...new Set(patient.orders.flatMap((o) => (o.paymentOrder ? [o.paymentOrder.id] : [])))];
+    const refunded = await getRefundedNetByOrder(prisma, paymentOrderIds);
+    const packageEvents = groupByPackage(await getPackageEvents(prisma, { patientId: id }));
+
+    res.json({
+      ...patient,
+      orders: patient.orders.map((order) => ({
+        ...order,
+        packageEvents: packageEvents.get(order.id) ?? [],
+        paymentOrder: order.paymentOrder && {
+          ...order.paymentOrder,
+          ...orderBalance(order.paymentOrder.totalAmount, order.paymentOrder.payments, refunded.get(order.paymentOrder.id)),
+        },
+      })),
+    });
   } catch (error) {
     logUnexpectedError(req, error);
     if (error instanceof AppError) {
@@ -503,6 +525,8 @@ export const getPatientHistory = async (req: Request, res: Response): Promise<vo
       },
       appointments,
       concludedOrders,
+      // Cambios de paquete, conclusiones y conclusiones deshechas, con su antes y después.
+      packageEvents: await getPackageEvents(prisma, { patientId: id }),
     };
 
     res.json(history);

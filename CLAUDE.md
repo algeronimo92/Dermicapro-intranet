@@ -428,6 +428,24 @@ single instance, a consolidated order, creation from a list of
   bigger package only raises the debt. The commission does not exist yet: it is
   born on the new package when its first session is attended.
 
+**Package history on screen (`services/packageHistory.service.ts`):**
+- `getPackageEvents(db, where)` reads `service_instance_adjustments` ready to
+  paint (`PackageEvent`: kind, package before/after, price before/after, order
+  total before/after, sessions done and unit price used, signed `balanceDelta`,
+  `reasonText`, `reverted`). Screens never rebuild these figures.
+- Returned by `GET /patients/:id/history` (`packageEvents`, whole patient),
+  `GET /payment-orders/:id` and `GET /patients/:id` (`orders[].packageEvents`).
+  `GET /patients/:id` also returns `totalPaid`, `balance` and `refundedNet` on
+  each `orders[].paymentOrder` (the single account, see below).
+- Frontend: `utils/packageEvents.ts` puts an event in words and
+  `components/PackageEventNote.tsx` paints it (order detail, appointment
+  detail); the patient history shows them as timeline items, so a package change
+  that moved no balance is still visible.
+- Appointment detail, «Estado de Pago»: payments belong to the payment order, so
+  `utils/packagePayments.ts` `allocatePaidByPackage` spreads the order's paid net
+  over its packages in the order they were sold, capped at each price (display
+  only; the real debt is the order's).
+
 **Balance withdrawals (`services/balanceWithdrawal.service.ts`):**
 - `POST /patients/:id/balance-withdrawals` `{ amount, method, note, clientRequestId }`
   (admin and medical_staff only, owner's decision): hands money back against the

@@ -24,7 +24,8 @@ import {
 } from '../config/appointmentStates.config';
 import '../styles/appointment-detail.css';
 import '../styles/state-transitions.css';
-import { orderFigures } from '../utils/paymentOrderBalance';
+import { allocatePaidByPackage } from '../utils/packagePayments';
+import { PackageEventNote } from '../components/PackageEventNote';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useToast } from '../contexts/ToastContext';
 import { apiErrorMessage } from '../utils/apiError';
@@ -51,6 +52,8 @@ export const AppointmentDetailPage: React.FC = () => {
   // Tratamiento (paquete vendido) cuyo paquete se está cambiando, y el aviso de lo que pasó.
   const [changingPackageId, setChangingPackageId] = useState<string | null>(null);
   const [packageNotice, setPackageNotice] = useState<string | null>(null);
+  // Sube tras un cambio de paquete: el resumen financiero del paciente vuelve a pedirse.
+  const [financialsVersion, setFinancialsVersion] = useState(0);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState(false);
   const [showPhotoUploadModal, setShowPhotoUploadModal] = useState(false);
@@ -380,13 +383,19 @@ export const AppointmentDetailPage: React.FC = () => {
       appointment.appointmentServices?.map(svc => svc.serviceInstanceId) || []
     );
 
+    // Lo pagado es de la orden de pago (sin pagos anulados y sin lo ya devuelto a
+    // saldo); aquí se reparte entre sus tratamientos para no contarlo dos veces.
+    const paidByPackage = allocatePaidByPackage(ordersToProcess);
+
     // Procesar TODAS las órdenes del paciente
     const allOrders = ordersToProcess.map(order => {
       const finalPrice = Number(order.finalPrice || 0);
       const paymentOrder = order.paymentOrder;
-      const amountPaid = orderFigures(paymentOrder).totalPaid; // sin pagos anulados
+      const amountPaid = paidByPackage.get(order.id) ?? 0;
       const status = paymentOrder?.status || 'pending';
-      const isPending = status === 'pending' || status === 'partial';
+      // Pendiente sólo si a este tratamiento todavía le falta algo (en una orden
+      // a medio pagar, el que ya quedó cubierto no se lista como pendiente).
+      const isPending = (status === 'pending' || status === 'partial') && finalPrice - amountPaid > 0;
       const isInCurrentAppointment = currentAppointmentOrderIds.has(order.id); // order.id is the ServiceInstance ID
 
       return {
@@ -394,7 +403,7 @@ export const AppointmentDetailPage: React.FC = () => {
         serviceName: order.service?.name || 'Servicio',
         finalPrice,
         amountPaid,
-        pendingAmount: finalPrice - amountPaid,
+        pendingAmount: Math.max(0, finalPrice - amountPaid),
         status,
         isPending,
         isInCurrentAppointment,
@@ -842,6 +851,20 @@ export const AppointmentDetailPage: React.FC = () => {
               ) : undefined}
             />
 
+            {/* Lo que le pasó a estos tratamientos después de venderlos (cambio de paquete, conclusión). */}
+            {(() => {
+              const inThisAppointment = new Set(appointment.appointmentServices?.map(svc => svc.serviceInstanceId) || []);
+              const events = (patientData?.orders || [])
+                .filter(order => inThisAppointment.has(order.id))
+                .flatMap(order => order.packageEvents || []);
+              if (events.length === 0) return null;
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, margin: 'var(--spacing-sm) 0' }}>
+                  {events.map(event => <PackageEventNote key={event.id} event={event} showService />)}
+                </div>
+              );
+            })()}
+
             {/* Total: mostrar estado real según si está pagado o pendiente */}
             <div className="services-total">
               <span className="total-label">Total de Servicios</span>
@@ -864,6 +887,7 @@ export const AppointmentDetailPage: React.FC = () => {
       {/* Resumen financiero del paciente */}
       {appointment.patientId && (
         <PatientDebtSummary
+          key={financialsVersion}
           patientId={appointment.patientId}
           patientName={appointment.patient?.firstName}
           variant="compact"
@@ -1676,7 +1700,9 @@ export const AppointmentDetailPage: React.FC = () => {
           setPackageNotice(result.balanceDelta > 0
             ? `Paquete cambiado. ${soles(result.balanceDelta)} pasaron al saldo a favor del paciente.`
             : 'Paquete cambiado.');
-          await loadAppointment(appointment.id, true);
+          // El precio, lo pagado y el saldo a favor cambiaron: se vuelve a pedir todo.
+          setFinancialsVersion(version => version + 1);
+          await Promise.all([loadAppointment(appointment.id, true), loadPatientData(appointment.patientId)]);
         }}
       />
     )}
