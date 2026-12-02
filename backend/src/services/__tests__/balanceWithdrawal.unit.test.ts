@@ -108,9 +108,16 @@ describe('caja de hoy', () => {
 
   const person = { firstName: 'Diego', lastName: 'Aguilar' };
   const patient = { id: 'pat1', firstName: 'María', lastName: 'Pérez' };
-  const build = (collected: Array<{ paymentMethod: string; amount: number }>, withdrawals: Array<Record<string, unknown>>) => {
+  const build = (
+    collected: Array<{ paymentMethod: string; amount: number }>,
+    withdrawals: Array<Record<string, unknown>>,
+    voided: Array<Record<string, unknown>> = [],
+  ) => {
     const prisma = {
-      payment: { groupBy: jest.fn().mockResolvedValue(collected.map((c) => ({ paymentMethod: c.paymentMethod, _sum: { amountPaid: c.amount } }))) },
+      payment: {
+        groupBy: jest.fn().mockResolvedValue(collected.map((c) => ({ paymentMethod: c.paymentMethod, _sum: { amountPaid: c.amount } }))),
+        findMany: jest.fn().mockResolvedValue(voided),
+      },
       balanceWithdrawal: { findMany: jest.fn().mockResolvedValue(withdrawals) },
     };
     return { prisma, service: new CashBoxMetricsService(prisma as unknown as PrismaClient) };
@@ -150,12 +157,41 @@ describe('caja de hoy', () => {
   it('consulta el día de la clínica y sólo el dinero que entró de verdad', async () => {
     const { prisma, service } = build([], []);
     const cash = await service.getToday();
-    expect(cash).toMatchObject({ collected: 0, withdrawn: 0, net: 0, byMethod: [], withdrawals: [] });
+    expect(cash).toMatchObject({ collected: 0, withdrawn: 0, net: 0, byMethod: [], withdrawals: [], voidedPayments: [] });
     const where = prisma.payment.groupBy.mock.calls[0][0].where;
     expect(where.paymentDate.gte.toISOString()).toBe('2026-08-10T05:00:00.000Z');
     expect(where.paymentDate.lt.toISOString()).toBe('2026-08-11T05:00:00.000Z');
     expect(where.voidedAt).toBeNull();
     expect(where.paymentMethod).toEqual({ not: 'account_credit' });
     expect(prisma.balanceWithdrawal.findMany.mock.calls[0][0].where.createdAt.gte.toISOString()).toBe('2026-08-10T05:00:00.000Z');
+  });
+
+  it('lista los pagos anulados hoy, con quién y por qué, sin tocar los totales', async () => {
+    const voidedPayment = (id: string, paymentDate: Date, voidedBy: typeof person | null = person) => ({
+      id, amountPaid: 120, paymentMethod: 'yape', paymentDate, voidedAt: NOW, voidReason: 'Monto equivocado', patient, voidedBy,
+    });
+    const { prisma, service } = build(
+      [{ paymentMethod: 'cash', amount: 100 }],
+      [out('w1', 30, 'cash')],
+      // Uno de hoy y otro de ayer que se anuló hoy.
+      [voidedPayment('p1', new Date('2026-08-10T14:00:00.000Z')), voidedPayment('p2', new Date('2026-08-09T20:00:00.000Z'), null)],
+    );
+    const cash = await service.getToday();
+    expect(cash).toMatchObject({ collected: 100, withdrawn: 30, net: 70 });
+    expect(cash.byMethod).toEqual([{ method: 'cash', collected: 100, withdrawn: 30 }]);
+    expect(cash.voidedPayments).toEqual([
+      {
+        id: 'p1', voidedAt: NOW, paymentDate: new Date('2026-08-10T14:00:00.000Z'), amount: 120, method: 'yape',
+        reason: 'Monto equivocado', isCorrection: false, patientId: 'pat1', patientName: 'María Pérez', voidedByName: 'Diego Aguilar', fromEarlierDay: false,
+      },
+      expect.objectContaining({ id: 'p2', voidedByName: null, fromEarlierDay: true }),
+    ]);
+
+    // Anulados en el día de la clínica, sin los pagados con saldo a favor, del más reciente al más antiguo.
+    const query = prisma.payment.findMany.mock.calls[0][0];
+    expect(query.where.voidedAt.gte.toISOString()).toBe('2026-08-10T05:00:00.000Z');
+    expect(query.where.voidedAt.lt.toISOString()).toBe('2026-08-11T05:00:00.000Z');
+    expect(query.where.paymentMethod).toEqual({ not: 'account_credit' });
+    expect(query.orderBy).toEqual({ voidedAt: 'desc' });
   });
 });

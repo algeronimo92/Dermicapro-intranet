@@ -1,5 +1,5 @@
 import api from './api';
-import { Payment, PaginatedResponse } from '../types';
+import { Payment, PaymentMethod, PaginatedResponse } from '../types';
 
 export interface CreatePaymentDto {
   patientId: string;
@@ -21,6 +21,14 @@ export interface PaymentsFilters {
   page?: number;
   limit?: number;
   includeVoided?: boolean;
+}
+
+/** Corrección de un pago de una orden: el monto y el método correctos, y por qué se corrige. */
+export interface CorrectPaymentDto {
+  reason: string;
+  amountPaid: number;
+  paymentMethod: PaymentMethod;
+  notes?: string;
 }
 
 export const paymentsService = {
@@ -50,8 +58,19 @@ export const paymentsService = {
     return response.data;
   },
 
-  async voidPayment(id: string, reason?: string): Promise<void> {
+  /** Anula un pago (sólo administración). El motivo es obligatorio. */
+  async voidPayment(id: string, reason: string): Promise<void> {
     await api.post(`/payments/${id}/void`, { reason });
+  },
+
+  /**
+   * Corrige un pago de una orden (sólo administración): en una sola operación
+   * anula el pago equivocado y registra el correcto con la fecha y los
+   * comprobantes del original.
+   */
+  async correctPayment(id: string, dto: CorrectPaymentDto): Promise<{ payment: Payment; voidedPaymentId: string }> {
+    const response = await api.post<{ payment: Payment; voidedPaymentId: string }>(`/payments/${id}/correct`, dto);
+    return response.data;
   },
 
   /**

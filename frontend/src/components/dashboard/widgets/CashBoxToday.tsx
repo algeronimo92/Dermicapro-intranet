@@ -20,14 +20,20 @@ const formatPEN = (amount: number): string =>
 const time = (iso: string): string =>
   new Date(iso).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Lima' });
 
+const day = (iso: string): string =>
+  new Date(iso).toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'America/Lima' });
+
 /**
  * La caja de hoy: cobrado, retiros de saldo y neto. Por método, cobrado y
  * retirado van en columnas separadas (no se restan), y cada retiro se lista con
  * quién lo registró: el retiro lo hace también el personal médico, así que el
- * control de administración es este listado.
+ * control de administración es este listado. Los pagos anulados hoy se listan
+ * aparte y sólo informan: ya no están en lo cobrado.
  */
 export const CashBoxToday: React.FC<Props> = ({ cash }) => {
   const navigate = useNavigate();
+  // Un backend anterior no envía la lista.
+  const voidedPayments = cash.voidedPayments ?? [];
   return (
     <div
       data-testid="cash-box-today"
@@ -106,6 +112,56 @@ export const CashBoxToday: React.FC<Props> = ({ cash }) => {
             </button>
           ))}
         </div>
+      )}
+
+      {voidedPayments.length > 0 && (
+        <>
+          <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em', margin: 'var(--spacing-md) 0 2px' }}>
+            Pagos anulados hoy
+          </div>
+          <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', marginBottom: 6 }}>
+            Ya no cuentan en Cobrado.
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {voidedPayments.map((payment) => (
+              <button
+                key={payment.id}
+                type="button"
+                onClick={() => navigate(`/patients/${payment.patientId}/payment-orders`)}
+                title="Ver las órdenes de pago del paciente"
+                style={{
+                  display: 'flex', justifyContent: 'space-between', gap: 12, textAlign: 'left', cursor: 'pointer',
+                  padding: '8px 12px', borderRadius: 'var(--radius-lg)', fontFamily: 'inherit',
+                  background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border-secondary)',
+                }}
+              >
+                <span style={{ minWidth: 0 }}>
+                  <span style={{ display: 'block', fontSize: 'var(--font-size-sm)', fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                    {payment.patientName}
+                  </span>
+                  <span style={{ display: 'block', fontSize: 11, color: 'var(--color-text-tertiary)', overflowWrap: 'anywhere' }}>
+                    {time(payment.voidedAt)} · {paymentMethodLabel(payment.method)}
+                    {payment.voidedByName && ` · anuló ${payment.voidedByName}`}
+                    {` · ${payment.reason || 'sin motivo registrado'}`}
+                  </span>
+                  {payment.isCorrection && (
+                    <span style={{ display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--color-text-secondary)' }}>
+                      corregido: en su lugar quedó otro pago
+                    </span>
+                  )}
+                  {payment.fromEarlierDay && (
+                    <span style={{ display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--color-text-secondary)' }}>
+                      pago de otro día ({day(payment.paymentDate)})
+                    </span>
+                  )}
+                </span>
+                <span style={{ fontWeight: 700, color: 'var(--color-text-tertiary)', flexShrink: 0, textDecoration: 'line-through' }}>
+                  {formatPEN(payment.amount)}
+                </span>
+              </button>
+            ))}
+          </div>
+        </>
       )}
     </div>
   );

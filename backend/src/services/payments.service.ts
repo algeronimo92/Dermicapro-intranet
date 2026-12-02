@@ -101,6 +101,17 @@ export function validateNewPayment(input: NewPaymentInput): ValidatedPayment {
 }
 
 /**
+ * Motivo de una anulación o corrección: obligatorio, porque es lo único que
+ * después explica por qué un cobro ya no cuenta.
+ */
+export function parseVoidReason(raw: unknown, missing = 'Indique por qué se anula el pago'): string {
+  const reason = typeof raw === 'string' ? raw.trim() : '';
+  if (!reason) throw new AppError(missing, 400);
+  if (reason.length > 500) throw new AppError('El motivo no puede pasar de 500 caracteres', 400);
+  return reason;
+}
+
+/**
  * Deja la orden lista para recibir un pago: la bloquea y comprueba que sea del
  * paciente, que no esté cancelada y que el pago no supere lo que falta. Va
  * antes de crear el pago.
@@ -128,6 +139,35 @@ export async function lockOrderForPayment(tx: Prisma.TransactionClient, payment:
       409,
     );
   }
+}
+
+/** Crea la fila del pago ya validado. Los bloqueos y el saldo son del llamador. */
+export async function createPaymentInTx(
+  tx: Prisma.TransactionClient,
+  payment: ValidatedPayment,
+  extra: {
+    paymentDate: Date;
+    notes?: string | null;
+    receiptUrl?: string | null;
+    receiptUrls?: string[];
+    createdById: string;
+  },
+) {
+  return tx.payment.create({
+    data: {
+      patientId: payment.patientId,
+      paymentOrderId: payment.paymentOrderId,
+      appointmentId: payment.appointmentId,
+      amountPaid: payment.amount,
+      paymentMethod: payment.paymentMethod,
+      paymentType: payment.paymentType,
+      paymentDate: extra.paymentDate,
+      receiptUrl: extra.receiptUrl,
+      receiptUrls: extra.receiptUrls,
+      notes: extra.notes,
+      createdById: extra.createdById,
+    },
+  });
 }
 
 /**
@@ -187,7 +227,7 @@ export async function voidPaymentInTx(
   tx: Prisma.TransactionClient,
   paymentId: string,
   userId: string,
-  reason: string | null,
+  reason: string,
 ): Promise<{ paymentOrderId: string | null }> {
   const rows = await tx.$queryRaw<VoidablePayment[]>`
     SELECT id, patient_id, payment_order_id, payment_type::text AS payment_type,
@@ -215,6 +255,15 @@ export async function voidPaymentInTx(
     if (error instanceof AppError && error.statusCode === 409 && spent) throw new AppError(spent, 409);
     throw error;
   }
+  console.log(JSON.stringify({
+    event: 'payment_voided',
+    payment_id: payment.id,
+    payment_order_id: payment.payment_order_id,
+    amount: Number(payment.amount_paid),
+    method: payment.payment_method,
+    voided_by: userId,
+    reason,
+  }));
   return { paymentOrderId: payment.payment_order_id };
 }
 
@@ -235,7 +284,7 @@ export async function voidPayment(
   tx: Prisma.TransactionClient,
   paymentId: string,
   userId: string,
-  reason: string | null,
+  reason: string,
 ): Promise<void> {
   // El pago nunca cambia de orden: se puede leer sin bloqueo para saber cuál
   // bloquear primero. Todo lo demás se relee ya con los bloqueos tomados.
@@ -250,4 +299,79 @@ export async function voidPayment(
   if (found.paymentOrderId) {
     await recalculatePaymentOrder(tx, found.paymentOrderId);
   }
+}
+
+/**
+ * Corrige un pago de una orden que se registró con el monto o el método
+ * equivocado (POST /payments/:id/correct): anula el original y registra el
+ * correcto en la misma transacción, así la orden nunca queda a medias.
+ *
+ * El pago nuevo conserva la fecha del original: el dinero entró ese día, y
+ * moverlo a hoy descuadraría la caja de los dos días.
+ */
+/** Con esto empieza el motivo del pago que se anuló al corregirlo. */
+export const CORRECTION_REASON_PREFIX = 'Corrección: ';
+
+export async function correctPayment(
+  tx: Prisma.TransactionClient,
+  paymentId: string,
+  userId: string,
+  input: { reason: string; amountPaid: unknown; paymentMethod: unknown; notes?: unknown },
+): Promise<{ paymentId: string; voidedPaymentId: string }> {
+  // Se lee sin bloqueo, igual que en voidPayment: «ya anulado» lo vuelve a
+  // comprobar voidPaymentInTx con el pago bloqueado.
+  const original = await tx.payment.findUnique({ where: { id: paymentId } });
+  if (!original) throw new AppError('Pago no encontrado', 404);
+  if (original.voidedAt) throw new AppError('El pago ya fue anulado', 409);
+  if (original.paymentType !== 'payment_order_payment') {
+    throw new AppError('Sólo se corrigen pagos de una orden de pago', 400);
+  }
+  if (original.paymentMethod === 'account_credit') {
+    throw new AppError('Un pago hecho con saldo a favor no se corrige: anúlelo y regístrelo de nuevo', 400);
+  }
+  if (input.paymentMethod === 'account_credit') {
+    throw new AppError('El pago corregido no puede ser con saldo a favor', 400);
+  }
+
+  const corrected = validateNewPayment({
+    patientId: original.patientId,
+    paymentOrderId: original.paymentOrderId,
+    appointmentId: original.appointmentId,
+    paymentType: original.paymentType,
+    amountPaid: input.amountPaid,
+    paymentMethod: input.paymentMethod,
+  });
+  if (corrected.amount.equals(original.amountPaid) && corrected.paymentMethod === original.paymentMethod) {
+    throw new AppError('El pago corregido es igual al original', 400);
+  }
+
+  // Primero se anula: así el tope de «lo que falta pagar» ya no cuenta el
+  // pago original.
+  await voidPayment(tx, paymentId, userId, `${CORRECTION_REASON_PREFIX}${input.reason}`);
+  await lockOrderForPayment(tx, corrected);
+
+  // Sin `notes` en la petición se conserva la nota del original; una nota
+  // enviada la reemplaza, y vacía la borra (la vieja podía hablar del monto errado).
+  const notes = typeof input.notes === 'string' ? (input.notes.trim() || null) : original.notes;
+  const created = await createPaymentInTx(tx, corrected, {
+    paymentDate: original.paymentDate,
+    notes,
+    receiptUrl: original.receiptUrl,
+    receiptUrls: original.receiptUrls,
+    createdById: userId,
+  });
+  await settleNewPayment(tx, corrected);
+
+  console.log(JSON.stringify({
+    event: 'payment_corrected',
+    voided_payment_id: paymentId,
+    new_payment_id: created.id,
+    payment_order_id: original.paymentOrderId,
+    amount_before: Number(original.amountPaid),
+    amount_after: Number(corrected.amount),
+    method_before: original.paymentMethod,
+    method_after: corrected.paymentMethod,
+    corrected_by: userId,
+  }));
+  return { paymentId: created.id, voidedPaymentId: paymentId };
 }

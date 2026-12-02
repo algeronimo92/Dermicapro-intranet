@@ -4,14 +4,17 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { paymentOrdersService } from '../services/paymentOrders.service';
 import { paymentsService } from '../services/payments.service';
 import { creditsService } from '../services/credits.service';
-import { PaymentOrder, PaymentOrderStatus } from '../types';
+import { Payment, PaymentOrder, PaymentOrderStatus } from '../types';
 import { formatDate } from '../utils/dateUtils';
 import { DetailSkeleton } from '../components/ui/Skeleton';
 import { Button } from '../components/Button';
 import { RegisterPaymentModal } from '../components/RegisterPaymentModal';
 import { CameraCapture } from '../components/CameraCapture';
 import { VoidPaymentOrderModal } from '../components/VoidPaymentOrderModal';
+import { VoidPaymentModal } from '../components/VoidPaymentModal';
+import { CorrectPaymentModal } from '../components/CorrectPaymentModal';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import '../styles/patient-payment-orders.css';
 import { paymentMethodIcon, paymentMethodLabel } from '../utils/paymentMethods';
 import { orderFigures } from '../utils/paymentOrderBalance';
@@ -42,6 +45,7 @@ export const PaymentOrderDetailPage: React.FC = () => {
   const { user } = useAuth();
   const roleName = typeof user?.role === 'string' ? user.role : (user?.role?.name ?? '');
   const isAdmin = roleName === 'admin';
+  const toast = useToast();
 
   const [paymentOrder, setPaymentOrder] = useState<PaymentOrder | null>(null);
   const [loading, setLoading] = useState(true);
@@ -52,6 +56,8 @@ export const PaymentOrderDetailPage: React.FC = () => {
   const [cameraPaymentId, setCameraPaymentId] = useState<string | null>(null);
   const [lightboxUrls, setLightboxUrls] = useState<string[]>([]);
   const [patientBalance, setPatientBalance] = useState(0);
+  const [paymentToVoid, setPaymentToVoid] = useState<Payment | null>(null);
+  const [paymentToCorrect, setPaymentToCorrect] = useState<Payment | null>(null);
 
   useEffect(() => { if (id) load(id); }, [id]);
 
@@ -100,6 +106,9 @@ export const PaymentOrderDetailPage: React.FC = () => {
   const { totalPaid, balance } = orderFigures(paymentOrder);
   // Lo que la orden ya devolvió a saldo a favor (por un tratamiento concluido).
   const refundedNet = Number(paymentOrder.refundedNet ?? 0);
+  // Anular o corregir un pago: sólo administración, y no en una orden anulada o
+  // que ya devolvió dinero a saldo (el servidor lo rechaza).
+  const canFixPayments = isAdmin && paymentOrder.status !== 'cancelled' && !(refundedNet > 0);
   const pct       = Number(paymentOrder.totalAmount) > 0 ? Math.min((totalPaid / Number(paymentOrder.totalAmount)) * 100, 100) : 0;
 
   return (
@@ -282,6 +291,12 @@ export const PaymentOrderDetailPage: React.FC = () => {
           )}
         </div>
 
+        {isAdmin && paymentOrder.status !== 'cancelled' && refundedNet > 0 && (paymentOrder.payments?.length ?? 0) > 0 && (
+          <p className="pod-payment-hint">
+            Esta orden ya devolvió dinero al saldo a favor del paciente: sus pagos no se pueden anular ni corregir.
+          </p>
+        )}
+
         {paymentOrder.payments && paymentOrder.payments.length > 0 ? (
           <div className="adet-notes-list">
             {paymentOrder.payments.map(payment => (
@@ -322,6 +337,14 @@ export const PaymentOrderDetailPage: React.FC = () => {
                 {payment.notes && (
                   <p className="adet-note-item__text" style={{ fontStyle: 'italic' }}>
                     {payment.notes}
+                  </p>
+                )}
+
+                {payment.voidedAt && (
+                  <p className="adet-note-item__text pod-payment-voided">
+                    <strong>Anulado</strong> el {formatDate(payment.voidedAt)}
+                    {payment.voidedBy && ` por ${`${payment.voidedBy.firstName ?? ''} ${payment.voidedBy.lastName ?? ''}`.trim()}`}
+                    {payment.voidReason ? `. Motivo: ${payment.voidReason}` : '. Sin motivo registrado.'}
                   </p>
                 )}
 
@@ -449,6 +472,19 @@ export const PaymentOrderDetailPage: React.FC = () => {
                   )}
                 </div>
                 )}
+
+                {canFixPayments && !payment.voidedAt && (
+                  <div className="pod-payment-actions">
+                    {payment.paymentType === 'payment_order_payment' && payment.paymentMethod !== 'account_credit' && (
+                      <Button variant="secondary" size="small" onClick={() => setPaymentToCorrect(payment)}>
+                        Corregir
+                      </Button>
+                    )}
+                    <Button variant="danger" size="small" onClick={() => setPaymentToVoid(payment)}>
+                      Anular pago
+                    </Button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -488,6 +524,32 @@ export const PaymentOrderDetailPage: React.FC = () => {
 
       {lightboxUrls.length > 0 && (
         <ImageViewer images={lightboxUrls} alt="Comprobante" onClose={() => setLightboxUrls([])} />
+      )}
+
+      {/* ── Anular o corregir un pago (administración) ── */}
+      {paymentToVoid && (
+        <VoidPaymentModal
+          payment={paymentToVoid}
+          patientName={paymentOrder.patient ? `${paymentOrder.patient.firstName} ${paymentOrder.patient.lastName}` : undefined}
+          onClose={() => setPaymentToVoid(null)}
+          onVoided={() => {
+            setPaymentToVoid(null);
+            toast.success('Pago anulado');
+            load(paymentOrder.id);
+          }}
+        />
+      )}
+      {paymentToCorrect && (
+        <CorrectPaymentModal
+          payment={paymentToCorrect}
+          paymentOrder={paymentOrder}
+          onClose={() => setPaymentToCorrect(null)}
+          onCorrected={() => {
+            setPaymentToCorrect(null);
+            toast.success('Pago corregido');
+            load(paymentOrder.id);
+          }}
+        />
       )}
 
       {/* ── Modal de anulación de orden ── */}

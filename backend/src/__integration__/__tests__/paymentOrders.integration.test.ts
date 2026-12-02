@@ -3,6 +3,7 @@ import { PaymentMethod, PaymentType, Prisma, PrismaClient } from '@prisma/client
 import { PrismaPg } from '@prisma/adapter-pg';
 import { getOrderPaidNet, recalculatePaymentOrder } from '../../services/paymentOrderBalance.service';
 import {
+  correctPayment,
   lockOrderForPayment,
   settleNewPayment,
   validateNewPayment,
@@ -134,6 +135,13 @@ async function credit(db: PrismaClient, patientId: string, amount: number, payme
 
 const voidIt = (db: PrismaClient, paymentId: string) =>
   db.$transaction((tx) => voidPayment(tx, paymentId, userId, 'Prueba'));
+
+const correct = (
+  db: PrismaClient,
+  paymentId: string,
+  input: { amountPaid: unknown; paymentMethod: unknown; notes?: unknown; reason?: string },
+) =>
+  db.$transaction((tx) => correctPayment(tx, paymentId, userId, { reason: 'Era con tarjeta', ...input }));
 
 const orderOf = (db: PrismaClient, id: string) => db.paymentOrder.findUniqueOrThrow({ where: { id } });
 const statusOf = async (db: PrismaClient, id: string) => (await orderOf(db, id)).status;
@@ -338,6 +346,16 @@ describe('registrar pago', () => {
 });
 
 describe('anular pago', () => {
+  dbIt('el detalle de la orden trae el motivo y quién anuló cada pago', async (db) => {
+    const { patientId, orderId } = await billed(db, [400]);
+    const payment = await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 100, paymentMethod: 'cash' });
+    await voidIt(db, payment.id);
+    const order = await paymentOrderService.getPaymentOrderById(orderId);
+    const voided = order.payments?.find((p) => p.id === payment.id);
+    expect(voided).toMatchObject({ voidReason: 'Prueba', voidedBy: { id: userId } });
+    expect(voided.voidedAt).not.toBeNull();
+  });
+
   dbIt('un pago hecho con saldo devuelve el saldo', async (db) => {
     const { patientId, orderId } = await billed(db, [400], 400);
     const payment = await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 400, paymentMethod: 'account_credit' });
@@ -414,7 +432,169 @@ describe('anular pago', () => {
 
   dbIt('el pago no existe: 404', async (db) => {
     await expect(voidIt(db, randomUUID())).rejects.toMatchObject({ statusCode: 404 });
-    await expect(db.$transaction((tx) => voidPaymentInTx(tx, randomUUID(), userId, null))).rejects.toMatchObject({ statusCode: 404 });
+    await expect(db.$transaction((tx) => voidPaymentInTx(tx, randomUUID(), userId, 'Prueba'))).rejects.toMatchObject({ statusCode: 404 });
+  });
+});
+
+describe('corregir pago', () => {
+  const paymentOf = (db: PrismaClient, id: string) => db.payment.findUniqueOrThrow({ where: { id } });
+  /** Los pagos de la orden que siguen contando. */
+  const livePayments = (db: PrismaClient, orderId: string) =>
+    db.payment.findMany({ where: { paymentOrderId: orderId, voidedAt: null } });
+
+  dbIt('mismo monto con otro método en una orden pagada: la orden sigue pagada', async (db) => {
+    const { patientId, orderId } = await billed(db);
+    const payment = await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 400, paymentMethod: 'cash' });
+
+    const result = await correct(db, payment.id, { amountPaid: 400, paymentMethod: 'card' });
+
+    expect(result.voidedPaymentId).toBe(payment.id);
+    expect(await statusOf(db, orderId)).toBe('paid');
+    const live = await livePayments(db, orderId);
+    expect(live.map((p) => [p.id, p.paymentMethod, p.amountPaid.toFixed(2)])).toEqual([[result.paymentId, 'card', '400.00']]);
+    expect((await paymentOf(db, payment.id)).voidedAt).not.toBeNull();
+    expect(await balanceOf(db, patientId)).toBe('0.00');
+  });
+
+  dbIt('a un monto menor: la orden queda parcial con lo que falta', async (db) => {
+    const { patientId, orderId } = await billed(db);
+    const payment = await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 400 });
+
+    await correct(db, payment.id, { amountPaid: 250, paymentMethod: 'yape' });
+
+    expect(await statusOf(db, orderId)).toBe('partial');
+    expect((await db.$transaction((tx) => getOrderPaidNet(tx, orderId))).toFixed(2)).toBe('250.00');
+    // Falta S/ 150.00: se puede pagar eso y no más.
+    await expect(pay(db, { patientId, paymentOrderId: orderId, amountPaid: 150.01 })).rejects.toMatchObject({ statusCode: 409 });
+    await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 150 });
+    expect(await statusOf(db, orderId)).toBe('paid');
+  });
+
+  dbIt('por encima de lo que debe la orden: 409 y el original sigue sin anular', async (db) => {
+    const { patientId, orderId } = await billed(db);
+    const first = await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 100 });
+    await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 200 });
+
+    // Sin el original faltan S/ 200.00.
+    await expect(correct(db, first.id, { amountPaid: 200.01, paymentMethod: 'yape' })).rejects.toMatchObject({ statusCode: 409 });
+
+    const original = await paymentOf(db, first.id);
+    expect(original).toMatchObject({ voidedAt: null, voidReason: null });
+    expect(await livePayments(db, orderId)).toHaveLength(2);
+    expect(await statusOf(db, orderId)).toBe('partial');
+  });
+
+  dbIt('un pago hecho con saldo a favor no se corrige: 400 y nada cambia', async (db) => {
+    const { patientId, orderId } = await billed(db, [400], 400);
+    const payment = await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 400, paymentMethod: 'account_credit' });
+
+    await expect(correct(db, payment.id, { amountPaid: 300, paymentMethod: 'cash' })).rejects.toMatchObject({
+      statusCode: 400, message: 'Un pago hecho con saldo a favor no se corrige: anúlelo y regístrelo de nuevo',
+    });
+
+    expect((await paymentOf(db, payment.id)).voidedAt).toBeNull();
+    expect(await balanceOf(db, patientId)).toBe('0.00');
+    expect(await statusOf(db, orderId)).toBe('paid');
+  });
+
+  dbIt('el pago corregido no puede ser con saldo a favor: 400', async (db) => {
+    const { patientId, orderId } = await billed(db, [400], 400);
+    const payment = await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 400 });
+
+    await expect(correct(db, payment.id, { amountPaid: 400, paymentMethod: 'account_credit' })).rejects.toMatchObject({
+      statusCode: 400, message: 'El pago corregido no puede ser con saldo a favor',
+    });
+    expect((await paymentOf(db, payment.id)).voidedAt).toBeNull();
+    expect(await balanceOf(db, patientId)).toBe('400.00');
+  });
+
+  dbIt('sólo pagos de una orden: un abono de saldo da 400', async (db) => {
+    const patientId = await newPatient(db);
+    const topUp = await credit(db, patientId, 100, 'account_credit');
+
+    await expect(correct(db, topUp.id, { amountPaid: 80, paymentMethod: 'cash' })).rejects.toMatchObject({
+      statusCode: 400, message: 'Sólo se corrigen pagos de una orden de pago',
+    });
+    expect((await paymentOf(db, topUp.id)).voidedAt).toBeNull();
+    expect(await balanceOf(db, patientId)).toBe('100.00');
+  });
+
+  dbIt('igual al original: 400', async (db) => {
+    const { patientId, orderId } = await billed(db);
+    const payment = await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 100 });
+
+    await expect(correct(db, payment.id, { amountPaid: '100.00', paymentMethod: 'yape' })).rejects.toMatchObject({
+      statusCode: 400, message: 'El pago corregido es igual al original',
+    });
+    expect((await paymentOf(db, payment.id)).voidedAt).toBeNull();
+  });
+
+  dbIt('un pago ya anulado: 409; uno que no existe: 404', async (db) => {
+    const { patientId, orderId } = await billed(db);
+    const payment = await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 100 });
+    await voidIt(db, payment.id);
+
+    await expect(correct(db, payment.id, { amountPaid: 80, paymentMethod: 'cash' })).rejects.toMatchObject({
+      statusCode: 409, message: 'El pago ya fue anulado',
+    });
+    await expect(correct(db, randomUUID(), { amountPaid: 80, paymentMethod: 'cash' })).rejects.toMatchObject({ statusCode: 404 });
+    expect(await livePayments(db, orderId)).toHaveLength(0);
+  });
+
+  dbIt('si la orden ya devolvió dinero a saldo: 409 y el pago queda como estaba', async (db) => {
+    const target = await billed(db);
+    const payment = await pay(db, { patientId: target.patientId, paymentOrderId: target.orderId, amountPaid: 400 });
+    await refund(db, target, 40);
+
+    await expect(correct(db, payment.id, { amountPaid: 400, paymentMethod: 'card' })).rejects.toMatchObject({ statusCode: 409 });
+    expect((await paymentOf(db, payment.id)).voidedAt).toBeNull();
+    expect(await livePayments(db, target.orderId)).toHaveLength(1);
+  });
+
+  dbIt('el pago nuevo conserva la fecha y los comprobantes; el original queda anulado con el motivo', async (db) => {
+    const { patientId, orderId } = await billed(db);
+    const payment = await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 400, paymentMethod: 'cash' });
+    const paymentDate = new Date('2026-03-14T20:30:00.000Z');
+    const receiptUrls = ['/uploads/a.jpg', '/uploads/b.jpg'];
+    await db.payment.update({
+      where: { id: payment.id },
+      data: { paymentDate, receiptUrl: receiptUrls[0], receiptUrls, notes: 'Nota original' },
+    });
+
+    const result = await correct(db, payment.id, { amountPaid: 400, paymentMethod: 'transfer', reason: 'Fue transferencia' });
+
+    const created = await paymentOf(db, result.paymentId);
+    expect(created).toMatchObject({
+      patientId, paymentOrderId: orderId, appointmentId: null, paymentType: 'payment_order_payment', paymentMethod: 'transfer',
+      receiptUrl: receiptUrls[0], receiptUrls, notes: 'Nota original', createdById: userId, voidedAt: null,
+    });
+    expect(created.paymentDate.toISOString()).toBe(paymentDate.toISOString());
+    const original = await paymentOf(db, payment.id);
+    expect(original).toMatchObject({ voidReason: 'Corrección: Fue transferencia', voidedById: userId });
+    expect(original.voidedAt).not.toBeNull();
+
+    // Con nota nueva, se guarda la nueva (sin espacios alrededor).
+    const again = await correct(db, result.paymentId, { amountPaid: 300, paymentMethod: 'transfer', notes: '  Nota corregida  ' });
+    expect((await paymentOf(db, again.paymentId)).notes).toBe('Nota corregida');
+
+    // Una nota enviada vacía borra la del original: podía hablar del monto errado.
+    const cleared = await correct(db, again.paymentId, { amountPaid: 250, paymentMethod: 'transfer', notes: '   ' });
+    expect((await paymentOf(db, cleared.paymentId)).notes).toBeNull();
+  });
+
+  dbIt('dos correcciones simultáneas del mismo pago: pasa una sola', async (db) => {
+    const { patientId, orderId } = await billed(db);
+    const payment = await pay(db, { patientId, paymentOrderId: orderId, amountPaid: 400, paymentMethod: 'cash' });
+
+    const results = await Promise.allSettled([
+      correct(db, payment.id, { amountPaid: 400, paymentMethod: 'card' }),
+      correct(db, payment.id, { amountPaid: 300, paymentMethod: 'yape' }),
+    ]);
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({ reason: { statusCode: 409, message: 'El pago ya fue anulado' } });
+    expect(await livePayments(db, orderId)).toHaveLength(1);
+    expect(await db.payment.count({ where: { paymentOrderId: orderId } })).toBe(2);
   });
 });
 

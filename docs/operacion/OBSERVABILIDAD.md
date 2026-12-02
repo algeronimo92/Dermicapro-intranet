@@ -338,6 +338,19 @@ acaba de corregirse:
 {container=~"dermicapro-backend.*"} |= "payment_order_recalculated" | json
 ```
 
+### Pagos anulados y corregidos
+
+Anular un pago ([payments.service.ts](backend/src/services/payments.service.ts),
+sólo administración y con motivo) emite `event="payment_voided"` con el pago, la
+orden, el monto, el método, quién lo anuló y el motivo; anular una orden entera
+emite uno por cada pago. Corregir un pago emite además
+`event="payment_corrected"` con el pago anulado, el nuevo y el monto y método de
+antes y de después. Los anulados de hoy están también en «Caja de Hoy».
+
+```logql
+{container=~"dermicapro-backend.*"} |~ "payment_voided|payment_corrected" | json
+```
+
 ### Tratamientos concluidos y conclusiones deshechas
 
 Concluir un tratamiento antes de terminar
