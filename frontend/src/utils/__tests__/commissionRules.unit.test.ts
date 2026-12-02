@@ -32,6 +32,14 @@ describe('commissionKind', () => {
     // Respuesta antigua, sin `origin`: automática.
     expect(commissionKind({})).toBe('automatic');
   });
+
+  it('las del personal de cabina se distinguen por el cuadro con que se calcularon', () => {
+    expect(commissionKind({ origin: 'automatic', scheme: 'cabin_change' })).toBe('cabin_change');
+    expect(commissionKind({ origin: 'automatic', scheme: 'cabin_sale' })).toBe('cabin_sale');
+    expect(commissionKind({ origin: 'automatic', scheme: 'sales' })).toBe('automatic');
+    // La del servicio de interés sigue siéndolo aunque quien separó sea de cabina.
+    expect(commissionKind({ origin: 'automatic', scheme: 'cabin_sale', appointmentInterestId: 'int-1' })).toBe('interest');
+  });
 });
 
 describe('liberación', () => {

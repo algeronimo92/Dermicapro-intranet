@@ -14,6 +14,17 @@ Se ha implementado un módulo completo y profesional para gestionar las comision
 - Es obligatoria al crear el paquete; 0 significa «no paga comisión». No hay una
   comisión por defecto del servicio de la que heredar (cambió el 2 de diciembre
   de 2026; la migración dejó escrita en cada paquete la que venía heredando)
+- Cada paquete tiene **tres cuadros** (3 de diciembre de 2026), y cuál se aplica
+  lo decide **el rol de quien vendió**:
+  - **Vendedores** (rol ventas): por el servicio de interés con que separaron la
+    cita. Es el cuadro de siempre
+  - **Cabina, por cambio:** personal médico, asistentes y administración cambian
+    en cabina el servicio de interés por este paquete. Paga menos que una venta
+    porque la vendedora también cobra el suyo (ej: S/ 30)
+  - **Cabina, por venta:** ese mismo personal vende el paquete: uno adicional en
+    cabina, o separando la cita ellos mismos (ej: S/ 50)
+  Los paquetes que ya existían quedaron con los dos cuadros de cabina en 0 hasta
+  que administración los llene. Un cuadro de cabina en 0 no genera comisión
 
 ### 2. **Generación Automática**
 - **Una comisión por paquete vendido.** Nace al atender la **primera sesión** del
@@ -32,9 +43,14 @@ Se ha implementado un módulo completo y profesional para gestionar las comision
   interés**. Si en cabina ese servicio se cambió por otro, al atender nace igual
   la del servicio de interés para quien lo vendió
 - Lo que el personal de cabina agrega a una cita ajena es **venta en cabina**
-  (upselling): no genera comisión sola. Quien hizo el cambio la **registra a
-  mano** («Agregar comisión»: cita atendida, tratamiento, monto y explicación) y
-  nace pendiente de aprobación
+  (upselling). Desde el 3 de diciembre de 2026 genera su comisión **automática**
+  al atender, para quien lo agregó, con el cuadro de cabina del paquete: «por
+  cambio» si ocupó el lugar de un servicio de interés que no se hizo (uno por
+  cada servicio de interés sin hacer, en el orden en que se agregaron) y «por
+  venta» si fue una venta más
+- La comisión **manual** («Agregar comisión»: cita atendida, tratamiento, monto
+  y explicación; nace pendiente de aprobación) queda para casos especiales. No
+  se puede registrar a nombre de quien ya cobra la automática de ese tratamiento
 - Por tratamiento: como mucho una automática viva y una manual viva
 - **Liberación:** una comisión sólo se puede aprobar cuando la cita fue atendida
   y el paciente pagó al menos una parte del tratamiento. Antes aparece como

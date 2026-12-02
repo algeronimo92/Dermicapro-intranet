@@ -8,7 +8,11 @@ import {
   releasePackageCommissions,
 } from '../../services/commission.service';
 import { addAppointmentInterests, removeAppointmentInterests } from '../../services/appointmentInterest.service';
-import { ensureInterestCommissions } from '../../services/interestCommission.service';
+import {
+  cabinChangePackageIds,
+  ensureInterestCommissions,
+  findUnperformedInterests,
+} from '../../services/interestCommission.service';
 import { createManualCommission } from '../../services/manualCommission.service';
 import { getCommissionReleases } from '../../services/commissionRelease.service';
 
@@ -18,7 +22,9 @@ import { getCommissionReleases } from '../../services/commissionRelease.service'
  * con un bioestimulador.
  *  - La automática es de quien separó la cita, por el servicio de interés,
  *    aunque no se haya hecho.
- *  - La venta en cabina no genera comisión sola: se registra a mano.
+ *  - Lo vendido en cabina comisiona a quien lo vendió con los cuadros de cabina
+ *    del paquete: «por cambio» si ocupó el lugar del servicio de interés, «por
+ *    venta» si fue una venta más. Un paquete sin esos cuadros no paga en cabina.
  *  - Ninguna se libera hasta que el paciente pagó al menos una parte.
  *
  * Necesitan DATABASE_URL de una base migrada. Sin conexión se saltan y lo
@@ -62,7 +68,9 @@ const inactiveId = randomUUID();
 const hifuId = randomUUID();
 const bioId = randomUUID();
 const hifuX1 = randomUUID(); // HIFU x1, S/ 500, comisión 10 % (S/ 50)
-const bioX1 = randomUUID(); // Bioestimulador x1, S/ 1200, comisión fija S/ 80
+const bioX1 = randomUUID(); // Bioestimulador x1, S/ 1200, comisión fija S/ 80 (sin cuadros de cabina)
+// Bioestimulador x2, S/ 2000: vendedores S/ 90, cabina S/ 30 por cambio y S/ 50 por venta
+const bioX2 = randomUUID();
 const patientIds: string[] = [];
 const appointmentIds: string[] = [];
 
@@ -81,20 +89,26 @@ async function newPatient(db: PrismaClient): Promise<string> {
   return patient.id;
 }
 
+const SOLD = {
+  hifu: { packageId: hifuX1, sessions: 1, price: 500 },
+  bio: { packageId: bioX1, sessions: 1, price: 1200 },
+  bioX2: { packageId: bioX2, sessions: 2, price: 2000 },
+} as const;
+
 const sell = (
   db: PrismaClient,
   patientId: string,
-  what: 'hifu' | 'bio',
+  what: 'hifu' | 'bio' | 'bioX2',
   extra: { saleOrigin?: string; createdById?: string; finalPrice?: number; paymentOrderId?: string } = {},
 ) =>
   db.serviceInstance.create({
     data: {
       patientId,
       serviceId: what === 'hifu' ? hifuId : bioId,
-      servicePackageId: what === 'hifu' ? hifuX1 : bioX1,
-      totalSessions: 1,
-      originalPrice: what === 'hifu' ? 500 : 1200,
-      finalPrice: extra.finalPrice ?? (what === 'hifu' ? 500 : 1200),
+      servicePackageId: SOLD[what].packageId,
+      totalSessions: SOLD[what].sessions,
+      originalPrice: SOLD[what].price,
+      finalPrice: extra.finalPrice ?? SOLD[what].price,
       createdById: extra.createdById ?? sellerId,
       saleOrigin: extra.saleOrigin ?? 'booking',
       paymentOrderId: extra.paymentOrderId,
@@ -118,7 +132,10 @@ async function book(db: PrismaClient, patientId: string, instanceIds: string[], 
  * paquete se elimina) y se vende un bioestimulador. Devuelve la cita ya
  * atendida y el bioestimulador.
  */
-async function changedInCabin(db: PrismaClient, options: { withUpsell?: boolean } = {}) {
+async function changedInCabin(
+  db: PrismaClient,
+  options: { withUpsell?: boolean; what?: 'bio' | 'bioX2'; soldById?: string } = {},
+) {
   const patientId = await newPatient(db);
   const hifu = await sell(db, patientId, 'hifu');
   const appointmentId = await book(db, patientId, [hifu.id]);
@@ -127,8 +144,8 @@ async function changedInCabin(db: PrismaClient, options: { withUpsell?: boolean 
   // Cambio en cabina: como en Editar cita, la sesión y el paquete de HIFU desaparecen.
   await db.session.deleteMany({ where: { serviceInstanceId: hifu.id } });
   await db.serviceInstance.delete({ where: { id: hifu.id } });
-  const bio = await sell(db, patientId, 'bio', {
-    createdById: cabinId,
+  const bio = await sell(db, patientId, options.what ?? 'bio', {
+    createdById: options.soldById ?? cabinId,
     saleOrigin: options.withUpsell === false ? 'booking' : 'upsell',
   });
   await db.session.create({ data: { appointmentId, serviceInstanceId: bio.id, sessionNumber: 1 } });
@@ -140,9 +157,13 @@ async function changedInCabin(db: PrismaClient, options: { withUpsell?: boolean 
 const attend = (db: PrismaClient, appointmentId: string, packages: Awaited<ReturnType<typeof sell>>[]) =>
   db.$transaction(async (tx) => {
     await lockPackageCommissions(tx, packages.map((pkg) => pkg.id));
+    const unperformed = await findUnperformedInterests(tx, appointmentId, packages);
+    const changes = cabinChangePackageIds(packages, unperformed.length);
     const automatic = [];
-    for (const pkg of packages) automatic.push(await ensurePackageCommission(tx, pkg, appointmentId));
-    const interest = await ensureInterestCommissions(tx, appointmentId, packages);
+    for (const pkg of packages) {
+      automatic.push(await ensurePackageCommission(tx, pkg, appointmentId, { replacedInterest: changes.has(pkg.id) }));
+    }
+    const interest = await ensureInterestCommissions(tx, appointmentId, packages, unperformed);
     return { automatic, interest };
   });
 
@@ -177,11 +198,17 @@ const releaseOf = async (db: PrismaClient, commissionId: string) => {
 beforeAll(async () => {
   prisma = await connect();
   if (!prisma) return;
-  for (const [id, name, isActive] of [
-    [sellerId, 'Vendedora', true], [cabinId, 'Cabina', true], [adminId, 'Administración', true], [inactiveId, 'Retirada', false],
+  // El rol de quien vende decide el cuadro de comisión: vendedores o cabina.
+  const roleId = async (name: string) =>
+    (await prisma!.role.upsert({ where: { name }, update: {}, create: { name, displayName: name } })).id;
+  const sales = await roleId('sales');
+  const medical = await roleId('medical_staff');
+  for (const [id, name, isActive, role] of [
+    [sellerId, 'Vendedora', true, sales], [cabinId, 'Cabina', true, medical],
+    [adminId, 'Administración', true, await roleId('admin')], [inactiveId, 'Retirada', false, sales],
   ] as const) {
     await prisma.user.create({
-      data: { id, email: `${id}@integracion.test`, passwordHash: 'x', firstName: name, lastName: 'Prueba', isActive },
+      data: { id, email: `${id}@integracion.test`, passwordHash: 'x', firstName: name, lastName: 'Prueba', isActive, roleId: role },
     });
   }
   await prisma.service.createMany({
@@ -194,6 +221,12 @@ beforeAll(async () => {
     data: [
       { id: hifuX1, serviceId: hifuId, sessions: 1, price: 500, unitPrice: 500, label: 'x1', commissionType: 'percentage', commissionRate: 0.1 },
       { id: bioX1, serviceId: bioId, sessions: 1, price: 1200, unitPrice: 1200, label: 'x1', commissionType: 'fixed', commissionFixedAmount: 80 },
+      {
+        id: bioX2, serviceId: bioId, sessions: 2, price: 2000, unitPrice: 1200, label: 'x2',
+        commissionType: 'fixed', commissionFixedAmount: 90,
+        cabinChangeCommissionType: 'fixed', cabinChangeCommissionFixedAmount: 30,
+        cabinSaleCommissionType: 'fixed', cabinSaleCommissionFixedAmount: 50,
+      },
     ],
   });
 }, 30_000);
@@ -207,7 +240,7 @@ afterAll(async () => {
   await prisma.serviceInstance.deleteMany({ where: patients });
   await prisma.paymentOrder.deleteMany({ where: patients });
   await prisma.patient.deleteMany({ where: { id: { in: patientIds } } });
-  await prisma.servicePackage.deleteMany({ where: { id: { in: [hifuX1, bioX1] } } });
+  await prisma.servicePackage.deleteMany({ where: { id: { in: [hifuX1, bioX1, bioX2] } } });
   await prisma.service.deleteMany({ where: { id: { in: [hifuId, bioId] } } });
   await prisma.user.deleteMany({ where: { id: { in: [sellerId, cabinId, adminId, inactiveId] } } });
   await prisma.$disconnect();
@@ -256,7 +289,7 @@ describe('comisión automática: de quien separó la cita, por el servicio de in
 
     const { automatic, interest } = await attend(db, appointmentId, [bio]);
 
-    // La venta en cabina no genera comisión sola.
+    // Este bioestimulador no tiene cuadros de cabina: lo vendido en cabina no paga.
     expect(automatic).toEqual([null]);
     expect(interest).toHaveLength(1);
     expect(interest[0]).toMatchObject({
@@ -293,7 +326,7 @@ describe('comisión automática: de quien separó la cita, por el servicio de in
 
   dbIt('sin venta en cabina no hay nada que comisionar por el interés que no se hizo', async (db) => {
     // El paciente simplemente no quiso el HIFU; lo otro lo vendió quien separó la cita.
-    const { appointmentId, bio } = await changedInCabin(db, { withUpsell: false });
+    const { appointmentId, bio } = await changedInCabin(db, { withUpsell: false, soldById: sellerId });
 
     const { automatic, interest } = await attend(db, appointmentId, [bio]);
 
@@ -313,8 +346,109 @@ describe('comisión automática: de quien separó la cita, por el servicio de in
     const { automatic, interest } = await attend(db, appointmentId, [hifu, bio]);
 
     expect(Number(automatic[0]!.commissionAmount)).toBe(50); // la del HIFU, de la vendedora
-    expect(automatic[1]).toBeNull(); // el agregado en cabina, a mano
+    expect(automatic[1]).toBeNull(); // el agregado en cabina: su paquete no tiene cuadros de cabina
     expect(interest).toEqual([]);
+  });
+});
+
+describe('cuadros de comisión por rol: vendedores y personal de cabina', () => {
+  dbIt('cambio en cabina: cabina cobra «por cambio» y la vendedora su servicio de interés', async (db) => {
+    const { appointmentId, bio } = await changedInCabin(db, { what: 'bioX2' });
+
+    const { automatic, interest } = await attend(db, appointmentId, [bio]);
+
+    expect(automatic[0]).toMatchObject({
+      salesPersonId: cabinId, serviceInstanceId: bio.id, scheme: 'cabin_change', origin: 'automatic', status: 'pending',
+    });
+    expect(Number(automatic[0]!.commissionAmount)).toBe(30);
+    expect(interest).toHaveLength(1);
+    expect(interest[0]).toMatchObject({ salesPersonId: sellerId, scheme: 'sales' });
+    expect(Number(interest[0].commissionAmount)).toBe(50); // 10 % del HIFU
+  });
+
+  dbIt('venta adicional en cabina (el servicio de interés sí se hizo): cabina cobra «por venta»', async (db) => {
+    const patientId = await newPatient(db);
+    const hifu = await sell(db, patientId, 'hifu');
+    const appointmentId = await book(db, patientId, [hifu.id], 'attended');
+    await db.$transaction((tx) => addAppointmentInterests(tx, appointmentId, [hifu.id]));
+    const bio = await sell(db, patientId, 'bioX2', { createdById: cabinId, saleOrigin: 'upsell' });
+    await db.session.create({ data: { appointmentId, serviceInstanceId: bio.id, sessionNumber: 1 } });
+
+    const { automatic, interest } = await attend(db, appointmentId, [hifu, bio]);
+
+    expect(automatic[0]).toMatchObject({ salesPersonId: sellerId, scheme: 'sales' });
+    expect(Number(automatic[0]!.commissionAmount)).toBe(50);
+    expect(automatic[1]).toMatchObject({ salesPersonId: cabinId, scheme: 'cabin_sale' });
+    expect(Number(automatic[1]!.commissionAmount)).toBe(50);
+    expect(interest).toEqual([]);
+  });
+
+  dbIt('un cambio y además otra venta en la misma cita: el primero es cambio, el segundo venta', async (db) => {
+    const { patientId, appointmentId, bio } = await changedInCabin(db, { what: 'bioX2' });
+    const extra = await sell(db, patientId, 'bioX2', { createdById: cabinId, saleOrigin: 'upsell' });
+    await db.session.create({ data: { appointmentId, serviceInstanceId: extra.id, sessionNumber: 1 } });
+
+    const { automatic } = await attend(db, appointmentId, [extra, bio]);
+
+    const byPackage = new Map(automatic.map((c) => [c!.serviceInstanceId, c!.scheme]));
+    expect(byPackage.get(bio.id)).toBe('cabin_change');
+    expect(byPackage.get(extra.id)).toBe('cabin_sale');
+  });
+
+  dbIt('manda el rol y no cómo se vendió: personal de cabina que separa la cita cobra «por venta»', async (db) => {
+    const patientId = await newPatient(db);
+    const bio = await sell(db, patientId, 'bioX2', { createdById: cabinId });
+    const appointmentId = await book(db, patientId, [bio.id], 'attended');
+
+    const { automatic } = await attend(db, appointmentId, [bio]);
+
+    expect(automatic[0]).toMatchObject({ salesPersonId: cabinId, scheme: 'cabin_sale' });
+    expect(Number(automatic[0]!.commissionAmount)).toBe(50);
+  });
+
+  dbIt('administración cuenta como personal de cabina', async (db) => {
+    const patientId = await newPatient(db);
+    const bio = await sell(db, patientId, 'bioX2', { createdById: adminId });
+    const appointmentId = await book(db, patientId, [bio.id], 'attended');
+
+    const { automatic } = await attend(db, appointmentId, [bio]);
+
+    expect(automatic[0]).toMatchObject({ salesPersonId: adminId, scheme: 'cabin_sale' });
+    expect(Number(automatic[0]!.commissionAmount)).toBe(50);
+  });
+
+  dbIt('la vendedora cobra ese mismo paquete con el cuadro de vendedores', async (db) => {
+    const patientId = await newPatient(db);
+    const bio = await sell(db, patientId, 'bioX2');
+    const appointmentId = await book(db, patientId, [bio.id], 'attended');
+
+    const { automatic } = await attend(db, appointmentId, [bio]);
+
+    expect(automatic[0]).toMatchObject({ salesPersonId: sellerId, scheme: 'sales' });
+    expect(Number(automatic[0]!.commissionAmount)).toBe(90);
+  });
+
+  dbIt('deshacer la atención cancela la de cabina y vuelve a nacer igual al atender de nuevo', async (db) => {
+    const { appointmentId, bio } = await changedInCabin(db, { what: 'bioX2' });
+    const first = (await attend(db, appointmentId, [bio])).automatic[0]!;
+
+    await db.$transaction((tx) => releasePackageCommissions(tx, appointmentId));
+    expect(await db.commission.findUnique({ where: { id: first.id } })).toMatchObject({ status: 'cancelled' });
+
+    const again = (await attend(db, appointmentId, [bio])).automatic[0]!;
+    expect(again.id).not.toBe(first.id);
+    expect(again).toMatchObject({ scheme: 'cabin_change' });
+    expect(Number(again.commissionAmount)).toBe(30);
+  });
+
+  dbIt('la segunda sesión del paquete no genera otra comisión de cabina', async (db) => {
+    const { appointmentId, bio } = await changedInCabin(db, { what: 'bioX2' });
+    await attend(db, appointmentId, [bio]);
+
+    const second = await book(db, bio.patientId, [], 'attended');
+    await db.session.create({ data: { appointmentId: second, serviceInstanceId: bio.id, sessionNumber: 2 } });
+
+    expect((await attend(db, second, [bio])).automatic).toEqual([null]);
   });
 });
 

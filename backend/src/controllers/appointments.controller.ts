@@ -18,7 +18,11 @@ import {
   removeAppointmentInterests,
   SALE_ORIGIN,
 } from '../services/appointmentInterest.service';
-import { ensureInterestCommissions } from '../services/interestCommission.service';
+import {
+  cabinChangePackageIds,
+  ensureInterestCommissions,
+  findUnperformedInterests,
+} from '../services/interestCommission.service';
 import { setNegotiatedPrice } from '../services/serviceInstancePricing.service';
 import { lockPaymentOrder, recalculatePaymentOrder } from '../services/paymentOrderBalance.service';
 import { parseChangeReason, recordReschedule, recordStatusChange } from '../services/appointmentChanges.service';
@@ -1154,13 +1158,20 @@ export const markAsAttended = async (req: Request, res: Response): Promise<void>
       );
       const serviceInstanceIds = [...serviceInstances.keys()].sort();
       await lockPackageCommissions(tx, serviceInstanceIds);
+      // Lo vendido en cabina que ocupó el lugar de un servicio de interés es un
+      // «cambio»: al personal de cabina se le paga con ese cuadro del paquete.
+      const attendedPackages = [...serviceInstances.values()];
+      const unperformedInterests = await findUnperformedInterests(tx, id, attendedPackages);
+      const cabinChanges = cabinChangePackageIds(attendedPackages, unperformedInterests.length);
       for (const serviceInstanceId of serviceInstanceIds) {
-        await ensurePackageCommission(tx, serviceInstances.get(serviceInstanceId)!, id);
+        await ensurePackageCommission(tx, serviceInstances.get(serviceInstanceId)!, id, {
+          replacedInterest: cabinChanges.has(serviceInstanceId),
+        });
       }
 
       // Y la de quien separó la cita por un servicio de interés que en cabina
       // se cambió por otro (su paquete ya no existe).
-      await ensureInterestCommissions(tx, id, [...serviceInstances.values()]);
+      await ensureInterestCommissions(tx, id, attendedPackages, unperformedInterests);
 
       return updatedAppointment;
     });
