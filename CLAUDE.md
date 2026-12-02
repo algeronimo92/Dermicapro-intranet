@@ -474,6 +474,11 @@ single instance, a consolidated order, creation from a list of
   `replayed`); with a different patient, amount or method it is 409.
 - `POST /balance-withdrawals/:id/void` `{ reason }` (admin only) gives the money
   back to the balance; the row keeps who voided it and why. Never deleted.
+- `GET /balance-withdrawals` (admin only, like `GET /payments`): every
+  withdrawal of the clinic, newest first; filters `method`, `search` (patient
+  name or DNI), `includeVoided=true`, `page`, `limit`; `totals` cover everything
+  that matches the filters, not just the page. Shown in Pagos → «Dinero
+  devuelto» (`components/payments/WithdrawalsPanel.tsx`), where it can be voided.
 - Giving money back is always two records: first the money becomes balance
   (concluding a treatment, changing package) and then it is withdrawn here.
 - Cash: `services/dashboard/cashBox.metrics.ts` → `cashToday` in the admin

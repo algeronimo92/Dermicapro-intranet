@@ -134,6 +134,8 @@ const adminActions = [
   ['POST', '/service-instances/package/conclude/revert/preview'], ['POST', '/service-instances/package/conclude/revert'],
   // Anular un retiro de saldo reintegra el dinero: sólo administración.
   ['POST', '/balance-withdrawals/withdrawal/void'],
+  // La lista de retiros de toda la clínica, igual que la de pagos.
+  ['GET', '/balance-withdrawals'],
   // Deudas pendientes de toda la clínica: sólo administración.
   ['GET', '/debts'], ['GET', '/debts/export'],
 ];
