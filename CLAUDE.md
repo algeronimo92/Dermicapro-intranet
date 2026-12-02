@@ -347,6 +347,19 @@ App.tsx (routing) → Pages → Components
 - Cancelling an appointment releases the unpaid debt of a package left without
   sessions (`releaseOrphanedServiceInstanceDebt`), except for a concluded
   package or one with adjustments.
+- Cancelling never cancels the treatment, but it asks: `PUT /appointments/:id`
+  with `status: 'cancelled'` and `DELETE /appointments/:id` return
+  `packagesWithoutAppointment` (packages of that appointment left with no live
+  session in any non-cancelled appointment, no attended session and not
+  concluded; the packages are locked first so two concurrent cancels cannot both
+  miss it). The screens then ask «¿va a reagendar o ya no lo quiere?»
+  (`PackagesWithoutAppointmentPrompt`); «Ya no lo quiere» is the normal
+  conclusion flow (paid money goes to balance). «Sesiones pendientes» in
+  Nueva cita says why each treatment is still there (`utils/pendingTreatment.ts`)
+  and offers the same action. `GET /patients/:id` returns per treatment
+  `servicePackage` and `lastCancelledAppointment` (latest cancellation whose
+  session number has no new appointment, same rule as `withoutNewDate` in
+  Debts, `cancelledSessionNumber` for renumbered packages).
 - `ServiceInstance.completedSessions` is never written (always 0). Sessions done
   are counted from attended appointments (`countAttendedSessions`); the payment
   order endpoints return them as `attendedSessions`.

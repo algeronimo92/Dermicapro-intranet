@@ -1,5 +1,11 @@
 import React from 'react';
 import { Order } from '../types';
+import {
+  pendingTreatmentFacts,
+  pendingTreatmentProgress,
+  pendingTreatmentReason,
+  stopTreatmentLabel,
+} from '../utils/pendingTreatment';
 
 interface SessionInForm {
   orderId?: string;
@@ -11,12 +17,18 @@ interface PendingSessionsPickerProps {
   orders: Order[];
   sessionsInForm: SessionInForm[];
   onAdd: (order: Order) => void;
+  /**
+   * «Ya no lo quiere» / «Concluir tratamiento»: la página abre el flujo de
+   * concluir. Sin esta función (quien no puede concluir) la acción no se ofrece.
+   */
+  onStop?: (order: Order) => void;
 }
 
 const PendingSessionsPicker: React.FC<PendingSessionsPickerProps> = ({
   orders,
   sessionsInForm,
   onAdd,
+  onStop,
 }) => {
   if (orders.length === 0) return null;
 
@@ -37,11 +49,11 @@ const PendingSessionsPicker: React.FC<PendingSessionsPickerProps> = ({
         {orders.map(order => {
           const allAs = order.appointmentServices || [];
 
-          const active    = allAs.filter((a: any) => {
+          const active    = allAs.filter((a) => {
             const s = a.appointment?.status;
             return s === 'attended' || s === 'reserved' || s === 'in_progress';
           });
-          const attended  = active.filter((a: any) => a.appointment?.status === 'attended').length;
+          const attended  = active.filter((a) => a.appointment?.status === 'attended').length;
           const scheduled = active.length;
           const total     = order.totalSessions;
 
@@ -49,6 +61,15 @@ const PendingSessionsPicker: React.FC<PendingSessionsPickerProps> = ({
           const free           = total - scheduled - inFormCount;
           const canAdd         = free > 0;
           const nextSessionNum = scheduled + inFormCount + 1;
+
+          const facts = pendingTreatmentFacts(order);
+          const baseName = order.service?.name || 'Servicio';
+          const serviceName = order.servicePackage?.label ? `${baseName} (${order.servicePackage.label})` : baseName;
+          // Concluir quita las sesiones agendadas del tratamiento. Si una es de la
+          // cita que se está editando, el formulario quedaría con una sesión que ya
+          // no existe: desde aquí no se ofrece.
+          const hasSavedSessionHere = sessionsInForm.some(s => s.orderId === order.id && !!s.appointmentServiceId);
+          const stopLabel = stopTreatmentLabel(facts.attended);
 
           return (
             <div
@@ -63,8 +84,9 @@ const PendingSessionsPicker: React.FC<PendingSessionsPickerProps> = ({
               {/* Info + progress dots */}
               <div className="psp-info">
                 <div className="psp-name">
-                  {order.service?.name || 'Servicio'}
+                  {serviceName}
                 </div>
+                <div className="psp-reason">{pendingTreatmentReason(order)}</div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <div style={{ display: 'flex', gap: 4 }}>
@@ -95,15 +117,16 @@ const PendingSessionsPicker: React.FC<PendingSessionsPickerProps> = ({
                     })}
                   </div>
 
-                  <span style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>
-                    {attended}/{total} completadas
-                    {scheduled > attended ? ` · ${scheduled - attended} reservada${scheduled - attended > 1 ? 's' : ''}` : ''}
-                    {free > 0 ? ` · ${free} libre${free > 1 ? 's' : ''}` : ''}
+                  <span className="psp-progress">
+                    {pendingTreatmentProgress(order)}
+                    {facts.scheduled > 0 ? ` · ${facts.scheduled} ya con cita` : ''}
+                    {inFormCount > 0 ? ` · ${inFormCount} en esta cita` : ''}
                   </span>
                 </div>
               </div>
 
               {/* Action */}
+              <div className="psp-actions">
               {canAdd ? (
                 <button
                   type="button"
@@ -131,6 +154,22 @@ const PendingSessionsPicker: React.FC<PendingSessionsPickerProps> = ({
                   ) : 'Todas agendadas'}
                 </span>
               )}
+              {onStop && !hasSavedSessionHere && (
+                <button
+                  type="button"
+                  className="psp-stop-btn"
+                  onClick={() => onStop(order)}
+                  aria-label={`${stopLabel}: ${serviceName}`}
+                >
+                  {stopLabel}
+                </button>
+              )}
+              {onStop && hasSavedSessionHere && (
+                <span className="psp-stop-note">
+                  Tiene una sesión guardada en esta cita. Para {facts.attended > 0 ? 'concluirlo' : 'cancelarlo'}, ve a la ficha del paciente.
+                </span>
+              )}
+              </div>
             </div>
           );
         })}
