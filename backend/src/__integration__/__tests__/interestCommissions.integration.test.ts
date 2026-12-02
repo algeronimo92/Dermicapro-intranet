@@ -186,14 +186,14 @@ beforeAll(async () => {
   }
   await prisma.service.createMany({
     data: [
-      { id: hifuId, name: `HIFU ${hifuId}`, commissionType: 'percentage', commissionRate: 0.1 },
-      { id: bioId, name: `Bioestimulador ${bioId}`, commissionType: 'fixed', commissionFixedAmount: 80 },
+      { id: hifuId, name: `HIFU ${hifuId}`, unitPrice: 500 },
+      { id: bioId, name: `Bioestimulador ${bioId}`, unitPrice: 1200 },
     ],
   });
   await prisma.servicePackage.createMany({
     data: [
-      { id: hifuX1, serviceId: hifuId, sessions: 1, price: 500, unitPrice: 500, label: 'x1' },
-      { id: bioX1, serviceId: bioId, sessions: 1, price: 1200, unitPrice: 1200, label: 'x1' },
+      { id: hifuX1, serviceId: hifuId, sessions: 1, price: 500, unitPrice: 500, label: 'x1', commissionType: 'percentage', commissionRate: 0.1 },
+      { id: bioX1, serviceId: bioId, sessions: 1, price: 1200, unitPrice: 1200, label: 'x1', commissionType: 'fixed', commissionFixedAmount: 80 },
     ],
   });
 }, 30_000);

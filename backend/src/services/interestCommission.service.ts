@@ -71,9 +71,7 @@ export async function ensureInterestCommissions(
       }],
     },
     include: {
-      service: {
-        select: { name: true, commissionType: true, commissionRate: true, commissionFixedAmount: true },
-      },
+      service: { select: { name: true } },
       servicePackage: {
         select: { commissionType: true, commissionRate: true, commissionFixedAmount: true },
       },
@@ -85,7 +83,7 @@ export async function ensureInterestCommissions(
   const done = [...new Set(soldInCabin.map((pkg) => pkg.service.name))].join(', ');
   const created: Commission[] = [];
   for (const interest of unperformed) {
-    const effective = resolveEffectiveCommission(interest.service, interest.servicePackage);
+    const effective = resolveEffectiveCommission(interest.servicePackage);
     const { commissionRate, commissionAmount } = calculateCommissionAmount(interest.price, effective);
     created.push(await tx.commission.create({
       data: {
