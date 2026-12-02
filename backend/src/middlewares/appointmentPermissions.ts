@@ -59,8 +59,19 @@ export const authorizeAppointment = (action: Action) => async (
       case 'edit': {
         const editsDetails = ['scheduledDate', 'durationMinutes', 'sessionOperations']
           .some(key => req.body?.[key] !== undefined);
-        // Los asistentes pueden cambiar el estado, pero no editar detalles.
-        allowed = isStaff && (!editsDetails || isAdmin || (editable && (isSales || isMedical)));
+        // Los asistentes pueden cambiar el estado, pero no editar detalles. La
+        // excepción es vender una golden offer con el paciente en atención:
+        // cualquier personal de cabina puede (regla del dueño), y sólo eso.
+        const operations = req.body?.sessionOperations;
+        const onlySellsGoldenOffer = role === ROLES.ASSISTANT
+          && appointment.status === 'in_progress'
+          && req.body?.scheduledDate === undefined && req.body?.durationMinutes === undefined
+          && operations !== null && typeof operations === 'object' && operations.goldenOffer !== undefined
+          && Object.keys(operations).every((key) => key === 'goldenOffer' || key === 'toDelete')
+          && (operations.toDelete === undefined
+            || (Array.isArray(operations.toDelete) && operations.toDelete.length <= 1));
+        allowed = isStaff
+          && (!editsDetails || isAdmin || (editable && (isSales || isMedical)) || onlySellsGoldenOffer);
         const targetStatus = req.body?.status;
         if (targetStatus !== undefined && targetStatus !== appointment.status) {
           allowed = allowed && (transitions[`${appointment.status}:${targetStatus}`]?.includes(role ?? '') ?? false);

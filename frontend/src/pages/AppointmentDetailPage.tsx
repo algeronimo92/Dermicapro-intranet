@@ -11,6 +11,9 @@ import { UploadPhotosModal } from '../components/UploadPhotosModal';
 import { StateTransitionSelector } from '../components/StateTransitionSelector';
 import { PackageGroupView } from '../components/PackageGroupView';
 import { ChangePackageModal } from '../components/ChangePackageModal';
+import { GoldenOfferModal } from '../components/GoldenOfferModal';
+import { canSellGoldenOffer } from '../utils/goldenOffer';
+import '../styles/golden-offer.css';
 import { soles } from '../utils/conclusionSummary';
 import { ImageViewer } from '../components/ImageViewer';
 import { PatientDebtSummary } from '../components/PatientDebtSummary';
@@ -30,7 +33,7 @@ import { ConfirmModal } from '../components/ConfirmModal';
 import { PackagesWithoutAppointmentPrompt } from '../components/PackagesWithoutAppointmentPrompt';
 import { useToast } from '../contexts/ToastContext';
 import { apiErrorMessage } from '../utils/apiError';
-import { Info, Store } from 'lucide-react';
+import { Gift, Info, Store } from 'lucide-react';
 import commissionsService, { Commission } from '../services/commissions.service';
 import { ManualCommissionModal } from '../components/commissions/ManualCommissionModal';
 import { doneTreatments, summarizeVisit, visitSentence } from '../utils/appointmentInterest';
@@ -64,6 +67,8 @@ export const AppointmentDetailPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   // Tratamiento (paquete vendido) cuyo paquete se está cambiando, y el aviso de lo que pasó.
   const [changingPackageId, setChangingPackageId] = useState<string | null>(null);
+  // «Golden offer»: la vende el personal de cabina con el paciente en atención.
+  const [sellingGoldenOffer, setSellingGoldenOffer] = useState(false);
   const [packageNotice, setPackageNotice] = useState<string | null>(null);
   // Sube tras un cambio de paquete: el resumen financiero del paciente vuelve a pedirse.
   const [financialsVersion, setFinancialsVersion] = useState(0);
@@ -408,6 +413,14 @@ export const AppointmentDetailPage: React.FC = () => {
   const canChangePackage = hasPermission(appointment.status, 'canChangePackage', userRole);
   const roleName = typeof userRole === 'string' ? userRole : userRole?.name;
   const seesCommissions = roleName === Role.admin || roleName === Role.sales;
+  const sellsGoldenOffer = canSellGoldenOffer(roleName, appointment.status);
+  // Lo que la golden offer puede reemplazar: los tratamientos de hoy que no son ya de una oferta.
+  const replaceableTreatments = (appointment.appointmentServices ?? [])
+    .filter((svc) => svc.serviceInstance && !svc.serviceInstance.goldenOfferSaleId)
+    .map((svc) => ({
+      sessionId: svc.id,
+      name: [svc.serviceInstance!.service?.name, svc.serviceInstance!.servicePackage?.label].filter(Boolean).join(' · '),
+    }));
   // «Registrar comisión» de una venta en cabina: sólo con la cita atendida.
   const canRegisterCommission = hasPermission(appointment.status, 'canRegisterCommission', userRole);
   const treatmentsDone = doneTreatments(appointment.appointmentServices);
@@ -886,6 +899,20 @@ export const AppointmentDetailPage: React.FC = () => {
               </p>
             )}
 
+            {sellsGoldenOffer && (
+              <div className="golden-offer-entry" data-testid="golden-offer-entry">
+                <span>¿El paciente quiere la golden offer? Puede cambiar su servicio por ella o llevarla además.</span>
+                <button
+                  type="button"
+                  className="pkg-action-btn"
+                  data-testid="golden-offer-button"
+                  onClick={() => setSellingGoldenOffer(true)}
+                >
+                  <Gift size={14} aria-hidden="true" /> Golden offer
+                </button>
+              </div>
+            )}
+
             <p className="services-subtitle">
               {appointment.appointmentServices.length} sesión{appointment.appointmentServices.length > 1 ? 'es' : ''} incluida{appointment.appointmentServices.length > 1 ? 's' : ''}
             </p>
@@ -898,14 +925,26 @@ export const AppointmentDetailPage: React.FC = () => {
               readOnly={true}
               renderGroupNote={(group) => {
                 const treatment = treatmentsDone.find(t => t.serviceInstanceId === group.orderId);
+                const sold = appointment.appointmentServices?.find(svc => svc.serviceInstanceId === group.orderId)?.serviceInstance;
+                if (sold?.isGift) {
+                  return (
+                    <>
+                      <span className="gift-badge" data-testid="gift-badge">
+                        <Gift size={12} aria-hidden="true" />
+                        Regalo
+                      </span>
+                      <span>Regalo de la golden offer: no se cobra.</span>
+                    </>
+                  );
+                }
                 if (treatment?.saleOrigin !== 'upsell') return null;
                 return (
                   <>
                     <span className="sale-origin-badge" data-testid="upsell-badge">
                       <Store size={12} aria-hidden="true" />
-                      Venta en cabina
+                      {sold?.goldenOfferSaleId ? 'Golden offer' : 'Venta en cabina'}
                     </span>
-                    <span>No genera comisión automática; se registra a mano.</span>
+                    <span>Vendido en cabina: la comisión es de quien lo vendió y nace al atender la cita.</span>
                   </>
                 );
               }}
@@ -1786,6 +1825,21 @@ export const AppointmentDetailPage: React.FC = () => {
         <ImageViewer images={viewerImages} initialIndex={viewerIndex} onClose={closeViewer} />
       )}
     </div>
+
+    {sellingGoldenOffer && (
+      <GoldenOfferModal
+        appointmentId={appointment.id}
+        treatments={replaceableTreatments}
+        onClose={() => setSellingGoldenOffer(false)}
+        onSold={async (notice) => {
+          setSellingGoldenOffer(false);
+          setPackageNotice(notice);
+          // Tratamientos, deuda y saldo a favor cambiaron: se vuelve a pedir todo.
+          setFinancialsVersion(version => version + 1);
+          await Promise.all([loadAppointment(appointment.id, true), loadPatientData(appointment.patientId)]);
+        }}
+      />
+    )}
 
     {changingPackageId && (
       <ChangePackageModal

@@ -45,8 +45,13 @@ export const CONCLUDE_REASONS = {
   patient_declined: 'El paciente no desea continuar',
   adverse_reaction: 'Reacción al tratamiento',
   relocation: 'Mudanza o viaje',
+  /** Sólo para el regalo de una golden offer: no lo quiso o no lo toleró. No se cobra. */
+  gift_declined: 'El cliente desistió del regalo',
   other: 'Otro',
 } as const;
+
+/** Motivo reservado al regalo de una golden offer. */
+export const GIFT_DECLINED_REASON = 'gift_declined' satisfies keyof typeof CONCLUDE_REASONS;
 
 export type ConcludeReason = keyof typeof CONCLUDE_REASONS;
 
@@ -274,6 +279,68 @@ export interface PackageState {
   balance: Decimal;
   sessions: PackageSession[];
   order: (ConclusionOrderInput & { id: string }) | null;
+  /** Es el regalo de una golden offer. */
+  isGift: boolean;
+  /**
+   * Regalos de la misma golden offer que el paciente ya se hizo: si abandona lo
+   * pagado, dejan de ser regalo y se cobran a precio de lista. Vacío si este
+   * paquete no es lo pagado de una golden offer o ya está concluido.
+   */
+  giftCharges: GiftCharge[];
+}
+
+export interface GiftCharge {
+  serviceInstanceId: string;
+  serviceName: string;
+  attendedSessions: number;
+  /** Lo que pasa a costar: sesiones hechas a precio de sesión suelta, sin pasar de su precio de lista. */
+  amount: Decimal;
+  discountAfter: Decimal;
+  /** Su orden de pago (null = sin orden: queda pendiente de cobro). */
+  paymentOrderId: string | null;
+}
+
+/**
+ * Los regalos ya hechos de la golden offer de `instance` (lo pagado de la oferta).
+ * Regla del dueño: si el paciente se hizo el regalo y abandona el tratamiento
+ * pagado, el regalo se cobra a precio de lista.
+ */
+async function loadGiftCharges(
+  db: Db,
+  instance: { id: string; goldenOfferSaleId: string | null; isGift: boolean; concludedAt: Date | null },
+): Promise<GiftCharge[]> {
+  if (!instance.goldenOfferSaleId || instance.isGift || instance.concludedAt) return [];
+  const gifts = await db.serviceInstance.findMany({
+    where: { goldenOfferSaleId: instance.goldenOfferSaleId, isGift: true, id: { not: instance.id }, finalPrice: 0 },
+    select: {
+      id: true, originalPrice: true, unitSessionPrice: true, paymentOrderId: true,
+      service: { select: { name: true } },
+      servicePackage: { select: { unitPrice: true } },
+      appointmentServices: {
+        where: { deletedAt: null, appointment: { status: 'attended' } },
+        select: { id: true },
+      },
+    },
+    orderBy: { id: 'asc' },
+  });
+  return gifts
+    .filter((gift) => gift.appointmentServices.length > 0)
+    .map((gift) => {
+      const attended = gift.appointmentServices.length;
+      const amount = Prisma.Decimal.min(
+        gift.originalPrice,
+        (gift.unitSessionPrice ?? gift.servicePackage.unitPrice).times(attended),
+      );
+      return {
+        serviceInstanceId: gift.id,
+        serviceName: gift.service.name,
+        attendedSessions: attended,
+        amount,
+        discountAfter: gift.originalPrice.minus(amount),
+        paymentOrderId: gift.paymentOrderId,
+      };
+    })
+    .filter((gift) => gift.amount.greaterThan(0));
 }
 
 /** Todo lo que hace falta para calcular, leído de una vez. */
@@ -285,6 +352,7 @@ export async function loadPackageState(db: Db, serviceInstanceId: string): Promi
       originalPrice: true, finalPrice: true, discount: true,
       unitSessionPrice: true, unitSessionPriceSource: true,
       concludedAt: true, concludeReason: true, paymentOrderId: true,
+      goldenOfferSaleId: true, isGift: true,
       service: { select: { name: true } },
       servicePackage: { select: { label: true, unitPrice: true } },
       patient: { select: { accountBalance: true } },
@@ -299,6 +367,8 @@ export async function loadPackageState(db: Db, serviceInstanceId: string): Promi
     },
   });
   if (!instance) throw new AppError('Tratamiento no encontrado', 404);
+
+  const giftCharges = await loadGiftCharges(db, instance);
 
   let order: PackageState['order'] = null;
   if (instance.paymentOrderId) {
@@ -316,7 +386,13 @@ export async function loadPackageState(db: Db, serviceInstanceId: string): Promi
       id: paymentOrder.id,
       totalBefore: paymentOrder.totalAmount,
       statusBefore: paymentOrder.status,
-      otherPackagesTotal: others.reduce((sum, other) => sum.plus(other.finalPrice), ZERO),
+      // Los regalos de la misma orden que pasan a cobrarse suben el total que
+      // queda: lo pagado los cubre antes de devolver nada a saldo.
+      otherPackagesTotal: others
+        .reduce((sum, other) => sum.plus(other.finalPrice), ZERO)
+        .plus(giftCharges
+          .filter((gift) => gift.paymentOrderId === paymentOrder.id)
+          .reduce((sum, gift) => sum.plus(gift.amount), ZERO)),
       otherPackages: others.length,
       paidNet: await getOrderPaidNet(db, paymentOrder.id),
     };
@@ -348,6 +424,8 @@ export async function loadPackageState(db: Db, serviceInstanceId: string): Promi
       scheduledDate: session.appointment.scheduledDate,
     })),
     order,
+    isGift: instance.isGift,
+    giftCharges,
   };
 }
 
@@ -444,6 +522,10 @@ export interface ConclusionSummary {
   }[];
   /** La comisión de quien vendió el paquete no cambia al concluir. */
   hasCommission: boolean;
+  /** Es el regalo de una golden offer: concluirlo es «el cliente desistió del regalo». */
+  isGift: boolean;
+  /** Regalos ya hechos de su golden offer que pasan a cobrarse a precio de lista. */
+  giftCharges: { serviceInstanceId: string; serviceName: string; attendedSessions: number; amount: number }[];
   /** Lo que impide concluir ahora mismo (vacío = se puede). */
   blockers: string[];
 }
@@ -511,6 +593,13 @@ function summarize(state: PackageState, figures: ConclusionFigures, leftEmpty: R
       }))
       .sort((a, b) => a.scheduledDate.getTime() - b.scheduledDate.getTime()),
     hasCommission: state.hasCommission,
+    isGift: state.isGift,
+    giftCharges: state.giftCharges.map((gift) => ({
+      serviceInstanceId: gift.serviceInstanceId,
+      serviceName: gift.serviceName,
+      attendedSessions: gift.attendedSessions,
+      amount: money(gift.amount),
+    })),
     blockers: blockersOf(state),
   };
 }
@@ -677,6 +766,16 @@ async function concludeInTransaction(
   }
   const [blocker] = blockersOf(state);
   if (blocker) throw new AppError(blocker, 409);
+  // «Desistió del regalo» es del regalo, y el regalo no tiene otro motivo: así
+  // la ficha dice siempre por qué no se hizo.
+  if ((input.reason === GIFT_DECLINED_REASON) !== state.isGift) {
+    throw new AppError(
+      state.isGift
+        ? 'Este tratamiento es un regalo: conclúyalo con el motivo «El cliente desistió del regalo»'
+        : 'Ese motivo es sólo para el regalo de una golden offer',
+      400,
+    );
+  }
 
   const figures = figuresOf(state);
   if (!figures.creditAmount.equals(input.expectedCreditAmount)) {
@@ -711,6 +810,20 @@ async function concludeInTransaction(
   }
   // Su reserva, si la tenía, ya es saldo a favor del paciente y se conserva.
   await cancelEmptiedAppointments(tx, leftEmpty, SESSION_DELETE_REASON, userId);
+
+  // 2.5 Los regalos de su golden offer que el paciente ya se hizo dejan de ser
+  //     regalo: se cobran a precio de lista. Los de esta misma orden entran en
+  //     el recálculo de abajo; los de otra orden recalculan la suya.
+  for (const gift of state.giftCharges) {
+    await tx.serviceInstance.update({
+      where: { id: gift.serviceInstanceId },
+      data: { finalPrice: gift.amount, discount: gift.discountAfter },
+    });
+    if (gift.paymentOrderId && gift.paymentOrderId !== state.order?.id) {
+      await lockPaymentOrder(tx, gift.paymentOrderId);
+      await recalculatePaymentOrder(tx, gift.paymentOrderId);
+    }
+  }
 
   // 3. La orden de pago, con el recálculo único.
   let orderAfter: { total: Decimal; status: string } | null = null;
@@ -782,6 +895,7 @@ async function concludeInTransaction(
     credited: figures.creditAmount.toFixed(2),
     removed_sessions: removed.length,
     cancelled_appointments: leftEmpty.size,
+    gifts_charged: state.giftCharges.map((gift) => ({ id: gift.serviceInstanceId, amount: gift.amount.toFixed(2) })),
   }));
 
   return toResult(adjustment, false);
@@ -926,17 +1040,53 @@ export async function revertConclusion(
     prisma.$transaction((tx) => revertInTransaction(tx, userId, serviceInstanceId, input)));
 }
 
+/**
+ * Deshace el cobro de los regalos que hizo la conclusión de lo pagado de una
+ * golden offer: vuelven a S/ 0. Un regalo sólo tiene precio por ese camino.
+ * Devuelve las órdenes de pago (distintas de la del paquete) que hay que recalcular.
+ */
+async function restoreChargedGifts(
+  tx: Db,
+  serviceInstanceId: string,
+  instance: { paymentOrderId: string | null; goldenOfferSaleId: string | null; isGift: boolean },
+): Promise<string[]> {
+  if (!instance.goldenOfferSaleId || instance.isGift) return [];
+  const charged = await tx.serviceInstance.findMany({
+    where: {
+      goldenOfferSaleId: instance.goldenOfferSaleId, isGift: true,
+      id: { not: serviceInstanceId }, finalPrice: { gt: 0 },
+    },
+    select: { id: true, originalPrice: true, paymentOrderId: true },
+  });
+  for (const gift of charged) {
+    await tx.serviceInstance.update({
+      where: { id: gift.id },
+      data: { finalPrice: 0, discount: gift.originalPrice },
+    });
+  }
+  return [...new Set(charged
+    .map((gift) => gift.paymentOrderId)
+    .filter((orderId): orderId is string => orderId !== null && orderId !== instance.paymentOrderId))].sort();
+}
+
 async function revertInTransaction(
   tx: Db,
   userId: string,
   serviceInstanceId: string,
   input: RevertInput,
 ): Promise<AdjustmentResult> {
-  const found = await tx.serviceInstance.findUnique({ where: { id: serviceInstanceId }, select: { paymentOrderId: true } });
+  const found = await tx.serviceInstance.findUnique({
+    where: { id: serviceInstanceId },
+    select: { paymentOrderId: true, goldenOfferSaleId: true, isGift: true, concludedAt: true },
+  });
   if (!found) throw new AppError('Tratamiento no encontrado', 404);
 
   if (found.paymentOrderId) await lockPaymentOrder(tx, found.paymentOrderId);
   await lockPackageCommissions(tx, [serviceInstanceId]);
+
+  // Si al concluir se cobraron regalos de su golden offer, vuelven a ser
+  // regalo antes de leer nada: el resto del cálculo ya los ve en S/ 0.
+  const otherOrdersOfGifts = found.concludedAt ? await restoreChargedGifts(tx, serviceInstanceId, found) : [];
 
   const state = await loadPackageState(tx, serviceInstanceId);
   if (!state.concludedAt) throw new AppError('Este tratamiento no está concluido', 409);
@@ -1028,6 +1178,11 @@ async function revertInTransaction(
     if (!recalculated.totalAmount.equals(figures.order.totalAfter) || recalculated.status !== figures.order.statusAfter) {
       throw new AppError(CHANGED_WHILE_SAVING, 409);
     }
+  }
+
+  for (const orderId of otherOrdersOfGifts) {
+    await lockPaymentOrder(tx, orderId);
+    await recalculatePaymentOrder(tx, orderId);
   }
 
   console.log(JSON.stringify({

@@ -38,6 +38,11 @@ export const DB_TABLES: DbTable[] = [
   { name: 'services',                       label: 'Servicios',                   module: 'Servicios' },
   { name: 'service_packages',               label: 'Paquetes de servicios',       module: 'Servicios' },
   { name: 'service_instances',              label: 'Paquetes vendidos',           module: 'Servicios' },
+  // Golden offers: el catálogo sólo lo edita administración (dueño de la tabla);
+  // una venta se anota y nunca se edita.
+  { name: 'golden_offers',                  label: 'Golden offers',               module: 'Servicios', allowed: ['SELECT'] },
+  { name: 'golden_offer_items',             label: 'Servicios de cada golden offer', module: 'Servicios', allowed: ['SELECT'] },
+  { name: 'golden_offer_sales',             label: 'Ventas de golden offer',      module: 'Servicios', allowed: ['SELECT', 'INSERT'] },
   { name: 'ordenes_de_pago',                label: 'Órdenes de pago',             module: 'Pagos' },
   { name: 'payments',                       label: 'Pagos',                       module: 'Pagos' },
   { name: 'commissions',                    label: 'Comisiones',                  module: 'Pagos' },

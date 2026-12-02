@@ -41,6 +41,16 @@ Se ha implementado un módulo completo y profesional para gestionar las comision
 - Si el paquete se cambia por otro **antes** de la primera sesión, la comisión
   todavía no existe y nacerá sobre el paquete nuevo
 
+### 2.0 **Golden offer** (3-dic-2026)
+- Conjunto de servicios distintos que se vende junto, con uno de regalo (hoy:
+  bioestimulador a S/ 2000 + 1 sesión de HIFU Rostro + Papada de regalo)
+- La vende **sólo el personal de cabina**, con la cita en atención, desde el
+  botón «Golden offer» de la cita; se cobra una **separación mínima** (S/ 500)
+- **Comisión total de la oferta (S/ 50), repartida:** quien separó la cita cobra
+  lo de su servicio de interés y quien la vendió en cabina, el resto. El regalo
+  no comisiona
+- Reglas completas y decisiones: `ESPECIFICACION_COMISIONES_Y_GOLDEN_OFFER.md`
+
 ### 2.1 **Servicio de interés, venta en cabina y comisión manual** (2-dic-2026)
 - La cita guarda su **servicio de interés** (con qué se separó). Cita y comisión
   muestran «vino por» y «se hizo»

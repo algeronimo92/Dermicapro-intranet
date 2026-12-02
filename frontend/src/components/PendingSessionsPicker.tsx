@@ -1,4 +1,5 @@
 import React from 'react';
+import { GiftBadge } from './GiftBadge';
 import { Order } from '../types';
 import {
   pendingTreatmentFacts,
@@ -69,7 +70,8 @@ const PendingSessionsPicker: React.FC<PendingSessionsPickerProps> = ({
           // cita que se está editando, el formulario quedaría con una sesión que ya
           // no existe: desde aquí no se ofrece.
           const hasSavedSessionHere = sessionsInForm.some(s => s.orderId === order.id && !!s.appointmentServiceId);
-          const stopLabel = stopTreatmentLabel(facts.attended);
+          // El regalo de una golden offer no se «concluye»: el paciente desiste de él.
+          const stopLabel = order.isGift ? 'No quiere el regalo' : stopTreatmentLabel(facts.attended);
 
           return (
             <div
@@ -84,7 +86,7 @@ const PendingSessionsPicker: React.FC<PendingSessionsPickerProps> = ({
               {/* Info + progress dots */}
               <div className="psp-info">
                 <div className="psp-name">
-                  {serviceName}
+                  {serviceName} <GiftBadge isGift={order.isGift} />
                 </div>
                 <div className="psp-reason">{pendingTreatmentReason(order)}</div>
 
