@@ -27,7 +27,7 @@ const doneAction = (overrides: Partial<DoneAction> = {}): DoneAction => ({
   patientId: 'p2',
   appointmentId: 'a1',
   pendingKind: 'unmarked',
-  text: 'Listo: marcada como no asistió',
+  text: 'Listo: se registró que no asistió',
   scope: 'here',
   snapshot: patient('p2'),
   index: 1,
@@ -87,7 +87,7 @@ describe('filas abiertas', () => {
     expect(isRowOpen(toggleRow(opened, 'p1'), 'p1')).toBe(false);
   });
 
-  it('con «Citas sin marcar» y «No asistieron…» se abren solas y se pueden cerrar', () => {
+  it('con «Falta registrar si asistieron» y «No asistieron…» se abren solas y se pueden cerrar', () => {
     for (const attention of ['unmarked', 'missed']) {
       const view = read(`attention=${attention}`);
       expect(isRowOpen(view, 'p1')).toBe(true);
@@ -110,7 +110,7 @@ describe('filas después de una acción', () => {
     const rows = displayRows([patient('p1'), patient('p3')], [doneAction()], 'here');
     expect(rows.map((row) => [row.debtor.patient.id, row.resolved]))
       .toEqual([['p1', false], ['p2', true], ['p3', false]]);
-    expect(rows[1].done[0].text).toBe('Listo: marcada como no asistió');
+    expect(rows[1].done[0].text).toBe('Listo: se registró que no asistió');
   });
 
   it('al cambiar de página, aviso o filtro deja de mostrarse', () => {
@@ -134,7 +134,7 @@ describe('filas después de una acción', () => {
     // Sigue resuelta (o ahora pide otra cosa): el «Listo» se queda, y la lista es la misma.
     expect(dropPendingAgain(done, [withSession(null)])).toBe(done);
     expect(dropPendingAgain(done, [withSession('missed')])).toBe(done);
-    // Otra vez «sin marcar»: su línea y sus botones deben volver a verse.
+    // Otra vez falta registrar si asistió: su línea y sus botones deben volver a verse.
     expect(dropPendingAgain(done, [withSession('unmarked')])).toEqual([]);
     expect(dropPendingAgain([], [withSession('unmarked')])).toEqual([]);
   });

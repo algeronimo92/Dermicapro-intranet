@@ -17,10 +17,21 @@ import {
   shortDay,
   shortDayTime,
   treatmentsLine,
+  type DebtSignalKind,
 } from '../../utils/debtTexts';
 import type { DebtDisplayRow } from '../../utils/debtsView';
 
 export const DEBT_COLUMNS = 6;
+
+const UNMARKED_HELP = 'La cita ya pasó y nadie registró si el paciente asistió. Abre el detalle para resolverlo.';
+const ATTENDED_UNPAID_HELP = 'Parte de lo que debe: sesiones que ya se hicieron y todavía no paga. No se suma.';
+
+/** Qué quiere decir cada etiqueta de la fila, para quien pasa el cursor; «No asistió y sin nueva fecha» se explica sola. */
+const SIGNAL_HELP: Partial<Record<DebtSignalKind, string>> = {
+  unmarked: UNMARKED_HELP,
+  withoutNewDate: 'Una sesión se quedó sin cita, por una cancelación o porque no asistió, y todavía no tiene nueva fecha.',
+  attendedUnpaid: ATTENDED_UNPAID_HELP,
+};
 
 /** La fila no se abre ni se cierra si se estaba seleccionando texto o si el clic fue en un enlace o un botón. */
 function isPlainRowClick(event: MouseEvent<HTMLElement>): boolean {
@@ -90,11 +101,13 @@ export function DebtorRow({ row, open, onToggle, onAction, onLeave }: {
               </Link>
               <span className="debts-row__treatments" title={treatments.title}>{treatments.text}</span>
               <span className="debts-row__third">
-                {!resolved && signal && <DebtSignalTag kind={signal.kind} label={signal.label} />}
+                {!resolved && signal && (
+                  <DebtSignalTag kind={signal.kind} label={signal.label} title={SIGNAL_HELP[signal.kind]} />
+                )}
                 {!resolved && otherSignals.length > 0 && (
                   <span className="debts-row__more" title={otherSignals.map((other) => other.label).join(' · ')}>
-                    +{otherSignals.length}
-                    <span className="sr-only"> más: {otherSignals.map((other) => other.label).join(', ')}</span>
+                    +{otherSignals.length} más
+                    <span className="sr-only">: {otherSignals.map((other) => other.label).join(', ')}</span>
                   </span>
                 )}
                 {!signal && last && <span className="debts-row__last-narrow">Última cita: {last.text}</span>}
@@ -118,8 +131,8 @@ export function DebtorRow({ row, open, onToggle, onAction, onLeave }: {
         <td className="debts-cell debts-cell--debt" data-label="Debe">
           <span className="debts-cell__main">{money(debtor.debt)}</span>
           {debtor.attendedUnpaid > 0 && (
-            <span className="debts-cell__sub debts-row__attended" title="Atendido sin pagar">
-              ya atendido {money(debtor.attendedUnpaid)}
+            <span className="debts-cell__sub debts-row__attended" title={ATTENDED_UNPAID_HELP}>
+              incluye {money(debtor.attendedUnpaid)} de sesiones hechas
             </span>
           )}
         </td>
@@ -131,7 +144,7 @@ export function DebtorRow({ row, open, onToggle, onAction, onLeave }: {
             </span>
           )}
           <span className="debts-cell__sub" title={debtor.lastPaymentAt ? formatDate(debtor.lastPaymentAt) : undefined}>
-            {debtor.lastPaymentAt ? `Último pago ${daysText(daysSince(debtor.lastPaymentAt))}` : 'Sin pagos'}
+            {debtor.lastPaymentAt ? `Último pago ${daysText(daysSince(debtor.lastPaymentAt))}` : 'Sin ningún pago'}
           </span>
         </td>
         <td className="debts-cell" data-label="Sesiones">
@@ -148,7 +161,7 @@ export function DebtorRow({ row, open, onToggle, onAction, onLeave }: {
         </td>
         <td className="debts-cell debts-cell--last" data-label="Última cita">
           {last && debtor.lastAppointment ? (
-            <span className="debts-cell__main" title={formatDate(debtor.lastAppointment.scheduledDate, SHORT_DAY)}>
+            <span className="debts-cell__main" title={last.tone === 'unmarked' ? UNMARKED_HELP : formatDate(debtor.lastAppointment.scheduledDate, SHORT_DAY)}>
               <DebtStatusLabel tone={last.tone} text={last.text} />
             </span>
           ) : (

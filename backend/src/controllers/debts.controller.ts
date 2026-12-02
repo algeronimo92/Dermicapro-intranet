@@ -39,20 +39,20 @@ const APPOINTMENT_STATUS_LABELS: Record<DebtAppointmentStatus, string> = {
 
 /**
  * Estado de la última cita. Una cita de un día anterior que sigue agendada o
- * en atención es «Sin marcar», igual que en la pantalla y en los contadores.
+ * en atención es «Falta registrar si asistió», igual que en la pantalla y en los contadores.
  */
 export function lastAppointmentLabel(appointment: NonNullable<PatientDebt['lastAppointment']>, now: Date): string {
   const pending = appointment.status === 'reserved' || appointment.status === 'in_progress';
   const todayStart = clinicDayStartUtc(clinicDateKey(now));
-  if (pending && appointment.scheduledDate.getTime() < todayStart.getTime()) return 'Sin marcar';
+  if (pending && appointment.scheduledDate.getTime() < todayStart.getTime()) return 'Falta registrar si asistió';
   return APPOINTMENT_STATUS_LABELS[appointment.status];
 }
 
 export const ATTENTION_LABELS: Record<DebtAttention, string> = {
   comingSoon: 'vienen hoy o mañana',
-  unmarked: 'con cita sin marcar',
+  unmarked: 'falta registrar si asistieron',
   missed: 'no asistieron y no tienen nueva fecha',
-  attendedUnpaid: 'atendido sin pagar',
+  attendedUnpaid: 'con sesiones hechas sin pagar',
   noNextAppointment: 'sin próxima cita',
 };
 
@@ -109,14 +109,14 @@ const itemLabel = (item: DebtItem) => (item.kind === 'unbilled' ? 'Sin orden de 
 const treatmentName = (t: DebtTreatment) => (t.packageLabel ? `${t.serviceName} ${t.packageLabel}` : t.serviceName);
 const treatmentsText = (treatments: readonly DebtTreatment[]) =>
   treatments
-    .map((t) => `${treatmentName(t)} (${t.attendedSessions} de ${t.totalSessions} sesiones)`)
+    .map((t) => `${treatmentName(t)} (${t.attendedSessions} de ${t.totalSessions} sesiones hechas)`)
     .join('; ');
 const allTreatments = (d: PatientDebt) => d.items.flatMap((item) => item.treatments);
 
-/** Lo que el conteo de «Reagendó» no alcanza a ver; va al pie de las hojas que lo muestran. */
+/** Qué cuenta «Cambios de fecha» y lo que no alcanza a ver; va al pie de las hojas que lo muestran. */
 const RESCHEDULED_NOTE =
-  '«Reagendó» cuenta las veces que una sesión pasó a otra cita y los cambios de fecha de una misma cita. ' +
-  'Los cambios de fecha anteriores al historial de citas no quedaron registrados y no se cuentan.';
+  'Cambios de fecha: veces que una sesión cambió de fecha, la haya cambiado el paciente o la clínica. ' +
+  'Puede faltar algún cambio de fecha antiguo: antes no se guardaban.';
 
 function addNote(sheet: ExcelJS.Worksheet, text: string): void {
   sheet.addRow([]);
@@ -145,10 +145,10 @@ export function buildDebtsWorkbook(debtors: readonly PatientDebt[], filters: str
     { header: 'Pagado', width: 13, numFmt: MONEY },
     { header: 'Total', width: 13, numFmt: MONEY },
     { header: 'Deuda desde', width: 13, numFmt: DAY },
-    { header: 'Días', width: 8, numFmt: '0' },
+    { header: 'Días debiendo', width: 14, numFmt: '0' },
     { header: 'Último pago', width: 13, numFmt: DAY },
     { header: 'Sesiones hechas', width: 15, numFmt: '0' },
-    { header: 'Sesiones del tratamiento', width: 22, numFmt: '0' },
+    { header: 'Sesiones en total', width: 17, numFmt: '0' },
     { header: 'Última cita', width: 13, numFmt: DAY },
     { header: 'Estado de la última cita', width: 22 },
     { header: 'Próxima cita', width: 13, numFmt: DAY },
@@ -158,10 +158,10 @@ export function buildDebtsWorkbook(debtors: readonly PatientDebt[], filters: str
     { header: 'Asistió', width: 9, numFmt: '0' },
     { header: 'No asistió', width: 11, numFmt: '0' },
     { header: 'Canceladas', width: 11, numFmt: '0' },
-    { header: 'Sin marcar', width: 11, numFmt: '0' },
-    { header: 'Reagendó', width: 10, numFmt: '0' },
+    { header: 'Falta registrar si asistió', width: 24, numFmt: '0' },
+    { header: 'Cambios de fecha', width: 17, numFmt: '0' },
     { header: 'Sesiones sin nueva fecha', width: 22, numFmt: '0' },
-    { header: 'Atendido sin pagar', width: 18, numFmt: MONEY },
+    { header: 'Sesiones hechas sin pagar', width: 24, numFmt: MONEY },
   ], debtors.map((d) => [
     patientName(d),
     d.patient.dni,
@@ -191,9 +191,10 @@ export function buildDebtsWorkbook(debtors: readonly PatientDebt[], filters: str
   ]));
   addNote(
     patients,
-    'Asistió, No asistió, Canceladas y Sin marcar son citas de los tratamientos que debe. ' +
-      'Sin marcar: citas de días anteriores que siguen agendadas o en atención. ' +
-      'Atendido sin pagar es parte de «Debe», no se suma. ' + RESCHEDULED_NOTE,
+    'Asistió, No asistió, Canceladas y Falta registrar si asistió son citas de los tratamientos que debe. ' +
+      'Falta registrar si asistió: la cita ya pasó y nadie registró si el paciente asistió; ' +
+      'hay que registrar la atención o dejarla como «No asistió». ' +
+      'Sesiones hechas sin pagar es parte de «Debe», no se suma. ' + RESCHEDULED_NOTE,
   );
 
   const detail = workbook.addWorksheet('Detalle');
@@ -228,14 +229,14 @@ export function buildDebtsWorkbook(debtors: readonly PatientDebt[], filters: str
     { header: 'Tratamiento', width: 30 },
     { header: 'Paquete', width: 16 },
     { header: 'Precio', width: 13, numFmt: MONEY },
-    { header: 'Tipo de deuda', width: 18 },
+    { header: 'Tipo', width: 18 },
     { header: 'Sesiones hechas', width: 15, numFmt: '0' },
-    { header: 'Sesiones del tratamiento', width: 22, numFmt: '0' },
+    { header: 'Sesiones en total', width: 17, numFmt: '0' },
     { header: 'Asistió', width: 9, numFmt: '0' },
     { header: 'No asistió', width: 11, numFmt: '0' },
     { header: 'Canceladas', width: 11, numFmt: '0' },
-    { header: 'Sin marcar', width: 11, numFmt: '0' },
-    { header: 'Reagendó', width: 10, numFmt: '0' },
+    { header: 'Falta registrar si asistió', width: 24, numFmt: '0' },
+    { header: 'Cambios de fecha', width: 17, numFmt: '0' },
     { header: 'Sesiones sin nueva fecha', width: 22, numFmt: '0' },
     { header: 'Vendió', width: 28 },
     { header: 'Concluido', width: 10 },

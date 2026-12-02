@@ -25,7 +25,7 @@ interface Props {
 /**
  * Dar una nueva fecha a una cita. Si la cita sigue reservada, se mueve; si el
  * paciente no asistió, el servidor crea una cita nueva sólo para las sesiones
- * que siguen sin fecha y la falta sigue contada.
+ * que siguen sin fecha y el «No asistió» sigue contado.
  */
 export const AppointmentRescheduleModal: React.FC<Props> = ({ target, onClose, onRescheduled, onStale }) => {
   // 'YYYY-MM-DDTHH:mm' en hora local; vacío mientras falte la fecha o la hora.
@@ -78,7 +78,7 @@ export const AppointmentRescheduleModal: React.FC<Props> = ({ target, onClose, o
           <AppointmentActionSummary target={target} />
           <p className="aptact-lead">
             {missed
-              ? `Se crea una cita nueva ${sessionsRef(target.treatments)}. La falta del ${shortDay(target.date)} sigue contando.`
+              ? `Se crea una cita nueva ${sessionsRef(target.treatments)}. El «No asistió» del ${shortDay(target.date)} sigue contando.`
               : 'Esta misma cita pasa a la nueva fecha.'}
           </p>
         </div>
@@ -95,7 +95,7 @@ export const AppointmentRescheduleModal: React.FC<Props> = ({ target, onClose, o
           <p className="aptact-warning">
             <AlertTriangle size={16} strokeWidth={2} aria-hidden="true" />
             <span>
-              Ya recibió {money(target.attendedUnpaid)} en sesiones sin pagar: acuerda el pago antes de darle fecha.
+              Tiene {money(target.attendedUnpaid)} en sesiones hechas sin pagar: acuerda el pago antes de darle fecha.
             </span>
           </p>
         )}

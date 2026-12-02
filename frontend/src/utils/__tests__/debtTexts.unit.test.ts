@@ -26,7 +26,7 @@ import {
 
 /**
  * Cómo se dice en «Deudas» lo que el servidor ya contó. Las reglas (qué es una
- * cita sin marcar, qué falta no tiene nueva fecha) vienen resueltas en
+ * cita en la que falta registrar si asistió, qué «No asistió» no tiene nueva fecha) vienen resueltas en
  * `needsAction` y en los contadores; aquí sólo se comprueba el texto.
  */
 
@@ -120,10 +120,10 @@ describe('sessionStatus', () => {
     expect(sessionStatus(session({ status: 'in_progress' }))).toEqual({ text: 'En atención', tone: 'neutral' });
   });
 
-  it('una cita que el servidor marcó como pendiente es «Sin marcar»', () => {
+  it('una cita que el servidor marcó como pendiente es «Falta registrar si asistió»', () => {
     expect(sessionStatus(session({ status: 'reserved', needsAction: 'unmarked' })))
-      .toEqual({ text: 'Sin marcar', tone: 'unmarked' });
-    expect(sessionStatus(session({ status: 'in_progress', needsAction: 'unmarked' })).text).toBe('Sin marcar');
+      .toEqual({ text: 'Falta registrar si asistió', tone: 'unmarked' });
+    expect(sessionStatus(session({ status: 'in_progress', needsAction: 'unmarked' })).text).toBe('Falta registrar si asistió');
   });
 
   it('una cancelada dice cuándo y quién la canceló, si se sabe', () => {
@@ -141,8 +141,8 @@ describe('sessionStatus', () => {
 describe('countersParts', () => {
   it('omite los ceros y usa los nombres del Excel', () => {
     expect(countersParts(counters({ attended: 3, noShow: 2, cancelled: 1, rescheduled: 1 })))
-      .toEqual(['Asistió 3', 'No asistió 2', 'Canceladas 1', 'Reagendó 1']);
-    expect(countersParts(counters({ unmarked: 1 }))).toEqual(['Sin marcar 1']);
+      .toEqual(['Asistió 3', 'No asistió 2', 'Canceladas 1', 'Cambios de fecha 1']);
+    expect(countersParts(counters({ unmarked: 1 }))).toEqual(['Falta registrar 1']);
     expect(countersParts(counters())).toEqual([]);
   });
 });
@@ -190,12 +190,12 @@ describe('lastAppointmentNote', () => {
     expect(note.text).toMatch(/^No asistió · /);
   });
 
-  it('sólo es «Sin marcar» si el servidor la marcó como pendiente', () => {
+  it('sólo es «Falta registrar» si el servidor la marcó como pendiente', () => {
     const date = new Date(2026, 10, 14, 9, 0).toISOString();
     const last = { id: 'apt1', scheduledDate: date, status: 'reserved' as const };
     const pending = debtor([treatment({ sessions: [session({ needsAction: 'unmarked' })] })]);
     expect(lastAppointmentNote(pending, last, now).tone).toBe('unmarked');
-    expect(lastAppointmentNote(pending, last, now).text).toMatch(/^Sin marcar · 14 /);
+    expect(lastAppointmentNote(pending, last, now).text).toMatch(/^Falta registrar · 14 /);
 
     // Una cita de hoy más temprano sigue reservada, pero todavía no es un pendiente.
     const today = debtor([treatment({ sessions: [session()] })]);
@@ -231,7 +231,7 @@ describe('la fila: una sola señal y un renglón de tratamientos', () => {
       attendedUnpaid: 300,
     });
     expect(debtSignals(all).map((signal) => signal.label))
-      .toEqual(['Cita sin marcar', 'No asistió y sin nueva fecha', 'Atendido sin pagar']);
+      .toEqual(['Falta registrar si asistió', 'No asistió y sin nueva fecha', 'Sesiones hechas sin pagar']);
     expect(debtSignals(debtor([treatment()]))).toEqual([]);
   });
 
@@ -289,7 +289,7 @@ describe('por resolver', () => {
   });
 
   it('dice por qué está por resolver', () => {
-    expect(pendingReason('unmarked')).toBe('pasó y no está marcada');
+    expect(pendingReason('unmarked')).toBe('falta registrar si asistió');
     expect(pendingReason('missed')).toBe('no asistió y no tiene nueva fecha');
   });
 
@@ -306,13 +306,13 @@ describe('después de actuar', () => {
   const oldDate = new Date(2026, 10, 14, 16, 30).toISOString();
 
   it('la línea «Listo» dice lo que se hizo', () => {
-    expect(doneText('noShow')).toBe('Listo: marcada como no asistió');
+    expect(doneText('noShow')).toBe('Listo: se registró que no asistió');
     expect(doneText('cancel')).toBe('Listo: cita cancelada');
     expect(doneText('reschedule', newDate, now)).toMatch(/^Listo: reagendada para el 9 dic/);
   });
 
   it('el aviso lleva el dato concreto', () => {
-    expect(doneToast('noShow', oldDate, undefined, now)).toMatch(/^Cita del 14 nov\.? marcada como No asistió$/);
+    expect(doneToast('noShow', oldDate, undefined, now)).toMatch(/^Cita del 14 nov\.?: se registró que no asistió$/);
     expect(doneToast('cancel', oldDate, undefined, now)).toMatch(/^Cita del 14 nov\.? cancelada$/);
     expect(doneToast('reschedule', oldDate, { newDate, created: false }, now)).toMatch(/^Cita del 14 nov\.? reagendada para el 9 dic/);
     expect(doneToast('reschedule', oldDate, { newDate, created: true }, now)).toMatch(/^Se creó una cita nueva para el 9 dic/);
@@ -323,24 +323,24 @@ describe('después de actuar', () => {
     expect(all).toMatch(/^Se creó una cita nueva para el 9 dic/);
     expect(all).not.toMatch(/no pas/);
     expect(doneToast('reschedule', oldDate, { newDate, created: true, carriedSessions: 1, skippedSessions: 1 }, now))
-      .toMatch(/con 1 sesión\. 1 sesión no pasó porque ya tenía otra cita$/);
+      .toMatch(/con 1 sesión\. 1 sesión no se incluyó porque ya tenía otra cita$/);
     expect(doneToast('reschedule', oldDate, { newDate, created: true, carriedSessions: 2, skippedSessions: 2 }, now))
-      .toMatch(/con 2 sesiones\. 2 sesiones no pasaron porque ya tenían otra cita$/);
+      .toMatch(/con 2 sesiones\. 2 sesiones no se incluyeron porque ya tenían otra cita$/);
     // Una cita reservada que se mueve lleva todas sus sesiones: el aviso no cambia.
     expect(doneToast('reschedule', oldDate, { newDate, created: false, carriedSessions: 2, skippedSessions: 0 }, now))
       .toMatch(/^Cita del 14 nov\.? reagendada para el 9 dic/);
   });
 });
 
-describe('avisos «Para resolver hoy»', () => {
+describe('avisos «Por resolver»', () => {
   it('salen todos, también los que están en cero, y «Todos» al final', () => {
     const chips = attentionChips(summary({ unmarked: 5, attendedUnpaid: 9 }));
     expect(chips.map((chip) => [chip.value, chip.count])).toEqual([
       ['comingSoon', 0], ['unmarked', 5], ['missed', 0], ['attendedUnpaid', 9], ['noNextAppointment', 0], ['', 91],
     ]);
-    expect(chips[1].label).toBe('Citas sin marcar');
+    expect(chips[1].label).toBe('Falta registrar si asistieron');
     expect(chips[2].label).toBe('No asistieron y no tienen nueva fecha');
-    expect(chips[3].label).toBe('Atendido sin pagar S/ 2,300.00');
+    expect(chips[3].label).toBe('Sesiones hechas sin pagar · S/ 2,300.00');
     expect(chips[5].label).toBe('Todos');
   });
 
@@ -369,7 +369,7 @@ describe('lista vacía', () => {
 
   it('cada aviso tiene su texto', () => {
     expect(emptyState({ ...none, attention: 'unmarked' }, summary({ missed: 8 }))).toEqual({
-      message: 'No hay citas pasadas sin marcar. Todo al día.',
+      message: 'Todas las citas pasadas ya tienen registrado si asistieron. Todo al día.',
       action: { kind: 'attention', value: 'missed', label: 'Ver los que no asistieron y no tienen nueva fecha (8)' },
     });
     expect(emptyState({ ...none, attention: 'unmarked' }, summary()).action).toBeNull();
@@ -390,11 +390,11 @@ describe('lista vacía', () => {
 describe('textos de las ventanas', () => {
   const line = { serviceInstanceId: 'si1', serviceName: 'HIFU facial', packageLabel: 'x4', sessionNumber: 2 as number | null, totalSessions: 4 };
 
-  it('dice qué sesión queda libre', () => {
-    expect(freedSessionsText([line])).toBe('La sesión 2 queda libre para darle otra fecha.');
-    expect(freedSessionsText([{ ...line, sessionNumber: null }])).toBe('La sesión queda libre para darle otra fecha.');
+  it('dice a qué sesión se le podrá dar nueva fecha', () => {
+    expect(freedSessionsText([line])).toBe('A la sesión 2 se le podrá dar nueva fecha.');
+    expect(freedSessionsText([{ ...line, sessionNumber: null }])).toBe('A la sesión se le podrá dar nueva fecha.');
     expect(freedSessionsText([line, { ...line, serviceInstanceId: 'si2' }]))
-      .toBe('Las sesiones de esta cita quedan libres para darles otra fecha.');
+      .toBe('A las sesiones de esta cita se les podrá dar nueva fecha.');
   });
 
   it('dice para qué sesión es la cita nueva', () => {
@@ -402,6 +402,6 @@ describe('textos de las ventanas', () => {
     expect(sessionsRef([{ ...line, sessionNumber: null }])).toBe('para la misma sesión');
     // Con varias sesiones sólo pasan las que siguen sin fecha.
     expect(sessionsRef([line, { ...line, serviceInstanceId: 'si2' }]))
-      .toBe('sólo para las sesiones que siguen sin fecha; las que ya tienen otra cita no se repiten');
+      .toBe('solo para las sesiones que todavía no tienen nueva fecha');
   });
 });

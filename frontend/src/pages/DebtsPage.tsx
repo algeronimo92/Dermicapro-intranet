@@ -56,7 +56,7 @@ const SORT_OPTIONS = [
   { value: 'debt', label: 'Mayor deuda primero' },
   { value: 'oldest', label: 'Deuda más antigua primero' },
   { value: 'lastPayment', label: 'Más tiempo sin pagar primero' },
-  { value: 'attendedUnpaid', label: 'Más atendido sin pagar' },
+  { value: 'attendedUnpaid', label: 'Más sesiones hechas sin pagar primero' },
   { value: 'nextAppointment', label: 'Próxima cita más cercana primero' },
 ];
 
