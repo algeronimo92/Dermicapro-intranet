@@ -54,6 +54,12 @@ describe('Cancelar cita', () => {
     cy.get('.sts-confirm__ok').click();
 
     cy.get('.status-badge-large', { timeout: 8000 }).should('contain.text', 'Cancelada');
+
+    // Era la única cita de un tratamiento recién vendido: se pregunta qué pasa con él.
+    cy.contains('Tratamiento sin cita', { timeout: 8000 }).should('be.visible');
+    cy.contains('¿El paciente va a reagendar o ya no quiere el tratamiento?').should('be.visible');
+    cy.contains('button', 'Va a reagendar').click();
+    cy.contains('Tratamiento sin cita').should('not.exist');
   });
 
   it('el modal de cancelación se puede rechazar', () => {

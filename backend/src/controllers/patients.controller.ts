@@ -6,6 +6,8 @@ import { hashPassword } from '../utils/password';
 import { BALANCE_PAYMENTS, getBalanceMovements } from '../services/patientBalanceHistory.service';
 import { getRefundedNetByOrder, orderBalance } from '../services/paymentOrderBalance.service';
 import { getPackageEvents, groupByPackage } from '../services/packageHistory.service';
+import { APPOINTMENT_CANCELLED_REASON, OCCUPYING_STATUSES } from '../services/appointmentSessions.service';
+import { cancelledSessionNumber } from '../services/debts.service';
 
 export const getAllPatients = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -188,6 +190,7 @@ export const getPatientById = async (req: Request, res: Response): Promise<void>
         orders: {
           include: {
             service: true,
+            servicePackage: { select: { id: true, label: true, sessions: true } },
             appointmentServices: {
               where: { deletedAt: null },   // excluir sesiones soft-deleted
               include: {
@@ -236,11 +239,54 @@ export const getPatientById = async (req: Request, res: Response): Promise<void>
     const refunded = await getRefundedNetByOrder(prisma, paymentOrderIds);
     const packageEvents = groupByPackage(await getPackageEvents(prisma, { patientId: id }));
 
+    // La última cita cancelada de cada tratamiento que sigue sin nueva fecha.
+    // Cancelar una cita quita sus sesiones, así que arriba no llegan: sin esto
+    // la pantalla no puede decir «su cita del 7 dic se canceló el 2 dic» de un
+    // tratamiento que quedó sin cita. Misma regla que «sin nueva fecha» en
+    // Deudas: si ese número de sesión ya tiene otra cita (agendada o hecha), la
+    // cancelación es historia; y una anterior al último cambio de paquete tiene
+    // la numeración vieja, así que no se puede saber y no se muestra.
+    const orderIds = patient.orders.map((o) => o.id);
+    const cancelledSessions = await prisma.session.findMany({
+      where: {
+        serviceInstanceId: { in: orderIds },
+        deleteReason: APPOINTMENT_CANCELLED_REASON,
+        deletedAt: { not: null },
+        appointment: { status: 'cancelled' },
+      },
+      select: {
+        serviceInstanceId: true, sessionNumber: true, deletedAt: true,
+        appointment: { select: { id: true, scheduledDate: true } },
+      },
+      orderBy: { deletedAt: 'desc' },
+    });
+    const packageChanges = cancelledSessions.length === 0 ? [] : await prisma.serviceInstanceAdjustment.groupBy({
+      by: ['serviceInstanceId'],
+      where: { serviceInstanceId: { in: orderIds }, kind: 'package_change' },
+      _max: { createdAt: true },
+    });
+    const lastPackageChange = new Map(packageChanges.map((row) => [row.serviceInstanceId, row._max.createdAt]));
+    const occupied = new Set(patient.orders.flatMap((order) => order.appointmentServices
+      .filter((s) => (OCCUPYING_STATUSES as readonly string[]).includes(s.appointment.status))
+      .map((s) => `${order.id}:${s.sessionNumber}`)));
+    const lastCancelled = new Map<string, { appointmentId: string; scheduledDate: Date; cancelledAt: Date }>();
+    for (const session of cancelledSessions) {
+      if (lastCancelled.has(session.serviceInstanceId)) continue;
+      const number = cancelledSessionNumber(session.sessionNumber, session.deletedAt, lastPackageChange.get(session.serviceInstanceId));
+      if (number === null || occupied.has(`${session.serviceInstanceId}:${number}`)) continue;
+      lastCancelled.set(session.serviceInstanceId, {
+        appointmentId: session.appointment.id,
+        scheduledDate: session.appointment.scheduledDate,
+        cancelledAt: session.deletedAt!,
+      });
+    }
+
     res.json({
       ...patient,
       orders: patient.orders.map((order) => ({
         ...order,
         packageEvents: packageEvents.get(order.id) ?? [],
+        lastCancelledAppointment: lastCancelled.get(order.id) ?? null,
         paymentOrder: order.paymentOrder && {
           ...order.paymentOrder,
           ...orderBalance(order.paymentOrder.totalAmount, order.paymentOrder.payments, refunded.get(order.paymentOrder.id)),

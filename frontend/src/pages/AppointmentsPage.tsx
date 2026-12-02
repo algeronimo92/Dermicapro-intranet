@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { appointmentsService, GetAppointmentsParams } from '../services/appointments.service';
-import { Appointment, AppointmentStatus } from '../types';
+import { Appointment, AppointmentStatus, type PackageWithoutAppointment } from '../types';
 import { Button } from '../components/Button';
 import { Select } from '../components/Select';
 import { Pagination } from '../components/Pagination';
@@ -9,6 +9,7 @@ import { TableSkeleton, Skeleton, SkeletonRegion } from '../components/ui/Skelet
 import { DatePicker } from '../components/DatePicker';
 import { Calendar } from '../components/Calendar';
 import { KanbanBoard } from '../components/KanbanBoard';
+import { PackagesWithoutAppointmentPrompt } from '../components/PackagesWithoutAppointmentPrompt';
 import { getLocalDateString, addDays } from '../utils/dateUtils';
 import '../styles/appointments-page.css';
 
@@ -22,6 +23,8 @@ export const AppointmentsPage: React.FC = () => {
   const [allAppointments, setAllAppointments] = useState<Appointment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Tratamientos que una cancelación dejó sin ninguna cita: se pregunta por ellos.
+  const [leftWithoutAppointment, setLeftWithoutAppointment] = useState<PackageWithoutAppointment[] | null>(null);
 
   const [kanbanAppointments, setKanbanAppointments] = useState<Appointment[]>([]);
   // Tras la primera carga del calendario se mantiene visible al navegar entre fechas
@@ -190,7 +193,10 @@ export const AppointmentsPage: React.FC = () => {
   };
 
   const handleKanbanStatusChange = async (appointmentId: string, newStatus: AppointmentStatus) => {
-    await appointmentsService.updateAppointment(appointmentId, { status: newStatus });
+    const updated = await appointmentsService.updateAppointment(appointmentId, { status: newStatus });
+    // Al cancelar, el servidor dice qué tratamientos quedaron sin ninguna cita: se pregunta por ellos.
+    const left = newStatus === AppointmentStatus.cancelled ? updated.packagesWithoutAppointment ?? [] : [];
+    if (left.length > 0) setLeftWithoutAppointment(left);
     loadKanbanAppointments();
   };
 
@@ -560,6 +566,16 @@ export const AppointmentsPage: React.FC = () => {
           onAttended={handleKanbanAttended}
           showCancelled={showCancelled}
           isLoading={isLoading}
+        />
+      )}
+
+      {leftWithoutAppointment && (
+        <PackagesWithoutAppointmentPrompt
+          packages={leftWithoutAppointment}
+          onDone={(stopped) => {
+            setLeftWithoutAppointment(null);
+            if (stopped.length > 0) loadKanbanAppointments();
+          }}
         />
       )}
     </div>

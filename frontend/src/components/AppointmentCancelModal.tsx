@@ -1,4 +1,5 @@
 import React, { useId, useState } from 'react';
+import type { AdjustmentResult } from '../services/serviceInstances.service';
 import { Modal } from './Modal';
 import { Button } from './Button';
 import {
@@ -7,14 +8,16 @@ import {
   type AppointmentActionTarget,
 } from './AppointmentActionSummary';
 import { appointmentsService } from '../services/appointments.service';
-import { AppointmentStatus } from '../types';
+import { PackagesWithoutAppointmentPrompt } from './PackagesWithoutAppointmentPrompt';
+import { AppointmentStatus, type PackageWithoutAppointment } from '../types';
 import { appointmentActionError, type AppointmentActionError } from '../utils/appointmentActionErrors';
 import { money } from '../utils/debtTexts';
 
 interface Props {
   target: AppointmentActionTarget;
   onClose: () => void;
-  onCancelled: () => void;
+  /** `stopped`: los tratamientos que además se cancelaron desde la pregunta. */
+  onCancelled: (stopped?: AdjustmentResult[]) => void;
   /** La cita ya no está como se veía: cerrar y volver a cargar. */
   onStale: () => void;
   /** El paciente simplemente no vino: pasar a «Registrar que no asistió». Sólo se ofrece en una cita pasada. */
@@ -24,7 +27,8 @@ interface Props {
 /**
  * Cancelar una cita, con su motivo. Cancelar nunca cambia cuánto debe el
  * paciente: el tratamiento sigue debiéndose a su precio (con orden de pago o
- * sin ella).
+ * sin ella). Si la cancelación deja un tratamiento sin ninguna cita, antes de
+ * avisar a la pantalla (`onCancelled`) se pregunta qué hacer con él.
  */
 export const AppointmentCancelModal: React.FC<Props> = ({
   target,
@@ -36,6 +40,8 @@ export const AppointmentCancelModal: React.FC<Props> = ({
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<AppointmentActionError | null>(null);
+  // La cita ya se canceló y dejó tratamientos sin ninguna cita: falta preguntar por ellos.
+  const [leftWithoutAppointment, setLeftWithoutAppointment] = useState<PackageWithoutAppointment[] | null>(null);
   const describedBy = useId();
   const hasReason = reason.trim() !== '';
 
@@ -43,18 +49,27 @@ export const AppointmentCancelModal: React.FC<Props> = ({
     try {
       setSaving(true);
       setError(null);
-      await appointmentsService.updateAppointment(target.appointmentId, {
+      const cancelled = await appointmentsService.updateAppointment(target.appointmentId, {
         status: AppointmentStatus.cancelled,
         changeReason: reason.trim(),
         expectedStatus: target.status,
         expectedScheduledDate: target.date,
       });
+      const left = cancelled.packagesWithoutAppointment ?? [];
+      if (left.length > 0) {
+        setLeftWithoutAppointment(left);
+        return;
+      }
       onCancelled();
     } catch (err) {
       setError(appointmentActionError(err, 'No se pudo cancelar la cita. Vuelve a intentar.'));
       setSaving(false);
     }
   };
+
+  if (leftWithoutAppointment) {
+    return <PackagesWithoutAppointmentPrompt packages={leftWithoutAppointment} onDone={onCancelled} />;
+  }
 
   return (
     <Modal

@@ -192,6 +192,8 @@ export interface Service {
 }
 
 export interface Order {
+  /** La última cita cancelada de este tratamiento (GET /patients/:id). */
+  lastCancelledAppointment?: { appointmentId: string; scheduledDate: string; cancelledAt: string } | null;
   id: string;
   patientId: string;
   serviceId: string;
@@ -219,6 +221,20 @@ export interface Order {
   paymentOrder?: Partial<PaymentOrder>;
   /** Historia del paquete (donde el servidor la envía: paciente y detalle de orden). */
   packageEvents?: PackageEvent[];
+}
+
+/**
+ * Tratamiento que quedó sin ninguna cita al cancelar la suya y que nunca
+ * empezó. Lo devuelve el servidor al cancelar una cita para que la pantalla
+ * pregunte: ¿el paciente va a reagendar o ya no lo quiere?
+ */
+export interface PackageWithoutAppointment {
+  /** Id del tratamiento vendido (`ServiceInstance`). */
+  id: string;
+  serviceName: string;
+  packageLabel: string | null;
+  totalSessions: number;
+  finalPrice: number;
 }
 
 /** `booking`: lo vendió quien separó la cita. `upsell`: se vendió en cabina. */

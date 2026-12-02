@@ -411,6 +411,45 @@ describe('cambios de estado con un tratamiento concluido', () => {
   });
 });
 
+describe('al cancelar, avisa de los tratamientos que quedan sin cita', () => {
+  dbIt('la única cita de un tratamiento que nunca empezó: lo devuelve para preguntar por él', async (db) => {
+    const { appointmentId, packageId } = await patientWithX3(db);
+
+    const cancelled = await edit(appointmentId, { status: 'cancelled' });
+
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.packagesWithoutAppointment).toEqual([
+      { id: packageId, serviceName: expect.stringContaining('Peel'), packageLabel: 'x3', totalSessions: 3, finalPrice: 400 },
+    ]);
+  });
+
+  dbIt('si ya tiene una sesión hecha, o le queda otra cita, no pregunta', async (db) => {
+    const { secondAppointmentId } = await startedX3(db);
+    expect((await edit(secondAppointmentId, { status: 'cancelled' })).body.packagesWithoutAppointment).toEqual([]);
+
+    const fresh = await patientWithX3(db);
+    const other = await book(fresh.patientId, [sessionOf(fresh.packageId, 2)]);
+    expect(other.status).toBe(201);
+    expect((await edit(fresh.appointmentId, { status: 'cancelled' })).body.packagesWithoutAppointment).toEqual([]);
+  });
+
+  dbIt('una falta que espera reagendarse tampoco: el tratamiento sigue en curso', async (db) => {
+    const fresh = await patientWithX3(db);
+    await setStatus(db, fresh.appointmentId, 'no_show');
+    const other = await book(fresh.patientId, [sessionOf(fresh.packageId, 2)]);
+
+    expect((await edit(other.body.id, { status: 'cancelled' })).body.packagesWithoutAppointment).toEqual([]);
+  });
+
+  dbIt('un tratamiento concluido no se vuelve a preguntar; un cambio que no cancela no trae el campo', async (db) => {
+    const { appointmentId, packageId } = await patientWithX3(db);
+    expect((await edit(appointmentId, { durationMinutes: 30 })).body).not.toHaveProperty('packagesWithoutAppointment');
+
+    await db.serviceInstance.update({ where: { id: packageId }, data: { concludedAt: new Date(), concludedById: userId } });
+    expect((await edit(appointmentId, { status: 'cancelled' })).body.packagesWithoutAppointment).toEqual([]);
+  });
+});
+
 describe('cancelar la cita y la deuda del paquete', () => {
   async function billedX3(db: PrismaClient) {
     const base = await patientWithX3(db);

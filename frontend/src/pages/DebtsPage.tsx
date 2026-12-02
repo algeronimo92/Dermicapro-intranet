@@ -227,12 +227,14 @@ export function DebtsPage() {
   const selectAttention = (value: DebtAttention | '') => update((current) => withAttention(current, value));
 
   // Tras una acción se vuelve a pedir la lista sin perder el sitio: mismos filtros, página y filas abiertas.
-  const finish = (kind: DebtActionKind, rescheduled?: RescheduleAppointmentResult) => {
+  const finish = (kind: DebtActionKind, rescheduled?: RescheduleAppointmentResult, debtChanged = false) => {
     if (!action) return;
     const { target, patientId, pendingKind } = action;
     const index = rows.findIndex((row) => row.debtor.patient.id === patientId);
     const newDate = rescheduled?.appointment.scheduledDate;
-    if (index !== -1) {
+    // Si además se canceló un tratamiento, su deuda cambió: la fila «Listo» con
+    // la deuda de antes mentiría. Se deja que la recarga muestre la real.
+    if (index !== -1 && !debtChanged) {
       const resolved: DoneAction = {
         patientId,
         appointmentId: target.appointmentId,
@@ -470,7 +472,7 @@ export function DebtsPage() {
         <AppointmentCancelModal
           target={action.target}
           onClose={() => setAction(null)}
-          onCancelled={() => finish('cancel')}
+          onCancelled={(stopped) => finish('cancel', undefined, (stopped?.length ?? 0) > 0)}
           onStale={refreshAfterStale}
           onMarkNoShowInstead={() => setAction({ ...action, kind: 'noShow' })}
         />
