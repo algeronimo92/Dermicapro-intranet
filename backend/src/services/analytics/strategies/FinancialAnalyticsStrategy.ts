@@ -2,7 +2,22 @@ import { PrismaClient } from '@prisma/client';
 import { BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
 import { FinancialAnalyticsData, AnalyticsFilters } from '../../../types/analytics.types';
 import { COLLECTED_PAYMENTS } from '../../collectedPayments';
-import { getRefundedNetByOrder, orderBalance } from '../../paymentOrderBalance.service';
+import {
+  DEBT_AGE_BUCKETS,
+  ageBucketOf,
+  clinicDaysBetween,
+  getDebtors,
+  sortDebtors,
+  summarizeDebtors,
+  type DebtAgeBucket,
+} from '../../debts.service';
+
+const AGING_LABELS: Record<DebtAgeBucket, string> = {
+  '0-30': '0-30 días',
+  '31-60': '31-60 días',
+  '61-90': '61-90 días',
+  '90+': '90+ días',
+};
 
 export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialAnalyticsData> {
   constructor(prisma: PrismaClient) {
@@ -133,66 +148,34 @@ export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialA
 
   // ==================== ACCOUNTS RECEIVABLE ====================
   private async getAccountsReceivable() {
-    const paymentOrders = await this.prisma.paymentOrder.findMany({
-      where: {
-        status: { in: ['pending', 'partial'] }
-      },
-      include: {
-        patient: { select: { firstName: true, lastName: true } },
-        payments: { select: { amountPaid: true, paymentType: true, voidedAt: true } }
-      }
-    });
-
-    // Lo que falta pagar de cada orden, con la cuenta única (sin pagos
-    // anulados, descontando lo devuelto a saldo y nunca negativo).
-    const refunded = await getRefundedNetByOrder(this.prisma, paymentOrders.map((po) => po.id));
-    const remainingOf = new Map(
-      paymentOrders.map((po) => [po.id, orderBalance(po.totalAmount, po.payments, refunded.get(po.id)).balance]),
-    );
-
-    const total = paymentOrders.reduce((sum, po) => sum + remainingOf.get(po.id)!, 0);
-
-    // Aging
+    // La misma cuenta que el módulo Deudas: lo que falta de cada orden de pago
+    // más los paquetes sin orden de pago que todavía hay que cobrar.
     const now = new Date();
-    const aging = [
-      { range: '0-30 días', amount: 0, count: 0 },
-      { range: '31-60 días', amount: 0, count: 0 },
-      { range: '61-90 días', amount: 0, count: 0 },
-      { range: '90+ días', amount: 0, count: 0 }
-    ];
+    const debtors = await getDebtors(this.prisma, now);
+    const total = summarizeDebtors(debtors).totalDebt;
 
-    paymentOrders.forEach((po) => {
-      const daysOld = Math.floor(
-        (now.getTime() - po.createdAt.getTime()) / (1000 * 60 * 60 * 24)
-      );
-      const remaining = remainingOf.get(po.id)!;
-
-      if (daysOld <= 30) {
-        aging[0].amount += remaining;
-        aging[0].count++;
-      } else if (daysOld <= 60) {
-        aging[1].amount += remaining;
-        aging[1].count++;
-      } else if (daysOld <= 90) {
-        aging[2].amount += remaining;
-        aging[2].count++;
-      } else {
-        aging[3].amount += remaining;
-        aging[3].count++;
+    // Antigüedad de cada deuda (orden de pago o paquete sin orden), en días de clínica.
+    const aging = DEBT_AGE_BUCKETS.map((bucket) => ({ bucket, range: AGING_LABELS[bucket], amount: 0, count: 0 }));
+    for (const debtor of debtors) {
+      for (const item of debtor.items) {
+        const slot = aging.find((a) => a.bucket === ageBucketOf(clinicDaysBetween(item.since, now)))!;
+        slot.amount += item.debt;
+        slot.count++;
       }
-    });
+    }
 
-    // Top debtors
-    const topDebtors = paymentOrders
-      .map((po) => ({
-        patientId: po.patientId,
-        patientName: `${po.patient.firstName} ${po.patient.lastName}`,
-        amount: remainingOf.get(po.id)!
-      }))
-      .filter((d) => d.amount > 0)
-      .sort((a, b) => b.amount - a.amount)
-      .slice(0, 10);
+    const topDebtors = sortDebtors(debtors, 'debt')
+      .slice(0, 10)
+      .map((d) => ({
+        patientId: d.patient.id,
+        patientName: `${d.patient.firstName} ${d.patient.lastName}`,
+        amount: d.debt,
+      }));
 
-    return { total, aging, topDebtors };
+    return {
+      total,
+      aging: aging.map(({ range, amount, count }) => ({ range, amount: Math.round(amount * 100) / 100, count })),
+      topDebtors,
+    };
   }
 }

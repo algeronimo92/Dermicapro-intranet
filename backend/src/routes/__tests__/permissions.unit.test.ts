@@ -14,6 +14,7 @@ import rolesRoutes from '../roles.routes';
 import settingsRoutes from '../settings.routes';
 import serviceInstancesRoutes from '../serviceInstances.routes';
 import balanceWithdrawalsRoutes from '../balanceWithdrawals.routes';
+import debtsRoutes from '../debts.routes';
 
 // El rol de PostgreSQL de cada empleado se prueba aparte; aquí sólo importa la
 // autorización de la API.
@@ -81,6 +82,10 @@ jest.mock('../../controllers/serviceInstances.controller', () => new Proxy({}, {
   get: (_target, key) => key === '__esModule' ? true : (_req: unknown, res: express.Response) => res.json({ executed: true }),
 }));
 
+jest.mock('../../controllers/debts.controller', () => new Proxy({}, {
+  get: (_target, key) => key === '__esModule' ? true : (_req: unknown, res: express.Response) => res.json({ executed: true }),
+}));
+
 jest.mock('../../controllers/appointments.controller', () => new Proxy({}, {
   get: (_target, key) => key === '__esModule' ? true : (_req: unknown, res: express.Response) => res.json({ executed: true }),
 }));
@@ -93,7 +98,7 @@ beforeAll(async () => {
   app.use(express.json());
   for (const [name, routes] of Object.entries({ appointments: appointmentsRoutes, users: usersRoutes, services: servicesRoutes, commissions: commissionsRoutes,
     analytics: analyticsRoutes, payments: paymentsRoutes, patients: patientsRoutes, roles: rolesRoutes, settings: settingsRoutes,
-    'service-instances': serviceInstancesRoutes, 'balance-withdrawals': balanceWithdrawalsRoutes })) {
+    'service-instances': serviceInstancesRoutes, 'balance-withdrawals': balanceWithdrawalsRoutes, debts: debtsRoutes })) {
     app.use(`/api/${name}`, routes);
   }
   server = await new Promise<Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
@@ -128,6 +133,8 @@ const adminActions = [
   ['POST', '/service-instances/package/conclude/revert/preview'], ['POST', '/service-instances/package/conclude/revert'],
   // Anular un retiro de saldo reintegra el dinero: sólo administración.
   ['POST', '/balance-withdrawals/withdrawal/void'],
+  // Deudas pendientes de toda la clínica: sólo administración.
+  ['GET', '/debts'], ['GET', '/debts/export'],
 ];
 describe.each(['sales', 'medical_staff', 'assistant', 'accountant'])('peticiones directas como %s', role => {
   it.each(adminActions)('deniega %s %s', async (method, path) => {
