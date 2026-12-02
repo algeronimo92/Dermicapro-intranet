@@ -11,7 +11,7 @@ import { PageListLayout } from '../components/templates';
 import { Pagination } from '../components/Pagination';
 import { useToast } from '../contexts/ToastContext';
 import { apiErrorMessage } from '../utils/apiError';
-import { commissionLabel, packageName, packageSavings } from '../utils/packagePricing';
+import { commissionTableLabels, packageName, packageSavings } from '../utils/packagePricing';
 
 export function ServicesPage() {
   const { user } = useAuth();
@@ -331,7 +331,7 @@ export function ServicesPage() {
                                   <div
                                     style={{
                                       display: 'grid',
-                                      gridTemplateColumns: '1.3fr 0.7fr 0.9fr 1fr 1.1fr 0.8fr 1.4fr',
+                                      gridTemplateColumns: '1.3fr 0.7fr 0.9fr 1fr 2fr 0.8fr 1.4fr',
                                       gap: 'var(--spacing-sm)',
                                       padding: 'var(--spacing-xs) var(--spacing-md)',
                                       background: 'rgba(0, 0, 0, 0.22)',
@@ -346,7 +346,7 @@ export function ServicesPage() {
                                     <span style={{ textAlign: 'center' }}>Sesiones</span>
                                     <span style={{ textAlign: 'right' }}>Precio</span>
                                     <span style={{ textAlign: 'right' }} title="Lo que ahorra el paciente frente a comprar las mismas sesiones sueltas">Ahorro</span>
-                                    <span style={{ textAlign: 'center' }}>Comisión</span>
+                                    <span style={{ textAlign: 'center' }} title="Según quién vende: vendedores, o personal de cabina (médico, asistentes y administración) por cambio de servicio o por venta">Comisiones</span>
                                     <span style={{ textAlign: 'center' }}>Estado</span>
                                     <span style={{ textAlign: 'center' }}>Acciones</span>
                                   </div>
@@ -355,13 +355,14 @@ export function ServicesPage() {
                                     const savings = unitPrice === null
                                       ? null
                                       : packageSavings(pkg.sessions, Number(pkg.price), unitPrice);
+                                    const commissions = commissionTableLabels(pkg);
                                     return (
                                       <div
                                         key={pkg.id}
                                         className={pkgDeleted ? 'row-deleted' : ''}
                                         style={{
                                           display: 'grid',
-                                          gridTemplateColumns: '1.3fr 0.7fr 0.9fr 1fr 1.1fr 0.8fr 1.4fr',
+                                          gridTemplateColumns: '1.3fr 0.7fr 0.9fr 1fr 2fr 0.8fr 1.4fr',
                                           gap: 'var(--spacing-sm)',
                                           alignItems: 'center',
                                           padding: 'var(--spacing-sm) var(--spacing-md)',
@@ -375,10 +376,23 @@ export function ServicesPage() {
                                         <span style={{ textAlign: 'right', color: 'var(--color-text-secondary)' }}>
                                           {savings && savings.savings > 0 ? formatPrice(savings.savings) : '—'}
                                         </span>
-                                        <span style={{ textAlign: 'center' }}>
-                                          <span className="badge" style={{ background: 'var(--color-info-alpha-10)', color: 'var(--color-info-dark)' }}>
-                                            {commissionLabel(pkg)}
-                                          </span>
+                                        <span
+                                          data-testid="package-commissions-cell"
+                                          style={{ display: 'flex', flexWrap: 'wrap', gap: 4, justifyContent: 'center' }}
+                                        >
+                                          {([
+                                            ['Vendedores', commissions.sales],
+                                            ['Cabina cambio', commissions.cabinChange],
+                                            ['Cabina venta', commissions.cabinSale],
+                                          ] as const).map(([who, amount]) => (
+                                            <span
+                                              key={who}
+                                              className="badge"
+                                              style={{ background: 'var(--color-info-alpha-10)', color: 'var(--color-info-dark)' }}
+                                            >
+                                              {who}: {amount === 'Sin comisión' ? '—' : amount}
+                                            </span>
+                                          ))}
                                         </span>
                                         <span style={{ textAlign: 'center' }}>
                                           <span className={pkg.isActive ? 'badge badge-success' : 'badge badge-error'}>

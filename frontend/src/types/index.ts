@@ -175,6 +175,13 @@ export interface ServicePackage {
   commissionType?: 'percentage' | 'fixed' | null;
   commissionRate?: number | null;
   commissionFixedAmount?: number | null;
+  /** Cuadros del personal de cabina: por cambio del servicio de interés y por venta. Sin tipo = no paga. */
+  cabinChangeCommissionType?: 'percentage' | 'fixed' | null;
+  cabinChangeCommissionRate?: number | null;
+  cabinChangeCommissionFixedAmount?: number | null;
+  cabinSaleCommissionType?: 'percentage' | 'fixed' | null;
+  cabinSaleCommissionRate?: number | null;
+  cabinSaleCommissionFixedAmount?: number | null;
   isActive: boolean;
   deletedAt?: string | null;
 }

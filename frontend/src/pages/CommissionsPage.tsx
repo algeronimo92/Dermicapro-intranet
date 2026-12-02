@@ -409,8 +409,8 @@ const CommissionsPage = () => {
   const emptyMessage = hasFilters
     ? 'Ninguna comisión coincide con estos filtros. Cambie los filtros o límpielos para ver todas.'
     : isAdmin
-      ? 'Todavía no hay comisiones. Las automáticas nacen al atender la primera sesión de un tratamiento; las de cabina se registran con «Agregar comisión».'
-      : 'Todavía no tiene comisiones. Las automáticas aparecen cuando se atiende una cita que usted separó; las de una venta en cabina se registran con «Agregar comisión».';
+      ? 'Todavía no hay comisiones. Nacen solas al atender la primera sesión de un tratamiento, para quien lo vendió (vendedores y personal de cabina, cada uno con su cuadro del paquete); un caso especial se registra con «Agregar comisión».'
+      : 'Todavía no tiene comisiones. Aparecen solas cuando se atiende un tratamiento que usted vendió, al separar la cita o en cabina; un caso especial se registra con «Agregar comisión».';
 
   if (!loadedOnce) return <TableSkeleton rows={8} columns={7} />;
 

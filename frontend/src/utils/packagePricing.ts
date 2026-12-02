@@ -71,6 +71,36 @@ export function commissionLabel(source: {
   return 'Sin comisión';
 }
 
+/**
+ * Los tres cuadros de comisión de un paquete, cada uno en palabras: vendedores,
+ * y personal de cabina por cambio del servicio de interés y por venta.
+ */
+export function commissionTableLabels(pkg: {
+  commissionType?: string | null;
+  commissionRate?: number | string | null;
+  commissionFixedAmount?: number | string | null;
+  cabinChangeCommissionType?: string | null;
+  cabinChangeCommissionRate?: number | string | null;
+  cabinChangeCommissionFixedAmount?: number | string | null;
+  cabinSaleCommissionType?: string | null;
+  cabinSaleCommissionRate?: number | string | null;
+  cabinSaleCommissionFixedAmount?: number | string | null;
+}): { sales: string; cabinChange: string; cabinSale: string } {
+  return {
+    sales: commissionLabel(pkg),
+    cabinChange: commissionLabel({
+      commissionType: pkg.cabinChangeCommissionType,
+      commissionRate: pkg.cabinChangeCommissionRate,
+      commissionFixedAmount: pkg.cabinChangeCommissionFixedAmount,
+    }),
+    cabinSale: commissionLabel({
+      commissionType: pkg.cabinSaleCommissionType,
+      commissionRate: pkg.cabinSaleCommissionRate,
+      commissionFixedAmount: pkg.cabinSaleCommissionFixedAmount,
+    }),
+  };
+}
+
 /** Cómo se nombra un paquete sin etiqueta: «Individual» el de 1 sesión, «x4» el de 4 (igual que el backend). */
 export const packageName = (pkg: { label?: string | null; sessions: number }): string =>
   pkg.label || (pkg.sessions === 1 ? 'Individual' : `x${pkg.sessions}`);

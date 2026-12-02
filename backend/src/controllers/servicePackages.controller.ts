@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import prisma from '../config/database';
-import { parsePackageCommission, touchesCommission } from '../services/commission.service';
+import { parseCabinCommissions, parsePackageCommission, touchesCommission } from '../services/commission.service';
 import { lockServiceCatalog, resolvePackagePricing, touchesPricing } from '../services/servicePackagePricing';
 
 /**
@@ -46,7 +46,7 @@ export const createPackage = async (req: Request, res: Response) => {
     const servicePackage = await prisma.$transaction(async (tx) => {
       const pricing = resolvePackagePricing(req.body, await lockedServiceUnitPrice(tx, serviceId));
       // La comisión es de este paquete: va completa, no se hereda del servicio.
-      const commission = parsePackageCommission(req.body);
+      const commission = { ...parsePackageCommission(req.body), ...parseCabinCommissions(req.body) };
 
       return tx.servicePackage.create({
         data: {
@@ -82,7 +82,11 @@ export const updatePackage = async (req: Request, res: Response) => {
     // Sólo se revisa lo que la petición toca: activar o renombrar un paquete no
     // debe fallar por su precio ni por su comisión. Si toca la comisión, llega
     // completa (ya no hay un "vacío = hereda del servicio").
-    const commission = touchesCommission(req.body) ? parsePackageCommission(req.body) : {};
+    const commission = {
+      ...(touchesCommission(req.body) ? parsePackageCommission(req.body) : {}),
+      // Los cuadros de cabina: cada uno sólo si la petición lo trae.
+      ...parseCabinCommissions(req.body),
+    };
 
     const servicePackage = await prisma.$transaction(async (tx) => {
       const pricing = touchesPricing(req.body)

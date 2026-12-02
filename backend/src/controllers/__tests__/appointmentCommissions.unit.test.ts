@@ -7,7 +7,7 @@ import {
   lockPackageCommissions,
   releasePackageCommissions,
 } from '../../services/commission.service';
-import { ensureInterestCommissions } from '../../services/interestCommission.service';
+import { ensureInterestCommissions, findUnperformedInterests } from '../../services/interestCommission.service';
 
 /**
  * Qué hace el controlador de citas con la comisión del paquete: cuándo la pide,
@@ -40,7 +40,9 @@ jest.mock('../../services/appointmentInterest.service', () => ({
   removeAppointmentInterests: jest.fn(),
 }));
 jest.mock('../../services/interestCommission.service', () => ({
+  ...jest.requireActual('../../services/interestCommission.service'),
   ensureInterestCommissions: jest.fn(),
+  findUnperformedInterests: jest.fn().mockResolvedValue([]),
 }));
 
 const ensure = ensurePackageCommission as jest.Mock;
@@ -73,6 +75,7 @@ beforeEach(() => {
   tx.appointment.update.mockResolvedValue({ id: 'apt1' });
   tx.appointment.findUniqueOrThrow.mockResolvedValue({ createdById: 'u1' });
   tx.session.findMany.mockResolvedValue([]);
+  (findUnperformedInterests as jest.Mock).mockResolvedValue([]);
   tx.serviceInstance.findMany.mockResolvedValue([]);
 });
 
@@ -210,7 +213,7 @@ describe('POST /appointments/:id/attend', () => {
     expect(res.status).not.toHaveBeenCalled();
     expect(lock).toHaveBeenCalledWith(tx, ['si-a', 'si-b']);
     expect(order).toEqual(['lock', 'si-a', 'si-b']);
-    expect(ensure).toHaveBeenCalledWith(tx, pkg('si-a'), 'apt1');
+    expect(ensure).toHaveBeenCalledWith(tx, pkg('si-a'), 'apt1', { replacedInterest: false });
   });
 
   it('también pide la de quien separó la cita por un servicio de interés que se cambió en cabina', async () => {
@@ -224,7 +227,29 @@ describe('POST /appointments/:id/attend', () => {
 
     await run(markAsAttended);
 
-    expect(ensureInterestCommissions).toHaveBeenCalledWith(tx, 'apt1', [sold]);
+    expect(ensureInterestCommissions).toHaveBeenCalledWith(tx, 'apt1', [sold], []);
+  });
+
+  it('lo vendido en cabina que ocupó el lugar de un servicio de interés se pide como cambio; lo demás, como venta', async () => {
+    storedStatus('in_progress');
+    const change = { ...pkg('si-a'), saleOrigin: 'upsell', createdAt: new Date('2026-12-02T10:00:00Z') };
+    const extra = { ...pkg('si-b'), saleOrigin: 'upsell', createdAt: new Date('2026-12-02T10:05:00Z') };
+    tx.appointment.findUnique.mockResolvedValue({
+      id: 'apt1', status: 'in_progress',
+      appointmentServices: [
+        { serviceInstanceId: 'si-b', serviceInstance: extra },
+        { serviceInstanceId: 'si-a', serviceInstance: change },
+      ],
+    });
+    tx.appointmentAttendee.count.mockResolvedValue(1);
+    const unperformed = [{ id: 'interest-1', commissions: [] }];
+    (findUnperformedInterests as jest.Mock).mockResolvedValueOnce(unperformed);
+
+    await run(markAsAttended);
+
+    expect(ensure).toHaveBeenCalledWith(tx, change, 'apt1', { replacedInterest: true });
+    expect(ensure).toHaveBeenCalledWith(tx, extra, 'apt1', { replacedInterest: false });
+    expect(ensureInterestCommissions).toHaveBeenCalledWith(tx, 'apt1', expect.any(Array), unperformed);
   });
 
   it('una cita ya atendida no vuelve a pedir comisión', async () => {

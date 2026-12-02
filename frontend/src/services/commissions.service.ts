@@ -38,6 +38,11 @@ export interface Commission {
   commissionAmount: number;
   status: 'pending' | 'approved' | 'paid' | 'cancelled' | 'rejected';
   origin?: CommissionOrigin;
+  /**
+   * Cuadro del paquete con el que se calculó: vendedores, o personal de cabina
+   * por cambio del servicio de interés o por venta. Null en las manuales.
+   */
+  scheme?: 'sales' | 'cabin_change' | 'cabin_sale' | null;
   /** No nulo: comisión de quien separó la cita por un servicio de interés que no se hizo. */
   appointmentInterestId?: string | null;
   /** Quién registró una comisión manual. */

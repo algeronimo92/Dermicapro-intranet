@@ -7,25 +7,32 @@ import { formatSoles } from './money';
  * traduce a textos y se valida lo que la persona escribe antes de enviarlo.
  */
 
-export type CommissionKind = 'automatic' | 'manual' | 'interest';
+export type CommissionKind = 'automatic' | 'manual' | 'interest' | 'cabin_change' | 'cabin_sale';
 
-type KindFields = Pick<Commission, 'origin' | 'appointmentInterestId'>;
+type KindFields = Pick<Commission, 'origin' | 'appointmentInterestId' | 'scheme'>;
 
 export function commissionKind(commission: KindFields): CommissionKind {
   if (commission.origin === 'manual') return 'manual';
-  return commission.appointmentInterestId ? 'interest' : 'automatic';
+  if (commission.appointmentInterestId) return 'interest';
+  // Las del personal de cabina salen de sus propios cuadros del paquete.
+  if (commission.scheme === 'cabin_change' || commission.scheme === 'cabin_sale') return commission.scheme;
+  return 'automatic';
 }
 
 export const COMMISSION_KIND_LABEL: Record<CommissionKind, string> = {
   automatic: 'Automática',
   manual: 'Cabina (manual)',
   interest: 'Servicio de interés',
+  cabin_change: 'Cabina: cambio',
+  cabin_sale: 'Cabina: venta',
 };
 
 export const COMMISSION_KIND_HINT: Record<CommissionKind, string> = {
   automatic: 'La generó el sistema al atender la cita: es de quien la separó.',
   manual: 'Se registró a mano por una venta hecha en cabina.',
   interest: 'Es de quien separó la cita: el paciente vino por este servicio y en cabina se cambió por otro.',
+  cabin_change: 'La generó el sistema al atender: en cabina se cambió el servicio de interés por este tratamiento. Quien separó la cita cobra aparte el suyo.',
+  cabin_sale: 'La generó el sistema al atender: este tratamiento lo vendió personal de cabina.',
 };
 
 export const COMMISSION_STATUS_LABEL: Record<string, string> = {

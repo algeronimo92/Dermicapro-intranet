@@ -2,7 +2,10 @@ import { Commission, Prisma } from '@prisma/client';
 import {
   BINDING_COMMISSIONS,
   calculateCommissionAmount,
+  commissionSchemeFor,
+  commissionSettingsOf,
   resolveEffectiveCommission,
+  sellerRoleName,
 } from './commission.service';
 import { SALE_ORIGIN } from './appointmentInterest.service';
 
@@ -12,37 +15,32 @@ type Tx = Prisma.TransactionClient;
 export interface AttendedPackage {
   id: string;
   saleOrigin?: string | null;
+  createdAt?: Date;
   service: { name: string };
 }
 
+const UNPERFORMED_INCLUDE = {
+  service: { select: { name: true } },
+  servicePackage: true,
+  // ¿Esta fila ya tiene su comisión?
+  commissions: { where: BINDING_COMMISSIONS, select: { id: true } },
+} satisfies Prisma.AppointmentInterestInclude;
+
+export type UnperformedInterest = Prisma.AppointmentInterestGetPayload<{ include: typeof UNPERFORMED_INCLUDE }>;
+
 /**
- * Comisión de quien separó la cita por un servicio de interés que no se hizo.
- *
- * La vendedora separa la cita por HIFU; en cabina el paciente termina con un
- * bioestimulador. El paquete de HIFU se eliminó al cambiarlo, así que su
- * comisión ya no puede nacer por el camino de siempre (primera sesión
- * atendida). Nace aquí, al atender la cita:
- *  - una por cada servicio de interés cuyo paquete ya no existe,
- *  - sólo si en la cita hay una venta en cabina (hubo un cambio; si el paciente
- *    simplemente no quiso el servicio, no hay nada que comisionar),
- *  - para quien lo vendió al separar, con la comisión de ese paquete del
- *    catálogo sobre el precio con que se separó.
- *
- * La venta en cabina no genera comisión sola: se registra a mano
- * (services/manualCommission.service.ts).
- *
- * El llamador tiene la cita bloqueada (lockAppointment): dos «Atender» a la
- * vez no crean dos. El índice único commissions_one_live_per_interest es la red.
+ * Los servicios de interés de la cita que no se hicieron porque en cabina se
+ * cambiaron por otra cosa. Vacío si en la cita no hay una venta en cabina: sin
+ * ella no hubo cambio (el paciente simplemente no quiso el servicio).
  */
-export async function ensureInterestCommissions(
+export async function findUnperformedInterests(
   tx: Tx,
   appointmentId: string,
   attendedPackages: readonly AttendedPackage[],
-): Promise<Commission[]> {
-  const soldInCabin = attendedPackages.filter((pkg) => pkg.saleOrigin === SALE_ORIGIN.UPSELL);
-  if (soldInCabin.length === 0) return [];
+): Promise<UnperformedInterest[]> {
+  if (!attendedPackages.some((pkg) => pkg.saleOrigin === SALE_ORIGIN.UPSELL)) return [];
 
-  const unperformed = await tx.appointmentInterest.findMany({
+  return tx.appointmentInterest.findMany({
     where: {
       appointmentId,
       // El servicio de interés no se hizo: su paquete se eliminó al cambiarlo,
@@ -65,26 +63,71 @@ export async function ensureInterestCommissions(
           },
         },
       ],
-      // Y esta fila aún no tiene la suya.
-      AND: [{
-      commissions: { none: BINDING_COMMISSIONS },
-      }],
     },
-    include: {
-      service: { select: { name: true } },
-      servicePackage: {
-        select: { commissionType: true, commissionRate: true, commissionFixedAmount: true },
-      },
-    },
+    include: UNPERFORMED_INCLUDE,
     orderBy: { createdAt: 'asc' },
   });
+}
+
+/**
+ * De lo vendido en cabina, qué ocupó el lugar de un servicio de interés que no
+ * se hizo (un «cambio») y qué fue una venta más. Por cada servicio de interés
+ * sin hacer, un paquete de cabina cuenta como cambio, en el orden en que se
+ * agregaron; el resto son ventas. Al personal de cabina el cambio se le paga
+ * con su cuadro «por cambio» (quien separó la cita también comisiona) y la
+ * venta con el de «por venta».
+ */
+export function cabinChangePackageIds(
+  attendedPackages: readonly AttendedPackage[],
+  unperformedInterests: number,
+): Set<string> {
+  const soldInCabin = attendedPackages
+    .filter((pkg) => pkg.saleOrigin === SALE_ORIGIN.UPSELL)
+    .sort((a, b) =>
+      (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0) || a.id.localeCompare(b.id));
+  return new Set(soldInCabin.slice(0, unperformedInterests).map((pkg) => pkg.id));
+}
+
+/**
+ * Comisión de quien separó la cita por un servicio de interés que no se hizo.
+ *
+ * La vendedora separa la cita por HIFU; en cabina el paciente termina con un
+ * bioestimulador. El paquete de HIFU se eliminó al cambiarlo, así que su
+ * comisión ya no puede nacer por el camino de siempre (primera sesión
+ * atendida). Nace aquí, al atender la cita:
+ *  - una por cada servicio de interés cuyo paquete ya no existe,
+ *  - sólo si en la cita hay una venta en cabina (hubo un cambio; si el paciente
+ *    simplemente no quiso el servicio, no hay nada que comisionar),
+ *  - para quien lo vendió al separar, con el cuadro de ese paquete del catálogo
+ *    que le toca por su rol (vendedores; personal de cabina, «por venta»),
+ *    sobre el precio con que se separó.
+ *
+ * Lo vendido en cabina comisiona aparte, a quien lo vendió
+ * (ensurePackageCommission con `replacedInterest`).
+ *
+ * El llamador tiene la cita bloqueada (lockAppointment): dos «Atender» a la
+ * vez no crean dos. El índice único commissions_one_live_per_interest es la red.
+ */
+export async function ensureInterestCommissions(
+  tx: Tx,
+  appointmentId: string,
+  attendedPackages: readonly AttendedPackage[],
+  unperformedInterests?: readonly UnperformedInterest[],
+): Promise<Commission[]> {
+  const unperformed = (unperformedInterests ?? await findUnperformedInterests(tx, appointmentId, attendedPackages))
+    // Y esta fila aún no tiene la suya.
+    .filter((interest) => interest.commissions.length === 0);
   if (unperformed.length === 0) return [];
 
+  const soldInCabin = attendedPackages.filter((pkg) => pkg.saleOrigin === SALE_ORIGIN.UPSELL);
   const done = [...new Set(soldInCabin.map((pkg) => pkg.service.name))].join(', ');
   const created: Commission[] = [];
   for (const interest of unperformed) {
-    const effective = resolveEffectiveCommission(interest.servicePackage);
+    const scheme = commissionSchemeFor(await sellerRoleName(tx, interest.sellerId), false);
+    const effective = resolveEffectiveCommission(commissionSettingsOf(interest.servicePackage, scheme));
     const { commissionRate, commissionAmount } = calculateCommissionAmount(interest.price, effective);
+    // Igual que en ensurePackageCommission: un cuadro de cabina en 0 no deja fila.
+    if (scheme !== 'sales' && !(commissionAmount > 0)) continue;
     created.push(await tx.commission.create({
       data: {
         salesPersonId: interest.sellerId,
@@ -95,6 +138,7 @@ export async function ensureInterestCommissions(
         commissionRate,
         baseAmount: interest.price,
         commissionAmount,
+        scheme,
         status: 'pending',
         notes: `Vino por ${interest.service.name}; en cabina se cambió por ${done}`,
       },
