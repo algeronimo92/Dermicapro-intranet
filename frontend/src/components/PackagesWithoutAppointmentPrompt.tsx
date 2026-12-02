@@ -156,16 +156,16 @@ export const PackagesWithoutAppointmentPrompt: React.FC<Props> = ({ packages, on
 
         <ul className="aptact-text">
           <li>
-            Si va a reagendar, no cambia nada: el tratamiento seguirá en «Sesiones pendientes» cuando le crees su próxima cita.
+            Si va a reagendar, no cambia nada: el tratamiento sigue en «Sesiones pendientes» para agregarlo cuando le cree su próxima cita.
           </li>
           <li>
-            Si ya no lo quiere, se cancela el tratamiento. En el siguiente paso verás qué pasa con lo que debe o pagó, antes de confirmar.
+            Si ya no lo quiere, se cancela el tratamiento. Antes de confirmar verá si debe algo o si se suma algo a su saldo a favor.
           </li>
         </ul>
 
         {!canStop && (
           <p className="pwa-note" role="note">
-            Tu usuario no puede cancelar tratamientos. Si el paciente ya no lo quiere, avisa a administración.
+            Su usuario no puede cancelar tratamientos. Si el paciente ya no lo quiere, avise a administración.
           </p>
         )}
 

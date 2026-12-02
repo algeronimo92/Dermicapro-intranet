@@ -81,12 +81,12 @@ export const PatientDetailPage: React.FC = () => {
     setRevertingOrderId(null);
     if (result.kind === 'conclusion_reversal') {
       setNotice(result.balanceDelta < 0
-        ? `Conclusión deshecha. Se descontaron ${soles(-result.balanceDelta)} del saldo a favor.`
+        ? `Conclusión deshecha. Se descontaron ${soles(-result.balanceDelta)} de su saldo a favor.`
         : 'Conclusión deshecha. El tratamiento vuelve a estar activo.');
     } else {
       setNotice(result.balanceDelta > 0
-        ? `Tratamiento concluido. ${soles(result.balanceDelta)} pasaron al saldo a favor del paciente.`
-        : 'Tratamiento concluido. No había monto por devolver.');
+        ? `Tratamiento concluido. Se sumaron ${soles(result.balanceDelta)} a su saldo a favor.`
+        : 'Tratamiento concluido. No se sumó nada a su saldo a favor.');
     }
     setFinancialsVersion(v => v + 1);
     if (id) await loadPatient(id);

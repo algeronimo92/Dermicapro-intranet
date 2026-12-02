@@ -104,7 +104,7 @@ export function pendingTreatmentReason(order: PendingTreatmentLike, now: Date = 
       const last = unmarked[unmarked.length - 1];
       return unmarked.length === 1
         ? `Su cita del ${day(last)} quedó sin marcar: no se registró si vino`
-        : `${unmarked.length} citas pasadas sin marcar · la última, el ${day(last)}`;
+        : `${unmarked.length} citas pasadas sin marcar si vino · la última, el ${day(last)}`;
     }
     const count = upcoming.length || facts.scheduled;
     const when = upcoming[0] ? day(upcoming[0]) : facts.nextAppointmentDate ? day(facts.nextAppointmentDate) : null;
@@ -166,5 +166,5 @@ export function withoutAppointmentQuestion(packages: readonly PackageWithoutAppo
 /** Lo que se avisa tras cancelar un tratamiento desde esta pregunta o desde «Sesiones pendientes». */
 export const treatmentStoppedText = (name: string, attendedSessions: number, balanceDelta: number): string => {
   const what = `${name}: tratamiento ${attendedSessions > 0 ? 'concluido' : 'cancelado'}.`;
-  return balanceDelta > 0 ? `${what} ${money(balanceDelta)} pasaron al saldo a favor del paciente.` : what;
+  return balanceDelta > 0 ? `${what} Se sumaron ${money(balanceDelta)} a su saldo a favor.` : what;
 };

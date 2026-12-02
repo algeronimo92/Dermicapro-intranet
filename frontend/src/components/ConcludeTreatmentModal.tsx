@@ -90,7 +90,7 @@ export const ConcludeTreatmentModal: React.FC<Props> = ({
         setError('No llegó la respuesta del servidor. Vuelva a pulsar el botón: si ya se había guardado, no se repetirá.');
         return;
       }
-      setError(apiErrorMessage(err, 'No se pudo concluir el tratamiento. Inténtelo de nuevo.'));
+      setError(apiErrorMessage(err, 'No se pudo guardar. Revise el resumen, que se vuelve a calcular, e inténtelo de nuevo.'));
       setConfirming(false);
       // El servidor lo rechazó: algo cambió (un pago, una cita) y el resumen se vuelve a pedir.
       await loadSummary();
@@ -183,15 +183,16 @@ export const ConcludeTreatmentModal: React.FC<Props> = ({
               borderRadius: 'var(--radius-lg)', marginBottom: 'var(--spacing-lg)',
             }}>
               <p style={{ fontWeight: 700, color: 'var(--color-error)', margin: '0 0 8px' }}>
-                ¿Confirmar? Sólo administración puede deshacerlo.
+                Revise antes de confirmar: después solo administración puede deshacerlo.
               </p>
               <ul style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)', lineHeight: 1.6 }}>
                 <li>
-                  {summary.serviceName} queda {isCancellation(summary) ? 'cancelado' : 'concluido'} con{' '}
-                  {summary.attendedSessions} de {summary.totalSessions} sesiones.
+                  {isCancellation(summary)
+                    ? `${summary.serviceName} se cancela sin haber hecho ninguna sesión.`
+                    : `${summary.serviceName} se da por terminado con ${summary.attendedSessions} de ${summary.totalSessions} sesiones hechas.`}
                 </li>
                 {summary.creditAmount > 0 && (
-                  <li>Pasan <strong>{soles(summary.creditAmount)}</strong> al saldo a favor del paciente.</li>
+                  <li>Se suman <strong>{soles(summary.creditAmount)}</strong> a su saldo a favor. No se le entrega dinero ahora.</li>
                 )}
                 {cancelled > 0 && (
                   <li>Se {cancelled === 1 ? 'cancela 1 cita' : `cancelan ${cancelled} citas`} que estaba{cancelled === 1 ? '' : 'n'} reservada{cancelled === 1 ? '' : 's'}.</li>
@@ -201,7 +202,7 @@ export const ConcludeTreatmentModal: React.FC<Props> = ({
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
               <Button variant="secondary" onClick={() => setConfirming(false)} disabled={saving}>Volver</Button>
               <Button variant="danger" onClick={submit} disabled={saving}>
-                {saving ? 'Procesando…' : `Sí, ${isCancellation(summary) ? 'cancelar' : 'concluir'}`}
+                {saving ? 'Procesando…' : `Sí, ${isCancellation(summary) ? 'cancelar tratamiento' : 'concluir tratamiento'}`}
               </Button>
             </div>
           </>

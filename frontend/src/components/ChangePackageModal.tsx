@@ -191,12 +191,12 @@ export const ChangePackageModal: React.FC<Props> = ({
                   {order && order.statusBefore !== 'cancelled' && (
                     <>
                       <div style={row}>
-                        <span>Pagado de la orden</span>
+                        <span>Ya pagó en total</span>
                         <span style={value}>{soles(order.paidNet)}</span>
                       </div>
                       {(order.debtBefore > 0 || order.debtAfter > 0) && (
                         <div style={row}>
-                          <span>Deuda de la orden</span>
+                          <span>Le falta pagar en total</span>
                           <span style={value}>
                             {order.debtBefore !== order.debtAfter ? `${soles(order.debtBefore)} → ${soles(order.debtAfter)}` : soles(order.debtAfter)}
                           </span>
@@ -206,7 +206,7 @@ export const ChangePackageModal: React.FC<Props> = ({
                   )}
                   {summary.creditAmount > 0 && (
                     <div style={{ ...row, fontWeight: 700, color: 'var(--color-success-dark)' }}>
-                      <span>Pasa a saldo a favor</span>
+                      <span>Se suma a su saldo a favor</span>
                       <span>{soles(summary.creditAmount)}</span>
                     </div>
                   )}
@@ -214,8 +214,10 @@ export const ChangePackageModal: React.FC<Props> = ({
 
                 {summary.creditAmount > 0 && (
                   <p style={{ ...hint, margin: '0 0 var(--spacing-md)' }}>
-                    El dinero queda como saldo a favor del paciente ({soles(summary.balanceBefore)} → {soles(summary.balanceAfter)}).
-                    Para entregarlo use «Devolver dinero al paciente» en su ficha.
+                    La diferencia no se pierde ni se entrega ahora: queda guardada a su nombre como saldo a favor
+                    (de {soles(summary.balanceBefore)} a {soles(summary.balanceAfter)}) y puede usarla para pagar otro
+                    tratamiento. Si prefiere recibirla en efectivo, Yape, Plin o transferencia, use «Devolver dinero al
+                    paciente» en la tarjeta «Saldo a favor» de su ficha (lo registra el médico o administración).
                   </p>
                 )}
 
@@ -247,7 +249,7 @@ export const ChangePackageModal: React.FC<Props> = ({
                 disabled={!summary || summary.blockers.length > 0 || saving}
               >
                 {saving ? 'Procesando…'
-                  : summary && summary.creditAmount > 0 ? `Cambiar y pasar ${soles(summary.creditAmount)} a saldo`
+                  : summary && summary.creditAmount > 0 ? `Cambiar y sumar ${soles(summary.creditAmount)} a su saldo a favor`
                   : 'Cambiar paquete'}
               </Button>
             </div>
@@ -263,7 +265,7 @@ export const ChangePackageModal: React.FC<Props> = ({
               <p style={{ fontWeight: 700, color: 'var(--color-error)', margin: '0 0 8px' }}>¿Confirmar el cambio de paquete?</p>
               <ul style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)', lineHeight: 1.6 }}>
                 <li>{summary.serviceName}: {packageName(summary.from)} → <strong>{packageName(summary.to)}</strong>, {soles(summary.to.price)}.</li>
-                {summary.creditAmount > 0 && <li>Pasan <strong>{soles(summary.creditAmount)}</strong> al saldo a favor del paciente.</li>}
+                {summary.creditAmount > 0 && <li>Se suman <strong>{soles(summary.creditAmount)}</strong> a su saldo a favor. No se le entrega dinero ahora.</li>}
                 {cancelled > 0 && (
                   <li>Se {cancelled === 1 ? 'cancela 1 cita reservada' : `cancelan ${cancelled} citas reservadas`}.</li>
                 )}
