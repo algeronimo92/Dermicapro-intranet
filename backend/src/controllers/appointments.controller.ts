@@ -35,6 +35,7 @@ import {
   lockAppointment,
   lockPackagesForScheduling,
   parseSessionNumber,
+  restoreCancelledSessions,
 } from '../services/appointmentSessions.service';
 
 /** Nombre de un paquete del catálogo para los mensajes: «Hollywood Peel x3». */
@@ -651,6 +652,16 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
       // Lo que el cambio de estado exige de los tratamientos de la cita
       // (paquete concluido, número de sesión reagendado en otra cita).
       if (typeof status === 'string') {
+        // Reactivar una cita cancelada le devuelve sus tratamientos; las
+        // comprobaciones de abajo ya los ven (concluido, número en otra cita).
+        if (currentStatus === 'cancelled' && (status === 'reserved' || status === 'in_progress')) {
+          // Las comprobaciones de tratamientos nuevos leen la cita aún cancelada
+          // y no verían las sesiones devueltas: primero reactivar, luego editar.
+          if (toCreate.length > 0 || toDelete.length > 0 || newOrders.length > 0 || priceUpdates.length > 0) {
+            throw new AppError('Reactive la cita primero y luego edite sus tratamientos', 400);
+          }
+          await restoreCancelledSessions(tx, id);
+        }
         await assertStatusChangeAllowed(tx, id, currentStatus, status);
       }
 
