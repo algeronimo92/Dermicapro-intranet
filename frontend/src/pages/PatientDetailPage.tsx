@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { GiftBadge } from '../components/GiftBadge';
 import { useNavigate, useParams } from 'react-router-dom';
 import { patientsService } from '../services/patients.service';
 import { Patient, Sex, Role, BalanceMovement, AppointmentStatus } from '../types';
@@ -572,7 +573,7 @@ export const PatientDetailPage: React.FC = () => {
                     <div key={order.id} className="pd-treatment">
                       {/* Encabezado: nombre + contador */}
                       <div className="pd-treatment__header">
-                        <h3 className="pd-treatment__name">{order.service?.name || 'Servicio'}</h3>
+                        <h3 className="pd-treatment__name">{order.service?.name || 'Servicio'} <GiftBadge isGift={order.isGift} /></h3>
                         <span className="pd-treatment__sessions">{attended}/{total} ses.</span>
                       </div>
 
@@ -702,7 +703,7 @@ export const PatientDetailPage: React.FC = () => {
                     <div key={order.id} className="pd-completed">
                       <div className="pd-completed__check">✓</div>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div className="pd-completed__name">{order.service?.name || 'Servicio'}</div>
+                        <div className="pd-completed__name">{order.service?.name || 'Servicio'} <GiftBadge isGift={order.isGift} /></div>
                         <div className="pd-completed__sessions">
                           {endedEarly
                             ? `Concluido con ${countAttended(order)} de ${order.totalSessions} sesiones`

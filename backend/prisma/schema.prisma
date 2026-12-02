@@ -89,42 +89,44 @@ model User {
   updatedAt          DateTime  @updatedAt @map("updated_at")
 
   // Relations
-  role                       Role?                    @relation(fields: [roleId], references: [id])
-  patientsCreated            Patient[]                @relation("PatientCreatedBy")
-  patientPasswordsSet        Patient[]                @relation("PatientPasswordSetByStaff")
-  ordersCreated              ServiceInstance[]        @relation("OrderCreatedBy")
-  ordersConcluded            ServiceInstance[]        @relation("OrderConcludedBy")
-  appointmentsCreated        Appointment[]            @relation("AppointmentCreatedBy")
-  appointmentsAttended       Appointment[]            @relation("AppointmentAttendedBy")
+  role                       Role?                       @relation(fields: [roleId], references: [id])
+  patientsCreated            Patient[]                   @relation("PatientCreatedBy")
+  patientPasswordsSet        Patient[]                   @relation("PatientPasswordSetByStaff")
+  ordersCreated              ServiceInstance[]           @relation("OrderCreatedBy")
+  ordersConcluded            ServiceInstance[]           @relation("OrderConcludedBy")
+  appointmentsCreated        Appointment[]               @relation("AppointmentCreatedBy")
+  appointmentsAttended       Appointment[]               @relation("AppointmentAttendedBy")
   patientRecords             PatientRecord[]
-  commissions                Commission[]             @relation("SalesPersonCommissions")
-  commissionsApproved        Commission[]             @relation("CommissionApprovals")
-  commissionsPaid            Commission[]             @relation("CommissionPayments")
-  commissionsCreated         Commission[]             @relation("CommissionCreatedBy")
-  appointmentInterestsSold   AppointmentInterest[]    @relation("AppointmentInterestSeller")
+  commissions                Commission[]                @relation("SalesPersonCommissions")
+  commissionsApproved        Commission[]                @relation("CommissionApprovals")
+  commissionsPaid            Commission[]                @relation("CommissionPayments")
+  commissionsCreated         Commission[]                @relation("CommissionCreatedBy")
+  appointmentInterestsSold   AppointmentInterest[]       @relation("AppointmentInterestSeller")
   invoicesRegistered         RegisteredInvoice[]
-  paymentOrdersCreated       PaymentOrder[]           @relation("PaymentOrderCreatedBy")
-  paymentOrdersCancelled     PaymentOrder[]           @relation("PaymentOrderCancelledBy")
-  paymentsCreated            Payment[]                @relation("PaymentCreatedBy")
-  paymentsVoided             Payment[]                @relation("PaymentVoidedBy")
-  appointmentServicesDeleted Session[]                @relation("AppointmentSessionDeletedBy")
-  appointmentNotesCreated    AppointmentNote[]        @relation("AppointmentNoteCreatedBy")
-  appointmentAttendeesAs     AppointmentAttendee[]    @relation("AttendeeUser")
-  appointmentAttendeesAdded  AppointmentAttendee[]    @relation("AttendeeAddedBy")
-  productsCreated            Product[]                @relation("ProductCreatedBy")
-  inventoryMovements         InventoryMovement[]      @relation("InventoryMovementCreatedBy")
-  purchasesCreated           Purchase[]               @relation("PurchaseCreatedBy")
-  supplierReturnsCreated     SupplierReturn[]         @relation("SupplierReturnCreatedBy")
-  stockCountsCreated         StockCount[]             @relation("StockCountCreatedBy")
+  paymentOrdersCreated       PaymentOrder[]              @relation("PaymentOrderCreatedBy")
+  paymentOrdersCancelled     PaymentOrder[]              @relation("PaymentOrderCancelledBy")
+  paymentsCreated            Payment[]                   @relation("PaymentCreatedBy")
+  paymentsVoided             Payment[]                   @relation("PaymentVoidedBy")
+  appointmentServicesDeleted Session[]                   @relation("AppointmentSessionDeletedBy")
+  appointmentNotesCreated    AppointmentNote[]           @relation("AppointmentNoteCreatedBy")
+  appointmentAttendeesAs     AppointmentAttendee[]       @relation("AttendeeUser")
+  appointmentAttendeesAdded  AppointmentAttendee[]       @relation("AttendeeAddedBy")
+  productsCreated            Product[]                   @relation("ProductCreatedBy")
+  inventoryMovements         InventoryMovement[]         @relation("InventoryMovementCreatedBy")
+  purchasesCreated           Purchase[]                  @relation("PurchaseCreatedBy")
+  supplierReturnsCreated     SupplierReturn[]            @relation("SupplierReturnCreatedBy")
+  stockCountsCreated         StockCount[]                @relation("StockCountCreatedBy")
   stockCountDraft            StockCountDraft?
-  productChanges             ProductChange[]          @relation("ProductChangeBy")
-  supplierReturnFollowups    SupplierReturnFollowup[] @relation("SupplierReturnFollowupBy")
-  productInvoiceAliases      ProductInvoiceAlias[]    @relation("ProductInvoiceAliasBy")
+  productChanges             ProductChange[]             @relation("ProductChangeBy")
+  supplierReturnFollowups    SupplierReturnFollowup[]    @relation("SupplierReturnFollowupBy")
+  productInvoiceAliases      ProductInvoiceAlias[]       @relation("ProductInvoiceAliasBy")
   passwordResetTokens        PasswordResetToken[]
   packageAdjustmentsCreated  ServiceInstanceAdjustment[] @relation("PackageAdjustmentCreatedBy")
-  balanceWithdrawalsCreated  BalanceWithdrawal[]      @relation("BalanceWithdrawalCreatedBy")
-  balanceWithdrawalsVoided   BalanceWithdrawal[]      @relation("BalanceWithdrawalVoidedBy")
-  appointmentChanges         AppointmentChange[]      @relation("AppointmentChangeBy")
+  balanceWithdrawalsCreated  BalanceWithdrawal[]         @relation("BalanceWithdrawalCreatedBy")
+  balanceWithdrawalsVoided   BalanceWithdrawal[]         @relation("BalanceWithdrawalVoidedBy")
+  appointmentChanges         AppointmentChange[]         @relation("AppointmentChangeBy")
+
+  goldenOfferSales GoldenOfferSale[] @relation("GoldenOfferSoldBy")
 
   @@index([roleId], map: "users_role_id_idx")
   @@map("users")
@@ -172,8 +174,8 @@ model Patient {
   passwordSetAt        DateTime? @map("password_set_at") // Cuándo se creó/cambió la contraseña
 
   // Relations
-  createdBy          User              @relation("PatientCreatedBy", fields: [createdById], references: [id])
-  passwordSetByStaff User?             @relation("PatientPasswordSetByStaff", fields: [passwordSetByStaffId], references: [id])
+  createdBy          User                        @relation("PatientCreatedBy", fields: [createdById], references: [id])
+  passwordSetByStaff User?                       @relation("PatientPasswordSetByStaff", fields: [passwordSetByStaffId], references: [id])
   orders             ServiceInstance[]
   appointments       Appointment[]
   patientRecords     PatientRecord[]
@@ -181,6 +183,8 @@ model Patient {
   payments           Payment[]
   packageAdjustments ServiceInstanceAdjustment[]
   balanceWithdrawals BalanceWithdrawal[]
+
+  goldenOfferSales GoldenOfferSale[]
 
   @@index([createdById], map: "patients_created_by_id_idx")
   @@index([passwordSetByStaffId], map: "patients_password_set_by_staff_id_idx")
@@ -214,9 +218,9 @@ model Service {
   commissionNotes       String?  @map("commission_notes")
 
   // Relations
-  packages         ServicePackage[]
-  serviceInstances ServiceInstance[]
-  commissions      Commission[]
+  packages             ServicePackage[]
+  serviceInstances     ServiceInstance[]
+  commissions          Commission[]
   appointmentInterests AppointmentInterest[]
 
   @@index([deletedAt, name], map: "services_deleted_at_name_idx")
@@ -265,56 +269,64 @@ model ServicePackage {
   cabinSaleCommissionFixedAmount   Decimal? @map("cabin_sale_commission_fixed_amount") @db.Decimal(10, 2)
 
   // Relations
-  service           Service                     @relation(fields: [serviceId], references: [id])
-  serviceInstances  ServiceInstance[]
-  commissions       Commission[]
+  service              Service                     @relation(fields: [serviceId], references: [id])
+  serviceInstances     ServiceInstance[]
+  commissions          Commission[]
   appointmentInterests AppointmentInterest[]
-  adjustmentsBefore ServiceInstanceAdjustment[] @relation("PackageAdjustmentPackageBefore")
-  adjustmentsAfter  ServiceInstanceAdjustment[] @relation("PackageAdjustmentPackageAfter")
+  adjustmentsBefore    ServiceInstanceAdjustment[] @relation("PackageAdjustmentPackageBefore")
+  adjustmentsAfter     ServiceInstanceAdjustment[] @relation("PackageAdjustmentPackageAfter")
+
+  goldenOfferItems GoldenOfferItem[]
 
   @@index([serviceId, isActive, deletedAt], map: "service_packages_service_lookup_idx")
   @@map("service_packages")
 }
 
 model ServiceInstance {
-  id                String    @id @default(uuid())
-  patientId         String    @map("patient_id")
-  serviceId         String    @map("service_id")
-  servicePackageId  String    @map("service_package_id")
-  totalSessions     Int       @map("total_sessions")
-  completedSessions Int       @default(0) @map("completed_sessions")
-  originalPrice     Decimal   @map("original_price") @db.Decimal(10, 2)
-  discount          Decimal   @default(0) @map("discount") @db.Decimal(10, 2)
-  finalPrice        Decimal   @map("final_price") @db.Decimal(10, 2)
+  id                     String    @id @default(uuid())
+  patientId              String    @map("patient_id")
+  serviceId              String    @map("service_id")
+  servicePackageId       String    @map("service_package_id")
+  totalSessions          Int       @map("total_sessions")
+  completedSessions      Int       @default(0) @map("completed_sessions")
+  originalPrice          Decimal   @map("original_price") @db.Decimal(10, 2)
+  discount               Decimal   @default(0) @map("discount") @db.Decimal(10, 2)
+  finalPrice             Decimal   @map("final_price") @db.Decimal(10, 2)
   /// Foto de ServicePackage.unitPrice. 'sale' = tomada al vender; 'backfill' =
   /// venta anterior a la columna, tomada del catálogo de ese día. Null sólo en
   /// lo vendido por la versión anterior durante un despliegue.
-  unitSessionPrice       Decimal? @map("unit_session_price") @db.Decimal(10, 2)
-  unitSessionPriceSource String?  @map("unit_session_price_source")
-  notes             String?
-  paymentOrderId    String?   @map("payment_order_id")
-  concludedAt       DateTime? @map("concluded_at") // Tratamiento concluido antes de completar todas las sesiones
-  concludedById     String?   @map("concluded_by_id")
-  concludeReason    String?   @map("conclude_reason")
+  unitSessionPrice       Decimal?  @map("unit_session_price") @db.Decimal(10, 2)
+  unitSessionPriceSource String?   @map("unit_session_price_source")
+  notes                  String?
+  paymentOrderId         String?   @map("payment_order_id")
+  concludedAt            DateTime? @map("concluded_at") // Tratamiento concluido antes de completar todas las sesiones
+  concludedById          String?   @map("concluded_by_id")
+  concludeReason         String?   @map("conclude_reason")
   /// 'booking' = lo vendió quien separó la cita (comisión automática al atender
   /// la primera sesión). 'upsell' = lo agregó el personal de cabina a una cita
   /// ajena: no genera comisión sola, se registra a mano y la aprueba administración.
-  saleOrigin        String    @default("booking") @map("sale_origin")
-  createdById       String    @map("created_by_id")
-  createdAt         DateTime  @default(now()) @map("created_at")
-  updatedAt         DateTime  @updatedAt @map("updated_at")
+  saleOrigin             String    @default("booking") @map("sale_origin")
+  createdById            String    @map("created_by_id")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
 
   // Relations
-  patient             Patient        @relation(fields: [patientId], references: [id])
-  service             Service        @relation(fields: [serviceId], references: [id])
-  servicePackage      ServicePackage @relation(fields: [servicePackageId], references: [id])
-  createdBy           User           @relation("OrderCreatedBy", fields: [createdById], references: [id])
-  concludedBy         User?          @relation("OrderConcludedBy", fields: [concludedById], references: [id])
-  paymentOrder        PaymentOrder?  @relation(fields: [paymentOrderId], references: [id])
-  appointmentServices Session[]
-  commissions         Commission[]
-  adjustments         ServiceInstanceAdjustment[]
+  patient              Patient                     @relation(fields: [patientId], references: [id])
+  service              Service                     @relation(fields: [serviceId], references: [id])
+  servicePackage       ServicePackage              @relation(fields: [servicePackageId], references: [id])
+  createdBy            User                        @relation("OrderCreatedBy", fields: [createdById], references: [id])
+  concludedBy          User?                       @relation("OrderConcludedBy", fields: [concludedById], references: [id])
+  paymentOrder         PaymentOrder?               @relation(fields: [paymentOrderId], references: [id])
+  appointmentServices  Session[]
+  commissions          Commission[]
+  adjustments          ServiceInstanceAdjustment[]
   appointmentInterests AppointmentInterest[]
+
+  /// Venta de golden offer de la que salió este paquete (null = venta normal).
+  goldenOfferSaleId String?          @map("golden_offer_sale_id")
+  /// Es el regalo de esa golden offer: va en S/ 0 y no genera comisión.
+  isGift            Boolean          @default(false) @map("is_gift")
+  goldenOfferSale   GoldenOfferSale? @relation(fields: [goldenOfferSaleId], references: [id])
 
   @@index([patientId, createdAt(sort: Desc)], map: "service_instances_patient_created_at_idx")
   @@index([serviceId], map: "service_instances_service_id_idx")
@@ -322,6 +334,7 @@ model ServiceInstance {
   @@index([createdById], map: "service_instances_created_by_id_idx")
   @@index([concludedById], map: "service_instances_concluded_by_id_idx")
   @@index([paymentOrderId], map: "service_instances_payment_order_id_idx")
+  @@index([goldenOfferSaleId], map: "service_instances_golden_offer_sale_id_idx")
   @@map("service_instances")
 }
 
@@ -338,9 +351,9 @@ model Appointment {
   updatedAt       DateTime          @updatedAt @map("updated_at")
 
   // Relations
-  patient             Patient               @relation(fields: [patientId], references: [id])
-  createdBy           User                  @relation("AppointmentCreatedBy", fields: [createdById], references: [id])
-  attendedBy          User?                 @relation("AppointmentAttendedBy", fields: [attendedById], references: [id])
+  patient             Patient                     @relation(fields: [patientId], references: [id])
+  createdBy           User                        @relation("AppointmentCreatedBy", fields: [createdById], references: [id])
+  attendedBy          User?                       @relation("AppointmentAttendedBy", fields: [attendedById], references: [id])
   patientRecords      PatientRecord[]
   commissions         Commission[]
   appointmentServices Session[]
@@ -351,6 +364,8 @@ model Appointment {
   interests           AppointmentInterest[]
   changes             AppointmentChange[]         @relation("AppointmentChangeOf")
   replacedByChanges   AppointmentChange[]         @relation("AppointmentChangeReplaced")
+
+  goldenOfferSales GoldenOfferSale[]
 
   @@index([patientId, scheduledDate(sort: Desc)], map: "appointments_patient_scheduled_date_idx")
   @@index([status, scheduledDate(sort: Desc)], map: "appointments_status_scheduled_date_idx")
@@ -363,21 +378,21 @@ model Appointment {
 /// y cuándo. Sólo se inserta. Sirve para contar cuántas veces reagendó un
 /// paciente (en Deudas); no hay datos anteriores a la tabla.
 model AppointmentChange {
-  id            String             @id @default(uuid())
-  appointmentId String             @map("appointment_id")
+  id                    String             @id @default(uuid())
+  appointmentId         String             @map("appointment_id")
   /// 'rescheduled' (lleva fromDate y toDate) | 'status_changed' (lleva fromStatus y toStatus)
-  kind          String
-  fromStatus    AppointmentStatus? @map("from_status")
-  toStatus      AppointmentStatus? @map("to_status")
-  fromDate      DateTime?          @map("from_date")
-  toDate        DateTime?          @map("to_date")
+  kind                  String
+  fromStatus            AppointmentStatus? @map("from_status")
+  toStatus              AppointmentStatus? @map("to_status")
+  fromDate              DateTime?          @map("from_date")
+  toDate                DateTime?          @map("to_date")
   /// Motivo escrito por quien hizo el cambio (opcional, hasta 500 caracteres).
-  reason        String?
+  reason                String?
   /// Al reagendar una cita «no asistió» se crea una cita nueva: el registro va
   /// en la nueva y aquí queda la cita a la que el paciente faltó.
-  replacedAppointmentId String?  @map("replaced_appointment_id")
-  createdById   String             @map("created_by_id")
-  createdAt     DateTime           @default(now()) @map("created_at")
+  replacedAppointmentId String?            @map("replaced_appointment_id")
+  createdById           String             @map("created_by_id")
+  createdAt             DateTime           @default(now()) @map("created_at")
 
   appointment         Appointment  @relation("AppointmentChangeOf", fields: [appointmentId], references: [id], onDelete: Cascade)
   replacedAppointment Appointment? @relation("AppointmentChangeReplaced", fields: [replacedAppointmentId], references: [id], onDelete: SetNull)
@@ -466,37 +481,37 @@ model Commission {
   paymentReference String?        @map("payment_reference") // Número de transferencia, cheque, etc.
 
   // Metadata
-  notes           String?  @db.Text
-  rejectionReason String?  @map("rejection_reason") @db.Text
+  notes                 String?  @db.Text
+  rejectionReason       String?  @map("rejection_reason") @db.Text
   // Solo cuando la canceló el sistema: 'duplicate_per_session' (limpieza de las
   // duplicadas por sesión) o 'appointment_reverted' (se deshizo la atención; es
   // la única cancelada que deja nacer otra comisión del mismo paquete).
   // El índice único parcial commissions_one_live_per_instance (una comisión
   // pendiente o aprobada por paquete) vive solo en SQL: Prisma no lo expresa.
-  systemCancelReason String? @map("system_cancel_reason")
+  systemCancelReason    String?  @map("system_cancel_reason")
   /// 'automatic' = la generó el sistema al atender (de quien separó la cita).
   /// 'manual' = la registró una persona por un cambio en cabina (upselling);
   /// la aprueba administración. Por tratamiento puede haber una viva de cada origen.
-  origin             String  @default("automatic")
+  origin                String   @default("automatic")
   /// Cuadro del paquete con el que se calculó: 'sales' (vendedores),
   /// 'cabin_change' o 'cabin_sale' (personal de cabina). Null en las manuales.
-  scheme             String?
+  scheme                String?
   /// Quién registró una comisión manual.
-  createdById        String? @map("created_by_id")
+  createdById           String?  @map("created_by_id")
   /// Comisión por un servicio de interés que no se hizo (se cambió en cabina).
-  appointmentInterestId String? @map("appointment_interest_id")
-  createdAt       DateTime @default(now()) @map("created_at")
-  updatedAt       DateTime @updatedAt @map("updated_at")
+  appointmentInterestId String?  @map("appointment_interest_id")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
 
   // Relations
-  salesPerson     User             @relation("SalesPersonCommissions", fields: [salesPersonId], references: [id])
-  appointment     Appointment      @relation(fields: [appointmentId], references: [id])
-  serviceInstance ServiceInstance? @relation(fields: [serviceInstanceId], references: [id])
-  service         Service?         @relation(fields: [serviceId], references: [id])
-  servicePackage  ServicePackage?  @relation(fields: [servicePackageId], references: [id])
-  approvedBy      User?            @relation("CommissionApprovals", fields: [approvedById], references: [id])
-  paidBy          User?            @relation("CommissionPayments", fields: [paidById], references: [id])
-  createdBy       User?            @relation("CommissionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  salesPerson         User                 @relation("SalesPersonCommissions", fields: [salesPersonId], references: [id])
+  appointment         Appointment          @relation(fields: [appointmentId], references: [id])
+  serviceInstance     ServiceInstance?     @relation(fields: [serviceInstanceId], references: [id])
+  service             Service?             @relation(fields: [serviceId], references: [id])
+  servicePackage      ServicePackage?      @relation(fields: [servicePackageId], references: [id])
+  approvedBy          User?                @relation("CommissionApprovals", fields: [approvedById], references: [id])
+  paidBy              User?                @relation("CommissionPayments", fields: [paidById], references: [id])
+  createdBy           User?                @relation("CommissionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   appointmentInterest AppointmentInterest? @relation(fields: [appointmentInterestId], references: [id], onDelete: SetNull)
 
   @@index([salesPersonId, status, createdAt(sort: Desc)], map: "commissions_sales_status_created_at_idx")
@@ -648,11 +663,11 @@ model PaymentOrder {
   cancelReason  String?            @map("cancel_reason")
 
   // Relations
-  orders      ServiceInstance[]
-  patient     Patient           @relation(fields: [patientId], references: [id])
-  createdBy   User              @relation("PaymentOrderCreatedBy", fields: [createdById], references: [id])
-  cancelledBy User?             @relation("PaymentOrderCancelledBy", fields: [cancelledById], references: [id])
-  payments    Payment[]
+  orders             ServiceInstance[]
+  patient            Patient                     @relation(fields: [patientId], references: [id])
+  createdBy          User                        @relation("PaymentOrderCreatedBy", fields: [createdById], references: [id])
+  cancelledBy        User?                       @relation("PaymentOrderCancelledBy", fields: [cancelledById], references: [id])
+  payments           Payment[]
   packageAdjustments ServiceInstanceAdjustment[]
 
   @@index([patientId, status, createdAt(sort: Desc)], map: "ordenes_de_pago_patient_status_created_at_idx")
@@ -686,6 +701,8 @@ model Payment {
   appointment  Appointment?  @relation(fields: [appointmentId], references: [id])
   createdBy    User          @relation("PaymentCreatedBy", fields: [createdById], references: [id])
   voidedBy     User?         @relation("PaymentVoidedBy", fields: [voidedById], references: [id])
+
+  goldenOfferSale GoldenOfferSale?
 
   @@index([patientId, paymentDate(sort: Desc)], map: "payments_patient_payment_date_idx")
   @@index([paymentOrderId, voidedAt, paymentDate(sort: Desc)], map: "payments_order_voided_payment_date_idx")
@@ -1187,4 +1204,68 @@ model ProductInvoiceAlias {
   @@unique([issuerRuc, descriptionKey])
   @@index([productId])
   @@map("product_invoice_aliases")
+}
+
+/// Golden offer: un conjunto de paquetes de servicios distintos que se vende
+/// junto, con alguno de regalo. Sólo la vende el personal de cabina
+/// (services/goldenOffer.service.ts). Cambiar un servicio por otro no lo es.
+model GoldenOffer {
+  id              String    @id @default(uuid())
+  name            String
+  /// Separación (adelanto) mínima que se cobra al venderla.
+  minReservation  Decimal   @map("min_reservation") @db.Decimal(10, 2)
+  /// Comisión total: quien separó la cita cobra lo de su servicio de interés y
+  /// quien la vendió en cabina, el resto.
+  commissionTotal Decimal   @map("commission_total") @db.Decimal(10, 2)
+  isActive        Boolean   @default(true) @map("is_active")
+  deletedAt       DateTime? @map("deleted_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  items GoldenOfferItem[]
+  sales GoldenOfferSale[]
+
+  @@map("golden_offers")
+}
+
+/// Un paquete incluido en una golden offer, con su precio dentro de ella (el regalo, 0).
+model GoldenOfferItem {
+  id               String  @id @default(uuid())
+  goldenOfferId    String  @map("golden_offer_id")
+  servicePackageId String  @map("service_package_id")
+  price            Decimal @db.Decimal(10, 2)
+  isGift           Boolean @default(false) @map("is_gift")
+  position         Int     @default(0)
+
+  goldenOffer    GoldenOffer    @relation(fields: [goldenOfferId], references: [id], onDelete: Cascade)
+  servicePackage ServicePackage @relation(fields: [servicePackageId], references: [id])
+
+  @@index([goldenOfferId])
+  @@index([servicePackageId])
+  @@map("golden_offer_items")
+}
+
+/// Una venta de golden offer: cita, quién la vendió y su separación. Insert-only.
+model GoldenOfferSale {
+  id                   String   @id @default(uuid())
+  goldenOfferId        String   @map("golden_offer_id")
+  patientId            String   @map("patient_id")
+  appointmentId        String   @map("appointment_id")
+  soldById             String   @map("sold_by_id")
+  reservationPaymentId String   @unique @map("reservation_payment_id")
+  /// Copias del día de la venta.
+  minReservation       Decimal  @map("min_reservation") @db.Decimal(10, 2)
+  commissionTotal      Decimal  @map("commission_total") @db.Decimal(10, 2)
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  goldenOffer        GoldenOffer       @relation(fields: [goldenOfferId], references: [id])
+  patient            Patient           @relation(fields: [patientId], references: [id])
+  appointment        Appointment       @relation(fields: [appointmentId], references: [id])
+  soldBy             User              @relation("GoldenOfferSoldBy", fields: [soldById], references: [id])
+  reservationPayment Payment           @relation(fields: [reservationPaymentId], references: [id])
+  serviceInstances   ServiceInstance[]
+
+  @@index([patientId])
+  @@index([appointmentId])
+  @@map("golden_offer_sales")
 }

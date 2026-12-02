@@ -8,7 +8,7 @@ import api from './api';
  * confirmar manda el monto que vio.
  */
 
-export type ConcludeReason = 'patient_declined' | 'adverse_reaction' | 'relocation' | 'other';
+export type ConcludeReason = 'patient_declined' | 'adverse_reaction' | 'relocation' | 'other' | 'gift_declined';
 
 /** Motivos de la lista. «Otro» exige una nota. */
 export const CONCLUDE_REASONS: { value: ConcludeReason; label: string }[] = [
@@ -17,6 +17,10 @@ export const CONCLUDE_REASONS: { value: ConcludeReason; label: string }[] = [
   { value: 'relocation', label: 'Mudanza o viaje' },
   { value: 'other', label: 'Otro' },
 ];
+
+/** El único motivo con que se cierra el regalo de una golden offer (no se cobra). */
+export const GIFT_DECLINED_REASON: { value: ConcludeReason; label: string } =
+  { value: 'gift_declined', label: 'El cliente desistió del regalo' };
 
 /** Por qué no hay nada que pasar a saldo. */
 export type NoCreditReason =
@@ -63,6 +67,10 @@ export interface ConclusionSummary {
     cancelsAppointment: boolean;
   }[];
   hasCommission: boolean;
+  /** Es el regalo de una golden offer: cerrarlo es «el cliente desistió del regalo». */
+  isGift?: boolean;
+  /** Regalos ya hechos de su golden offer que pasan a cobrarse a precio de lista. */
+  giftCharges?: { serviceInstanceId: string; serviceName: string; attendedSessions: number; amount: number }[];
   blockers: string[];
 }
 

@@ -1,4 +1,5 @@
 import express from 'express';
+import { stripSecrets } from './utils/responseSecrets';
 import cors from 'cors';
 import { config } from './config/env';
 import routes from './routes';
@@ -20,6 +21,8 @@ const app = express();
 
 // Confiar en proxy (nginx) para headers X-Forwarded-*
 app.set('trust proxy', 1);
+// Ninguna respuesta lleva hashes de contraseñas, PIN o tokens (utils/responseSecrets.ts).
+app.set('json replacer', stripSecrets);
 
 // El catálogo público no usa cookies/credenciales y permite cualquier origen;
 // el resto de la API usa el CORS restringido con credenciales.

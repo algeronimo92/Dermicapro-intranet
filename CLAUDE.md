@@ -173,6 +173,7 @@ App.tsx (routing) → Pages → Components
 - `ServiceInstance` - A package sold to a patient; tracks `totalSessions` vs `completedSessions`. `unitSessionPrice` is a snapshot of the catalog's price per loose session (the service's, read from the package's copy) taken when it is sold (`soldPackageSnapshot`, source `sale`; packages sold before the column got the catalog value, source `backfill`). Changing the catalog later does not change it
 - `ServiceInstanceAdjustment` - Insert-only history of what happened to a sold package after the sale (`kind`: `package_change`, `early_conclusion`, `conclusion_reversal`), with before/after of package and payment order and the balance credited. Written by concluding a treatment and undoing it (`services/packageAdjustment.service.ts`) and by changing the package before the first session (`services/packageChange.service.ts`)
 - `BalanceWithdrawal` - Money handed back to the patient against their account balance (cash, transfer, yape, plin; never a `Payment`). Voiding is `voided*` fields. Written by `services/balanceWithdrawal.service.ts` (see "Balance withdrawals"). `services/patientBalance.service.ts` `adjustPatientBalance(tx, patientId, delta)` is the helper new balance movements must use (locks the patient row, 409 if the balance is not enough)
+- `GoldenOffer` / `GoldenOfferItem` / `GoldenOfferSale` - A golden offer is a set of packages of different services sold together, one of them a gift (owner's rules: `docs/negocio/ESPECIFICACION_COMISIONES_Y_GOLDEN_OFFER.md`). Catalog: `GET /golden-offers` (staff), `POST/PUT/DELETE` admin only (no screen yet). It is sold only by cabin staff (admin, medical_staff, assistant) with the appointment `in_progress`, through `PUT /appointments/:id` `sessionOperations.goldenOffer` `{ goldenOfferId, reservationAmount, reservationPaymentMethod, scheduleToday }` (`services/goldenOffer.service.ts` `sellGoldenOffer`; an assistant may send only `goldenOffer` and one `toDelete`, see `appointmentPermissions.ts`): it charges the reservation (`reservation` payment ≥ `minReservation`, becomes balance), writes the insert-only sale and creates one `ServiceInstance` per item (`saleOrigin` `upsell`, `goldenOfferSaleId`, `isGift`; the gift at 0 with its list price as `originalPrice`). With `scheduleToday` the paid items get session 1 in this appointment; the rest stay pending. Commission: `commissionTotal` minus what the booker earns for the interest it replaced goes to the cabin seller when the first session of the paid package is attended (`goldenOfferCabinCommission`); a gift never commissions; a voided reservation pays nothing. Concluding the paid package while a gift of the same sale already has attended sessions charges that gift at list price (`giftCharges` in `packageAdjustment.service.ts`, undone by the reversal); a gift is concluded only with reason `gift_declined`
 - `Appointment` - Scheduled visits (can have multiple sessions)
 - `AppointmentAttendee` - Staff assigned to an appointment
 - `AppointmentNote` - Notes attached to appointments
@@ -772,6 +773,9 @@ make migrate-reset
 ```
 
 **Important:** Migrations run automatically when starting services via `docker-compose up`.
+
+### API responses never carry hashes
+`app.set('json replacer', stripSecrets)` (`utils/responseSecrets.ts`) removes `passwordHash`, `pinHash` and `tokenHash` from every JSON response, whatever the query included.
 
 ## Known Issues & Incomplete Features
 

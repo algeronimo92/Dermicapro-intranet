@@ -19,10 +19,12 @@ import {
   SALE_ORIGIN,
 } from '../services/appointmentInterest.service';
 import {
-  cabinChangePackageIds,
+  cabinChangeAssignments,
   ensureInterestCommissions,
   findUnperformedInterests,
+  interestCommissionFor,
 } from '../services/interestCommission.service';
+import { assertCanSellGoldenOffer, parseGoldenOfferSale, sellGoldenOffer } from '../services/goldenOffer.service';
 import { setNegotiatedPrice } from '../services/serviceInstancePricing.service';
 import { lockPaymentOrder, recalculatePaymentOrder } from '../services/paymentOrderBalance.service';
 import { parseChangeReason, recordReschedule, recordStatusChange } from '../services/appointmentChanges.service';
@@ -626,6 +628,8 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
     }));
     const newOrders = list(sessionOperations?.newOrders);
     const priceUpdates = list(sessionOperations?.orderPriceUpdates);
+    // «Cambiar por golden offer» / «Agregar golden offer»: sólo personal de cabina.
+    const goldenOfferSale = parseGoldenOfferSale(sessionOperations?.goldenOffer);
 
     // Ejecutar todas las operaciones dentro de una transacción
     let packagesWithoutAppointment: PackageWithoutAppointment[] = [];
@@ -646,6 +650,13 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
         appointmentCreatedById,
         appointmentStatus: currentStatus,
       });
+
+      if (goldenOfferSale) {
+        assertCanSellGoldenOffer(req.user!.roleName, currentStatus);
+        if (typeof status === 'string' && status !== currentStatus) {
+          throw new AppError('Venda la golden offer sin cambiar el estado de la cita en la misma operación', 400);
+        }
+      }
 
       // Marcar como atendida solo por /attend: es el camino que valida a los
       // profesionales y genera la comisión del paquete.
@@ -697,7 +708,9 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
       if (
         sessionsToDelete.length > 0 &&
         status !== 'cancelled' &&
-        activeSessions.length - sessionsToDelete.length + toCreate.length < 1
+        activeSessions.length - sessionsToDelete.length + toCreate.length
+          // Lo que se cobra de la golden offer ocupa el lugar de lo que se quita.
+          + (goldenOfferSale?.scheduleToday ? 1 : 0) < 1
       ) {
         throw new AppError(
           'La cita debe quedar con al menos un tratamiento. Si el paciente ya no vendrá, cancele la cita',
@@ -874,6 +887,15 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
             sessionNumber: newSession.sessionNumber,
           },
         });
+      }
+
+      // ============================================
+      // PASO 3.1: Golden offer (venta en cabina con su separación)
+      // ============================================
+      // Después de quitar lo que reemplaza: sus paquetes son siempre venta en
+      // cabina de quien la vende, también si la cita la separó esa misma persona.
+      if (goldenOfferSale) {
+        await sellGoldenOffer(tx, { appointmentId: id, patientId, soldById: req.user!.id, request: goldenOfferSale });
       }
 
       // Lo que agrega quien separó la cita pasa a ser parte de su servicio de interés.
@@ -1162,10 +1184,16 @@ export const markAsAttended = async (req: Request, res: Response): Promise<void>
       // «cambio»: al personal de cabina se le paga con ese cuadro del paquete.
       const attendedPackages = [...serviceInstances.values()];
       const unperformedInterests = await findUnperformedInterests(tx, id, attendedPackages);
-      const cabinChanges = cabinChangePackageIds(attendedPackages, unperformedInterests.length);
+      const cabinChanges = cabinChangeAssignments(attendedPackages, unperformedInterests);
       for (const serviceInstanceId of serviceInstanceIds) {
-        await ensurePackageCommission(tx, serviceInstances.get(serviceInstanceId)!, id, {
-          replacedInterest: cabinChanges.has(serviceInstanceId),
+        const serviceInstance = serviceInstances.get(serviceInstanceId)!;
+        const replaced = cabinChanges.get(serviceInstanceId);
+        await ensurePackageCommission(tx, serviceInstance, id, {
+          replacedInterest: replaced !== undefined,
+          // Una golden offer reparte su comisión: se descuenta lo de quien separó la cita.
+          ...(replaced && serviceInstance.goldenOfferSaleId
+            ? { sellerInterestCommission: (await interestCommissionFor(tx, replaced)).commissionAmount }
+            : {}),
         });
       }
 

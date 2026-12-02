@@ -16,6 +16,8 @@ export interface AttendedPackage {
   id: string;
   saleOrigin?: string | null;
   createdAt?: Date;
+  /** El regalo de una golden offer. */
+  isGift?: boolean | null;
   service: { name: string };
 }
 
@@ -73,19 +75,35 @@ export async function findUnperformedInterests(
  * De lo vendido en cabina, qué ocupó el lugar de un servicio de interés que no
  * se hizo (un «cambio») y qué fue una venta más. Por cada servicio de interés
  * sin hacer, un paquete de cabina cuenta como cambio, en el orden en que se
- * agregaron; el resto son ventas. Al personal de cabina el cambio se le paga
- * con su cuadro «por cambio» (quien separó la cita también comisiona) y la
- * venta con el de «por venta».
+ * agregaron; el resto son ventas. Devuelve, por paquete, el servicio de
+ * interés que reemplazó. El regalo de una golden offer no reemplaza nada.
  */
+export function cabinChangeAssignments<T>(
+  attendedPackages: readonly AttendedPackage[],
+  unperformedInterests: readonly T[],
+): Map<string, T> {
+  const soldInCabin = attendedPackages
+    .filter((pkg) => pkg.saleOrigin === SALE_ORIGIN.UPSELL && !pkg.isGift)
+    .sort((a, b) =>
+      (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0) || a.id.localeCompare(b.id));
+  return new Map(
+    soldInCabin.slice(0, unperformedInterests.length).map((pkg, index) => [pkg.id, unperformedInterests[index]]),
+  );
+}
+
+/** Sólo los paquetes que cuentan como cambio (ver cabinChangeAssignments). */
 export function cabinChangePackageIds(
   attendedPackages: readonly AttendedPackage[],
   unperformedInterests: number,
 ): Set<string> {
-  const soldInCabin = attendedPackages
-    .filter((pkg) => pkg.saleOrigin === SALE_ORIGIN.UPSELL)
-    .sort((a, b) =>
-      (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0) || a.id.localeCompare(b.id));
-  return new Set(soldInCabin.slice(0, unperformedInterests).map((pkg) => pkg.id));
+  return new Set(cabinChangeAssignments(attendedPackages, Array.from({ length: unperformedInterests })).keys());
+}
+
+/** La comisión de un servicio de interés que no se hizo, con el cuadro que le toca a quien lo separó. */
+export async function interestCommissionFor(tx: Tx, interest: UnperformedInterest) {
+  const scheme = commissionSchemeFor(await sellerRoleName(tx, interest.sellerId), false);
+  const effective = resolveEffectiveCommission(commissionSettingsOf(interest.servicePackage, scheme));
+  return { scheme, ...calculateCommissionAmount(interest.price, effective) };
 }
 
 /**
@@ -123,9 +141,7 @@ export async function ensureInterestCommissions(
   const done = [...new Set(soldInCabin.map((pkg) => pkg.service.name))].join(', ');
   const created: Commission[] = [];
   for (const interest of unperformed) {
-    const scheme = commissionSchemeFor(await sellerRoleName(tx, interest.sellerId), false);
-    const effective = resolveEffectiveCommission(commissionSettingsOf(interest.servicePackage, scheme));
-    const { commissionRate, commissionAmount } = calculateCommissionAmount(interest.price, effective);
+    const { scheme, commissionRate, commissionAmount } = await interestCommissionFor(tx, interest);
     // Igual que en ensurePackageCommission: un cuadro de cabina en 0 no deja fila.
     if (scheme !== 'sales' && !(commissionAmount > 0)) continue;
     created.push(await tx.commission.create({
