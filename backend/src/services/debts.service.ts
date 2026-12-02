@@ -1,7 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { clinicDateKey, clinicDayStartUtc } from '../utils/dateUtils';
-import { countAttendedSessions } from './appointmentSessions.service';
 import { PENDING_BILLING } from './paymentOrder.service';
 import { orderBalance, type OrderPaymentLike } from './paymentOrderBalance.service';
 
@@ -43,6 +42,20 @@ export type DebtSort = (typeof DEBT_SORTS)[number];
 export const DEBT_PAGE_DEFAULT = 20;
 export const DEBT_PAGE_MAX = 100;
 
+/** Una sesión del tratamiento con la cita en la que está (atendida, reservada, en atención o no asistió). */
+export interface DebtSession {
+  sessionNumber: number | null;
+  appointmentId: string;
+  date: Date;
+  status: string;
+}
+
+export interface DebtAppointment {
+  id: string;
+  scheduledDate: Date;
+  status: string;
+}
+
 export interface DebtTreatment {
   serviceInstanceId: string;
   serviceName: string;
@@ -52,6 +65,8 @@ export interface DebtTreatment {
   finalPrice: number;
   soldBy: string;
   concluded: boolean;
+  /** Sus citas, de la más antigua a la más nueva (sin las canceladas). */
+  sessions: DebtSession[];
 }
 
 /** Una deuda concreta: una orden de pago con saldo, o un paquete sin orden de pago. */
@@ -81,6 +96,11 @@ export interface PatientDebt {
   daysOwing: number;
   /** Último pago a alguna de las órdenes que todavía debe. */
   lastPaymentAt: Date | null;
+  /** Sesiones hechas y totales de los tratamientos que debe. */
+  attendedSessions: number;
+  totalSessions: number;
+  /** La cita más reciente (ya pasada) de alguno de los tratamientos que debe. */
+  lastAppointment: DebtAppointment | null;
   nextAppointment: { id: string; scheduledDate: Date } | null;
   /** Saldo a favor: informativo, no reduce la deuda. */
   accountBalance: number;
@@ -134,7 +154,8 @@ export interface DebtSources {
   refundedByOrder: ReadonlyMap<string, Decimal | number>;
   /** Paquetes de esas órdenes y paquetes sin orden de pago por cobrar. */
   packages: readonly PackageRow[];
-  attendedByPackage: ReadonlyMap<string, number>;
+  /** Sesiones no eliminadas de cada paquete, en citas no canceladas. */
+  sessionsByPackage: ReadonlyMap<string, readonly DebtSession[]>;
   patients: readonly PatientRow[];
   /** Próxima cita vigente de cada paciente. */
   nextAppointments: ReadonlyMap<string, { id: string; scheduledDate: Date }>;
@@ -155,15 +176,20 @@ export function clinicDaysBetween(from: Date, now: Date): number {
  * orden propio: quien la use la ordena con `sortDebtors`.
  */
 export function buildDebtors(sources: DebtSources, now: Date = new Date()): PatientDebt[] {
-  const treatmentOf = (p: PackageRow): DebtTreatment => ({
-    serviceInstanceId: p.id,
-    serviceName: p.service.name,
-    totalSessions: p.totalSessions,
-    attendedSessions: sources.attendedByPackage.get(p.id) ?? 0,
-    finalPrice: money(new Prisma.Decimal(p.finalPrice)),
-    soldBy: fullName(p.createdBy),
-    concluded: p.concludedAt !== null,
-  });
+  const treatmentOf = (p: PackageRow): DebtTreatment => {
+    const sessions = [...(sources.sessionsByPackage.get(p.id) ?? [])].sort((a, b) => a.date.getTime() - b.date.getTime());
+    return {
+      serviceInstanceId: p.id,
+      serviceName: p.service.name,
+      totalSessions: p.totalSessions,
+      // Hechas = en citas atendidas, igual que `countAttendedSessions`.
+      attendedSessions: sessions.filter((session) => session.status === 'attended').length,
+      finalPrice: money(new Prisma.Decimal(p.finalPrice)),
+      soldBy: fullName(p.createdBy),
+      concluded: p.concludedAt !== null,
+      sessions,
+    };
+  };
 
   const packagesByOrder = new Map<string, PackageRow[]>();
   for (const p of sources.packages) {
@@ -235,6 +261,11 @@ export function buildDebtors(sources: DebtSources, now: Date = new Date()): Pati
       money(items.reduce((acc, item) => acc.plus(pick(item)), ZERO));
     const paid = sum((item) => item.paid);
     const oldestSince = items[0].since;
+    const treatments = items.flatMap((item) => item.treatments);
+    const past = treatments
+      .flatMap((t) => t.sessions)
+      .filter((session) => session.date.getTime() <= now.getTime())
+      .sort((a, b) => b.date.getTime() - a.date.getTime())[0];
     result.push({
       patient: {
         id: patient.id,
@@ -250,9 +281,12 @@ export function buildDebtors(sources: DebtSources, now: Date = new Date()): Pati
       oldestSince,
       daysOwing: clinicDaysBetween(oldestSince, now),
       lastPaymentAt: draft.lastPaymentAt,
+      attendedSessions: treatments.reduce((count, t) => count + t.attendedSessions, 0),
+      totalSessions: treatments.reduce((count, t) => count + t.totalSessions, 0),
+      lastAppointment: past ? { id: past.appointmentId, scheduledDate: past.date, status: past.status } : null,
       nextAppointment: sources.nextAppointments.get(patientId) ?? null,
       accountBalance: money(new Prisma.Decimal(patient.accountBalance)),
-      soldBy: [...new Set(items.flatMap((item) => item.treatments.map((t) => t.soldBy)))].sort(),
+      soldBy: [...new Set(treatments.map((t) => t.soldBy))].sort(),
       items,
     });
   }
@@ -406,7 +440,30 @@ export async function loadDebtSources(db: Db, now: Date = new Date()): Promise<D
   });
   const packages = [...orderPackages, ...unbilled];
 
-  const attendedByPackage = await countAttendedSessions(db, packages.map((p) => p.id));
+  // Las citas de cada tratamiento que se debe: cuándo fueron y si se atendieron.
+  const sessionRows = packages.length === 0 ? [] : await db.session.findMany({
+    where: {
+      serviceInstanceId: { in: packages.map((p) => p.id) },
+      deletedAt: null,
+      appointment: { status: { not: 'cancelled' } },
+    },
+    select: {
+      serviceInstanceId: true,
+      sessionNumber: true,
+      appointment: { select: { id: true, scheduledDate: true, status: true } },
+    },
+  });
+  const sessionsByPackage = new Map<string, DebtSession[]>();
+  for (const row of sessionRows) {
+    const list = sessionsByPackage.get(row.serviceInstanceId) ?? [];
+    list.push({
+      sessionNumber: row.sessionNumber,
+      appointmentId: row.appointment.id,
+      date: row.appointment.scheduledDate,
+      status: row.appointment.status,
+    });
+    sessionsByPackage.set(row.serviceInstanceId, list);
+  }
 
   const patientIds = [...new Set([...orders.map((o) => o.patientId), ...unbilled.map((p) => p.patientId)])];
   const patients = patientIds.length === 0 ? [] : await db.patient.findMany({
@@ -431,7 +488,7 @@ export async function loadDebtSources(db: Db, now: Date = new Date()): Promise<D
     }
   }
 
-  return { orders, refundedByOrder, packages, attendedByPackage, patients, nextAppointments };
+  return { orders, refundedByOrder, packages, sessionsByPackage, patients, nextAppointments };
 }
 
 /** Todos los pacientes que deben, sin filtrar ni ordenar. */

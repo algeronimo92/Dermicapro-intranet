@@ -1683,9 +1683,13 @@ el cobro se sigue registrando en la orden de pago del paciente.
 
 - Resumen de toda la clínica: total por cobrar, pacientes que deben y cuánto
   corresponde a cada situación.
-- Por paciente: cuánto debe, cuánto pagó de eso, último pago y desde cuándo
-  debe. Al desplegarlo: cada tratamiento con sus sesiones hechas, próxima cita,
-  saldo a favor y quién lo vendió.
+- Por paciente: cuánto debe, cuánto pagó de eso, **sesiones hechas** de los
+  tratamientos que debe (citas atendidas sobre el total), **última cita** de esos
+  tratamientos (con «no asistió» o «sin marcar como atendida» si no se atendió)
+  y la próxima, último pago y desde cuándo debe. El nombre lleva a la ficha del
+  paciente.
+- Al desplegarlo: cada tratamiento con la fecha de cada una de sus sesiones
+  (atendida, no asistió, agendada), saldo a favor y quién lo vendió.
 - **Antigüedad:** días desde la deuda más antigua del paciente (la fecha de la
   orden de pago o, sin orden, la de la venta), en tramos de hasta 30, 31 a 60,
   61 a 90 y más de 90 días. Las órdenes no tienen fecha de vencimiento en uso,

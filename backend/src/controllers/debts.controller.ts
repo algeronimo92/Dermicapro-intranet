@@ -25,6 +25,13 @@ const SITUATION_LABELS: Record<DebtSituation, string> = {
   partial: 'Pagando por partes',
 };
 
+const APPOINTMENT_STATUS_LABELS: Record<string, string> = {
+  attended: 'Atendida',
+  reserved: 'Reservada',
+  in_progress: 'En atención',
+  no_show: 'No asistió',
+};
+
 const AGE_LABELS: Record<DebtAgeBucket, string> = {
   '0-30': 'hasta 30 días',
   '31-60': '31 a 60 días',
@@ -103,6 +110,10 @@ export function buildDebtsWorkbook(debtors: readonly PatientDebt[], filters: str
     { header: 'Debe desde', width: 13, numFmt: DAY },
     { header: 'Días', width: 8, numFmt: '0' },
     { header: 'Último pago', width: 13, numFmt: DAY },
+    { header: 'Sesiones hechas', width: 15, numFmt: '0' },
+    { header: 'Sesiones del tratamiento', width: 22, numFmt: '0' },
+    { header: 'Última cita', width: 13, numFmt: DAY },
+    { header: 'Estado de la cita', width: 20 },
     { header: 'Próxima cita', width: 13, numFmt: DAY },
     { header: 'Saldo a favor', width: 14, numFmt: MONEY },
     { header: 'Vendió', width: 28 },
@@ -117,6 +128,10 @@ export function buildDebtsWorkbook(debtors: readonly PatientDebt[], filters: str
     excelClinicDate(d.oldestSince),
     d.daysOwing,
     d.lastPaymentAt ? excelClinicDate(d.lastPaymentAt) : '',
+    d.attendedSessions,
+    d.totalSessions,
+    d.lastAppointment ? excelClinicDate(d.lastAppointment.scheduledDate) : '',
+    d.lastAppointment ? (APPOINTMENT_STATUS_LABELS[d.lastAppointment.status] ?? d.lastAppointment.status) : '',
     d.nextAppointment ? excelClinicDate(d.nextAppointment.scheduledDate) : '',
     d.accountBalance,
     d.soldBy.join(', '),

@@ -160,7 +160,7 @@
 }
 
 .debts-table th {
-  padding: 10px var(--spacing-md);
+  padding: 10px 12px;
   text-align: left;
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
@@ -179,7 +179,7 @@
 .debts-row--open { background: var(--color-bg-hover); }
 
 .debts-row td {
-  padding: 12px var(--spacing-md);
+  padding: 12px 12px;
   border-bottom: 1px solid var(--color-border-secondary);
   vertical-align: middle;
   color: var(--color-text-primary);
@@ -187,7 +187,7 @@
 
 .debts-row--open td { border-bottom-color: transparent; }
 
-.debts-row td > span { display: block; }
+.debts-row td > span { display: block; white-space: nowrap; }
 
 .debts-row__patient {
   display: flex;
@@ -215,7 +215,17 @@
 .debts-row__toggle:hover { background: var(--color-bg-active); color: var(--color-text-primary); }
 .debts-row__toggle:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 
-.debts-row__name { font-weight: var(--font-weight-semibold); }
+.debts-row__name {
+  align-self: flex-start;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  text-decoration: none;
+}
+
+.debts-row__name:hover,
+.debts-row__name:focus-visible { color: var(--color-text-link); text-decoration: underline; }
+
+.debts-row__who .debts-tag { align-self: flex-start; margin-top: 4px; }
 
 .debts-row__meta {
   font-size: var(--font-size-xs);
@@ -228,6 +238,8 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+
+.debts-row__sessions { font-weight: var(--font-weight-semibold); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 .debts-row__paid {
   white-space: nowrap;
@@ -309,6 +321,22 @@
   color: var(--color-text-tertiary);
 }
 
+.debts-item__visits { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 4px 0 2px; }
+
+.debts-visit {
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.debts-visit:hover { color: var(--color-text-primary); }
+.debts-visit--attended { background: var(--color-success-alpha-10); color: var(--color-success-dark); }
+.debts-visit--no_show { background: var(--color-error-alpha-10); color: var(--color-error-dark); }
+
 .debts-item__link { color: var(--color-text-link); }
 .debts-item__debt { font-weight: var(--font-weight-semibold); font-variant-numeric: tabular-nums; }
 
@@ -336,7 +364,7 @@
 .debts-detail__actions .btn { text-decoration: none; }
 
 /* ── Poco ancho: cada paciente es una tarjeta ── */
-@container (max-width: 760px) {
+@container (max-width: 860px) {
   .debts-table thead { display: none; }
   .debts-table,
   .debts-table tbody { display: block; }

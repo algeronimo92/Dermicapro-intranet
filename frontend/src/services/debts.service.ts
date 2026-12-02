@@ -5,6 +5,16 @@ export type DebtSituation = 'unpaid' | 'partial';
 export type DebtAgeBucket = '0-30' | '31-60' | '61-90' | '90+';
 export type DebtSort = 'debt' | 'oldest' | 'lastPayment';
 
+export type DebtAppointmentStatus = 'attended' | 'reserved' | 'in_progress' | 'no_show';
+
+/** Una sesión del tratamiento con la cita en la que está. */
+export interface DebtSession {
+  sessionNumber: number | null;
+  appointmentId: string;
+  date: string;
+  status: DebtAppointmentStatus;
+}
+
 export interface DebtTreatment {
   serviceInstanceId: string;
   serviceName: string;
@@ -14,6 +24,8 @@ export interface DebtTreatment {
   finalPrice: number;
   soldBy: string;
   concluded: boolean;
+  /** Sus citas, de la más antigua a la más nueva (sin las canceladas). */
+  sessions: DebtSession[];
 }
 
 /** Una deuda concreta: una orden de pago con saldo o un paquete sin orden de pago. */
@@ -38,6 +50,11 @@ export interface PatientDebt {
   oldestSince: string;
   daysOwing: number;
   lastPaymentAt: string | null;
+  /** Sesiones hechas y totales de los tratamientos que debe. */
+  attendedSessions: number;
+  totalSessions: number;
+  /** La cita más reciente (ya pasada) de alguno de los tratamientos que debe. */
+  lastAppointment: { id: string; scheduledDate: string; status: DebtAppointmentStatus } | null;
   nextAppointment: { id: string; scheduledDate: string } | null;
   /** Informativo: el saldo a favor no reduce la deuda. */
   accountBalance: number;
