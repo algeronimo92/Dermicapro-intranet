@@ -59,6 +59,19 @@ export const PackagesWithoutAppointmentPrompt: React.FC<Props> = ({ packages, on
     if (packages.every((pkg) => next[pkg.id])) finish(next);
   };
 
+  const firstUnanswered = packages.find((pkg) => !answers[pkg.id])?.id;
+
+  // Al responder uno, sus botones desaparecen y el foco se iría al fondo de la
+  // página: se lleva al siguiente sin responder (teclado y lector de pantalla).
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const answeredCount = Object.keys(answers).length;
+  useEffect(() => {
+    if (answeredCount === 0 || stoppingId || !firstUnanswered) return;
+    const root = bodyRef.current;
+    if (!root || root.contains(document.activeElement)) return;
+    root.querySelector<HTMLElement>(`[data-pwa-primary="${firstUnanswered}"]`)?.focus();
+  }, [answeredCount, stoppingId, firstUnanswered]);
+
   const stopping = packages.find((pkg) => pkg.id === stoppingId);
   if (stopping) {
     return (
@@ -97,18 +110,6 @@ export const PackagesWithoutAppointmentPrompt: React.FC<Props> = ({ packages, on
     </div>
   );
 
-  const firstUnanswered = packages.find((pkg) => !answers[pkg.id])?.id;
-
-  // Al responder uno, sus botones desaparecen y el foco se iría al fondo de la
-  // página: se lleva al siguiente sin responder (teclado y lector de pantalla).
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const answeredCount = Object.keys(answers).length;
-  useEffect(() => {
-    if (answeredCount === 0 || stoppingId || !firstUnanswered) return;
-    const root = bodyRef.current;
-    if (!root || root.contains(document.activeElement)) return;
-    root.querySelector<HTMLElement>(`[data-pwa-primary="${firstUnanswered}"]`)?.focus();
-  }, [answeredCount, stoppingId, firstUnanswered]);
 
   return (
     <Modal

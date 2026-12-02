@@ -352,7 +352,7 @@ App.tsx (routing) → Pages → Components
   `packagesWithoutAppointment` (packages of that appointment left with no live
   session in any non-cancelled appointment, no attended session and not
   concluded; the packages are locked first so two concurrent cancels cannot both
-  miss it). The screens then ask «¿va a reagendar o ya no lo quiere?»
+  miss it; for a billed package that takes `lockPaymentOrder`, so cancelling needs UPDATE on `payment_orders`, which the default grants give sales, medical_staff and assistant). The screens then ask «¿va a reagendar o ya no lo quiere?»
   (`PackagesWithoutAppointmentPrompt`); «Ya no lo quiere» is the normal
   conclusion flow (paid money goes to balance). «Sesiones pendientes» in
   Nueva cita says why each treatment is still there (`utils/pendingTreatment.ts`)
