@@ -70,7 +70,7 @@ describe('por qué el tratamiento sigue pendiente', () => {
     expect(pendingTreatmentReason(x3([session(1, 'reserved', at(11, 27))]), NOW))
       .toBe('Su cita del 27 nov quedó sin marcar: no se registró si vino');
     expect(pendingTreatmentReason(x3([session(1, 'reserved', at(11, 20)), session(2, 'reserved', at(11, 27))]), NOW))
-      .toBe('2 citas pasadas sin marcar · la última, el 27 nov');
+      .toBe('2 citas pasadas sin marcar si vino · la última, el 27 nov');
     // Si además tiene una próxima, manda la próxima.
     expect(pendingTreatmentReason(x3([session(1, 'reserved', at(11, 27)), session(2, 'reserved', at(12, 9))]), NOW))
       .toBe('Tiene cita el 9 dic');
@@ -145,9 +145,9 @@ describe('pregunta al cancelar una cita', () => {
       .toBe('2 tratamientos quedaron sin cita. Para cada uno: ¿el paciente va a reagendar o ya no lo quiere?');
   });
 
-  it('avisa qué pasó y, si hubo, cuánto pasó a saldo', () => {
+  it('avisa qué pasó y, si hubo, cuánto se sumó a su saldo a favor', () => {
     expect(treatmentStoppedText('Hollywood Peel (x3)', 0, 0)).toBe('Hollywood Peel (x3): tratamiento cancelado.');
     expect(treatmentStoppedText('HIFU', 2, 150))
-      .toBe('HIFU: tratamiento concluido. S/ 150.00 pasaron al saldo a favor del paciente.');
+      .toBe('HIFU: tratamiento concluido. Se sumaron S/ 150.00 a su saldo a favor.');
   });
 });

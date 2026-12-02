@@ -42,7 +42,7 @@ const PendingSessionsPicker: React.FC<PendingSessionsPickerProps> = ({
         <h2>Sesiones Pendientes del Paciente</h2>
       </div>
       <p className="services-subtitle">
-        Haz clic en "Agregar" para incluir una sesión de estos tratamientos en esta cita
+        Pulse «Agregar sesión» para incluir una sesión de estos tratamientos en esta cita.
       </p>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)', marginTop: 'var(--spacing-md)' }}>
@@ -103,10 +103,10 @@ const PendingSessionsPicker: React.FC<PendingSessionsPickerProps> = ({
                                    : isScheduled ? 'var(--color-warning)'
                                    : isInForm    ? 'var(--color-primary)'
                                    : 'var(--color-border-primary)';
-                      const tooltip = isAttended  ? `Sesión ${i+1} — completada`
+                      const tooltip = isAttended  ? `Sesión ${i+1} — hecha`
                                     : isScheduled ? `Sesión ${i+1} — ya agendada`
                                     : isInForm    ? `Sesión ${i+1} — en esta cita`
-                                    : `Sesión ${i+1} — libre`;
+                                    : `Sesión ${i+1} — sin cita`;
 
                       return (
                         <div key={i} title={tooltip} style={{
@@ -149,7 +149,7 @@ const PendingSessionsPicker: React.FC<PendingSessionsPickerProps> = ({
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M20 6L9 17l-5-5"/>
                       </svg>
-                      Completado
+                      Todas con cita
                     </>
                   ) : 'Todas agendadas'}
                 </span>
@@ -166,7 +166,7 @@ const PendingSessionsPicker: React.FC<PendingSessionsPickerProps> = ({
               )}
               {onStop && hasSavedSessionHere && (
                 <span className="psp-stop-note">
-                  Tiene una sesión guardada en esta cita. Para {facts.attended > 0 ? 'concluirlo' : 'cancelarlo'}, ve a la ficha del paciente.
+                  Este tratamiento ya tiene una sesión en esta cita. Para {facts.attended > 0 ? 'concluirlo' : 'cancelarlo'}, hágalo desde la ficha del paciente.
                 </span>
               )}
               </div>

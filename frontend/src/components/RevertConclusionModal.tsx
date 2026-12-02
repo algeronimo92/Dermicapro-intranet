@@ -78,7 +78,7 @@ export const RevertConclusionModal: React.FC<Props> = ({ serviceInstanceId, onCl
               <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', marginBottom: 6 }}>
                 {summary.packageLabel ? `${summary.serviceName} ${summary.packageLabel}` : summary.serviceName}
                 <span style={{ fontWeight: 500, color: 'var(--color-text-tertiary)', fontSize: 'var(--font-size-xs)' }}>
-                  {' '}· {summary.attendedSessions} de {summary.totalSessions} sesiones realizadas
+                  {' '}· {summary.attendedSessions} de {summary.totalSessions} sesiones hechas
                 </span>
               </div>
               {summary.concludeReason && (
@@ -95,11 +95,11 @@ export const RevertConclusionModal: React.FC<Props> = ({ serviceInstanceId, onCl
                 </span>
               </div>
               <div style={row}>
-                <span>Se descuenta del saldo a favor</span>
+                <span>Se descuenta de su saldo a favor</span>
                 <span style={value}>{soles(summary.creditAmount)}</span>
               </div>
               <div style={row}>
-                <span>Saldo a favor del paciente</span>
+                <span>Saldo a favor</span>
                 <span style={value}>
                   {summary.creditAmount > 0 && summary.blockers.length === 0
                     ? `${soles(summary.balanceBefore)} → ${soles(summary.balanceAfter)}`

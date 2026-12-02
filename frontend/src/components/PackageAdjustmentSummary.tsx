@@ -1,6 +1,6 @@
 import React from 'react';
 import type { ConclusionSummary } from '../services/serviceInstances.service';
-import { noCreditExplanation, removedSessionLine, soles } from '../utils/conclusionSummary';
+import { isCancellation, noCreditExplanation, removedSessionLine, soles } from '../utils/conclusionSummary';
 
 interface Props {
   summary: ConclusionSummary;
@@ -23,6 +23,8 @@ export const PackageAdjustmentSummary: React.FC<Props> = ({ summary, showCommiss
   const { paymentOrder } = summary;
   const priceDrops = summary.finalPriceAfter < summary.finalPriceBefore;
   const hasCredit = summary.creditAmount > 0;
+  const cancellation = isCancellation(summary);
+  const otherPackages = (paymentOrder?.otherPackages ?? 0) > 0;
   const orderGetsCancelled = paymentOrder?.statusAfter === 'cancelled' && paymentOrder.statusBefore !== 'cancelled';
   const packageName = summary.packageLabel ? `${summary.serviceName} ${summary.packageLabel}` : summary.serviceName;
 
@@ -35,34 +37,43 @@ export const PackageAdjustmentSummary: React.FC<Props> = ({ summary, showCommiss
         <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', marginBottom: 6 }}>
           {packageName}
           <span style={{ fontWeight: 500, color: 'var(--color-text-tertiary)', fontSize: 'var(--font-size-xs)' }}>
-            {' '}· {summary.attendedSessions} de {summary.totalSessions} sesiones realizadas
+            {' '}· {summary.attendedSessions} de {summary.totalSessions} sesiones hechas
           </span>
         </div>
 
-        <div style={row}>
-          <span>Sesiones realizadas: {summary.attendedSessions} × {soles(summary.unitPrice)}</span>
-          <span style={value}>{soles(summary.consumedValue)}</span>
-        </div>
-        {summary.unitPriceSource === 'backfill' && summary.attendedSessions > 0 && (
-          <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginBottom: 4 }}>
-            Precio por sesión tomado del catálogo actual (la venta es anterior a ese registro).
+        {cancellation ? (
+          <div style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', padding: '3px 0' }}>
+            No se hizo ninguna sesión: este tratamiento ya no se cobra
+            ({soles(summary.finalPriceBefore)} → {soles(summary.finalPriceAfter)}).
           </div>
+        ) : (
+          <>
+            <div style={row}>
+              <span>Sesiones hechas: {summary.attendedSessions} × {soles(summary.unitPrice)} (precio de sesión suelta)</span>
+              <span style={value}>{soles(summary.consumedValue)}</span>
+            </div>
+            {summary.unitPriceSource === 'backfill' && (
+              <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginBottom: 4 }}>
+                Precio de sesión suelta según la lista de precios actual (este tratamiento se vendió antes de que se guardara ese precio).
+              </div>
+            )}
+            <div style={row}>
+              <span>{priceDrops ? 'Precio (se cobra solo lo hecho)' : 'Precio del tratamiento'}</span>
+              <span style={value}>
+                {priceDrops ? `${soles(summary.finalPriceBefore)} → ${soles(summary.finalPriceAfter)}` : soles(summary.finalPriceBefore)}
+              </span>
+            </div>
+          </>
         )}
-        <div style={row}>
-          <span>Precio del tratamiento</span>
-          <span style={value}>
-            {priceDrops ? `${soles(summary.finalPriceBefore)} → ${soles(summary.finalPriceAfter)}` : soles(summary.finalPriceBefore)}
-          </span>
-        </div>
         {paymentOrder && paymentOrder.statusBefore !== 'cancelled' && (
           <>
             <div style={row}>
-              <span>Pagado de la orden</span>
+              <span>{otherPackages ? 'Ya pagó en total (incluye otros tratamientos)' : 'Ya pagó'}</span>
               <span style={value}>{soles(paymentOrder.paidNet)}</span>
             </div>
             {(paymentOrder.debtBefore > 0 || paymentOrder.debtAfter > 0) && (
               <div style={row}>
-                <span>Deuda de la orden</span>
+                <span>{otherPackages ? 'Le falta pagar en total' : 'Le falta pagar'}</span>
                 <span style={value}>
                   {paymentOrder.debtBefore !== paymentOrder.debtAfter
                     ? `${soles(paymentOrder.debtBefore)} → ${soles(paymentOrder.debtAfter)}`
@@ -83,18 +94,22 @@ export const PackageAdjustmentSummary: React.FC<Props> = ({ summary, showCommiss
         {hasCredit ? (
           <>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontWeight: 700, color: 'var(--color-success-dark)' }}>
-              <span>Pasa a saldo a favor</span>
+              <span>Se suma a su saldo a favor</span>
               <span>{soles(summary.creditAmount)}</span>
             </div>
             <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', marginTop: 4, lineHeight: 1.5 }}>
-              Saldo a favor del paciente: {soles(summary.balanceBefore)} → {soles(summary.balanceAfter)}. El dinero queda
-              como saldo a favor. Para entregarlo en efectivo, Yape, Plin o transferencia use «Devolver dinero al
-              paciente» en la tarjeta de saldo.
+              {paymentOrder && (otherPackages
+                ? `Ya pagó ${soles(paymentOrder.paidNet)} en total y ahora, con sus otros tratamientos, se le cobra ${soles(paymentOrder.totalAfter)}.`
+                : `Ya pagó ${soles(paymentOrder.paidNet)} y ahora se le cobra ${soles(paymentOrder.totalAfter)}.`)}{' '}
+              La diferencia no se pierde ni se entrega ahora: queda guardada a su nombre como saldo a favor
+              (de {soles(summary.balanceBefore)} a {soles(summary.balanceAfter)}) y puede usarla para pagar otro
+              tratamiento. Si prefiere recibirla en efectivo, Yape, Plin o transferencia, use «Devolver dinero al
+              paciente» en la tarjeta «Saldo a favor» de su ficha (lo registra el médico o administración).
             </div>
           </>
         ) : (
           <>
-            <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>No hay monto por devolver</div>
+            <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>No se suma nada a su saldo a favor</div>
             <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', marginTop: 4, lineHeight: 1.5 }}>
               {noCreditExplanation(summary)}
             </div>
@@ -102,7 +117,9 @@ export const PackageAdjustmentSummary: React.FC<Props> = ({ summary, showCommiss
         )}
         {orderGetsCancelled && (
           <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', marginTop: 6, lineHeight: 1.5 }}>
-            La orden de pago queda en {soles(0)} y se cancela. Sus pagos no se anulan.
+            {hasCredit
+              ? 'Ya no se le cobra nada. Sus pagos siguen registrados: ese dinero es el que se suma a su saldo a favor.'
+              : 'Ya no se le cobra nada: no debe nada de esta orden de pago.'}
           </div>
         )}
       </div>

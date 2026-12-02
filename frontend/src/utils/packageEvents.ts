@@ -36,10 +36,10 @@ function priceLine(event: PackageEvent, changedLabel = 'Precio'): string {
 /** Sesiones hechas × precio por sesión sin descuento: de dónde sale lo que se cobra al concluir. */
 function chargedLine(event: PackageEvent): string | null {
   if (event.unitPriceUsed === null) return null;
-  if (event.attendedSessions === 0) return 'Sin sesiones realizadas: no se cobra nada';
+  if (event.attendedSessions === 0) return 'Sin sesiones hechas: no se cobra nada';
   const consumed = (cents(event.unitPriceUsed) * event.attendedSessions) / 100;
   // Una conclusión deshecha ya no rige: se cuenta en pasado.
-  const line = `${event.reverted ? 'Se cobraba' : 'Se cobra'} lo realizado: ${sessionsText(event.attendedSessions)} × ${soles(event.unitPriceUsed)} = ${soles(consumed)}`;
+  const line = `${event.reverted ? 'Se cobraba' : 'Se cobra'} lo hecho: ${sessionsText(event.attendedSessions)} × ${soles(event.unitPriceUsed)} = ${soles(consumed)}`;
   return cents(consumed) > cents(event.finalPriceBefore)
     ? `${line}, con tope en el precio del paquete (${soles(event.finalPriceBefore)})`
     : line;
@@ -52,8 +52,8 @@ function orderLine(event: PackageEvent): string | null {
 }
 
 function balanceLine(event: PackageEvent): string {
-  if (event.balanceDelta > 0) return `Pasó a saldo a favor: ${soles(event.balanceDelta)}`;
-  if (event.balanceDelta < 0) return `Se descontó del saldo a favor: ${soles(-event.balanceDelta)}`;
+  if (event.balanceDelta > 0) return `Se sumó a su saldo a favor: ${soles(event.balanceDelta)}`;
+  if (event.balanceDelta < 0) return `Se descontó de su saldo a favor: ${soles(-event.balanceDelta)}`;
   return 'No movió el saldo a favor';
 }
 
@@ -64,7 +64,7 @@ export function packageEventLines(event: PackageEvent): string[] {
     lines.push(`De ${packageName(event.packageBefore)} a ${packageName(event.packageAfter)}`, priceLine(event));
   } else if (event.kind === 'early_conclusion') {
     lines.push(
-      `Realizadas ${event.attendedSessions} de ${sessionsText(event.packageBefore.sessions)}`,
+      `Sesiones hechas: ${event.attendedSessions} de ${event.packageBefore.sessions}`,
       chargedLine(event),
       priceLine(event),
     );

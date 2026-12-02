@@ -139,14 +139,14 @@ describe("Concluir tratamiento con devolución a saldo", () => {
 
     // El resumen lo calcula el servidor: todo lo pagado vuelve como saldo.
     cy.get('[data-testid="package-adjustment-summary"]', { timeout: 8000 })
-      .should("contain.text", "Pasa a saldo a favor")
+      .should("contain.text", "Se suma a su saldo a favor")
       .and("contain.text", `S/. ${price.toFixed(2)}`);
 
     // Sin motivo no se puede confirmar.
-    cy.contains("button", /Confirmar y pasar/).should("be.disabled");
+    cy.contains("button", /Cancelar y sumar .* a su saldo a favor/).should("be.disabled");
     cy.get("#conclude-reason").select("patient_declined");
-    cy.contains("button", /Confirmar y pasar/).click();
-    cy.contains("button", "Sí, cancelar").click();
+    cy.contains("button", /Cancelar y sumar .* a su saldo a favor/).click();
+    cy.contains("button", "Sí, cancelar tratamiento").click();
 
     // El aviso sale arriba de la ficha y la página quedó desplazada hacia los
     // tratamientos: se lleva a la vista antes de comprobarlo.
@@ -166,7 +166,7 @@ describe("Concluir tratamiento con devolución a saldo", () => {
 
     cy.get('[data-testid="revert-conclusion-summary"]', { timeout: 8000 }).should(
       "contain.text",
-      "Se descuenta del saldo a favor",
+      "Se descuenta de su saldo a favor",
     );
     cy.get("#revert-reason").type("Prueba automática");
     cy.contains(".modal-content button", "Deshacer conclusión").click();
