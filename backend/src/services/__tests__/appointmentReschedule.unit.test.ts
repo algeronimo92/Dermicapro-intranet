@@ -21,6 +21,9 @@ jest.mock('../commission.service', () => ({
   BINDING_COMMISSIONS: {},
   lockPackageCommissions: jest.fn(),
 }));
+jest.mock('../appointmentInterest.service', () => ({
+  addAppointmentInterests: jest.fn(),
+}));
 
 const NOW = new Date('2026-12-01T15:00:00Z');
 const OLD_DATE = new Date('2026-11-20T15:00:00Z');

@@ -32,6 +32,9 @@ export const DB_TABLES: DbTable[] = [
   // Historial de cambios de fecha y de estado de las citas: sólo se inserta.
   // Quien puede modificar citas necesita SELECT e INSERT aquí (lo da la migración).
   { name: 'appointment_changes',            label: 'Historial de cambios de citas', module: 'Citas', allowed: ['SELECT', 'INSERT'] },
+  // Servicio de interés de cada cita (con qué se separó). Quien crea o modifica
+  // citas lo anota y lo corrige (lo da la migración); nunca se edita una fila.
+  { name: 'appointment_interests',          label: 'Servicio de interés de citas', module: 'Citas', allowed: ['SELECT', 'INSERT', 'DELETE'] },
   { name: 'services',                       label: 'Servicios',                   module: 'Servicios' },
   { name: 'service_packages',               label: 'Paquetes de servicios',       module: 'Servicios' },
   { name: 'service_instances',              label: 'Paquetes vendidos',           module: 'Servicios' },

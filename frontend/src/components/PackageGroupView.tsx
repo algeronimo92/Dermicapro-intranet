@@ -10,6 +10,8 @@ interface PackageGroupViewProps {
   readOnly?: boolean;
   /** Acción opcional al pie de cada tratamiento (p. ej. «Cambiar paquete» en el detalle de la cita). */
   renderGroupAction?: (packageGroup: PackageGroup) => React.ReactNode;
+  /** Nota opcional bajo el encabezado de cada tratamiento (p. ej. «Venta en cabina»). */
+  renderGroupNote?: (packageGroup: PackageGroup) => React.ReactNode;
 }
 
 export const PackageGroupView: React.FC<PackageGroupViewProps> = ({
@@ -19,6 +21,7 @@ export const PackageGroupView: React.FC<PackageGroupViewProps> = ({
   onUpdatePackagePrice,
   readOnly = false,
   renderGroupAction,
+  renderGroupNote,
 }) => {
   if (packageGroups.length === 0) return null;
 
@@ -33,6 +36,7 @@ export const PackageGroupView: React.FC<PackageGroupViewProps> = ({
           onUpdatePackagePrice={onUpdatePackagePrice}
           readOnly={readOnly}
           action={renderGroupAction?.(packageGroup)}
+          note={renderGroupNote?.(packageGroup)}
         />
       ))}
     </div>
@@ -46,7 +50,8 @@ const PackageGroupCard: React.FC<{
   onUpdatePackagePrice?: (tempPackageId: string, newPrice: number) => void;
   readOnly?: boolean;
   action?: React.ReactNode;
-}> = ({ packageGroup, services, onRemoveSession, onUpdatePackagePrice, readOnly = false, action }) => {
+  note?: React.ReactNode;
+}> = ({ packageGroup, services, onRemoveSession, onUpdatePackagePrice, readOnly = false, action, note }) => {
   const isNewPackage = packageGroup.type === 'new';
   const service = services.find((s) => s.id === packageGroup.servicePackageId);
 
@@ -68,6 +73,7 @@ const PackageGroupCard: React.FC<{
         readOnly={readOnly || !!packageGroup.hasPaymentOrder}
         isPaymentOrderPaid={packageGroup.isPaymentOrderPaid}
       />
+      {note && <div className="pkg-group__note">{note}</div>}
       <div className="pkg-sessions">
         {packageGroup.sessions.map((session, idx) => (
           <SessionItem

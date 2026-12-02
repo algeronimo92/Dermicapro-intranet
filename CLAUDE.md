@@ -177,6 +177,7 @@ App.tsx (routing) → Pages → Components
 - `AppointmentAttendee` - Staff assigned to an appointment
 - `AppointmentNote` - Notes attached to appointments
 - `AppointmentChange` - Insert-only history of an appointment (`appointment_changes`): `kind` is `rescheduled` (with `fromDate`/`toDate`) or `status_changed` (with `fromStatus`/`toStatus`), optional `reason` (max 500), author and date. Written in the same transaction by `updateAppointment` (only when the date or the status really changes; optional body field `changeReason`), `deleteAppointment`, `markAsAttended`, the reschedule endpoint, and concluding a treatment or changing the package when they cancel a `reserved` appointment left empty (`cancelEmptiedAppointments`, reason «Tratamiento concluido» / «Cambio de paquete») (`services/appointmentChanges.service.ts`). Rescheduling a `no_show` appointment creates a new appointment: the row lives on the new one and `replacedAppointmentId` points to the missed one. No data before the table existed. Whoever can INSERT/UPDATE `appointments` needs SELECT+INSERT here (the migration grants it; a role given UPDATE on `appointments` later from Privilegios must also get this table)
+- `AppointmentInterest` - What the appointment was booked for ("servicio de interés", `appointment_interests`): one row per treatment with its own copy of service, package, price and seller, because the sold package may stop existing (`serviceInstanceId` becomes null when it is replaced in the cabin). Written when the appointment is created or a missed one is rescheduled (`addAppointmentInterests`), and corrected in Editar cita only by a "booking edit" (`isBookingEdit` in `services/appointmentInterest.service.ts`: the person who booked it, or an admin while it is still `reserved`). Appointments older than the table were backfilled with what they had (`source = 'backfill'`). Whoever can INSERT/UPDATE `appointments` has SELECT+INSERT+DELETE here (the migration grants it)
 - `Session` - Links an appointment to a `ServiceInstance` and its `sessionNumber`
 - `PatientRecord` - Medical history, photos, measurements
 - `PaymentOrder` - Bills covering one or more `ServiceInstance`s
@@ -284,6 +285,34 @@ App.tsx (routing) → Pages → Components
    (`system_cancel_reason = 'appointment_reverted'`) and is born again at the next
    attended session; an `approved` or `paid` one blocks undoing it (409). Totals
    only add `pending`, `approved` and `paid` (`EARNED_COMMISSION_STATUSES`).
+
+4. **Interest, cabin sales and manual commissions (owner's rules, 2026-12-02):**
+   - `ServiceInstance.saleOrigin` is `booking` (sold by whoever booked the
+     appointment) or `upsell` (added in Editar cita by an edit that is not a
+     booking edit: cabin staff, or an admin once the patient is `in_progress`).
+     An `upsell` package never gets an automatic commission.
+   - The automatic commission belongs to whoever booked, for the service of
+     interest, even when it was not performed: on attend,
+     `ensureInterestCommissions` (`services/interestCommission.service.ts`)
+     creates one per interest whose package no longer exists when the
+     appointment has an `upsell` package (`commissions.appointmentInterestId`,
+     no `serviceInstanceId`; unique index `commissions_one_live_per_interest`).
+     Without a cabin sale nothing is created.
+   - Manual commission (`POST /commissions`, `services/manualCommission.service.ts`;
+     admin for anyone, sales/medical_staff/assistant only for themselves):
+     against an `attended` appointment and one of its treatments, amount by hand
+     (> 0, never above the treatment price), note required, born `pending`.
+     `commissions.origin` is `automatic` or `manual`; per treatment one live of
+     each origin may coexist (`commissions_one_live_per_instance` is now on
+     treatment + origin). Approving a manual one may correct its amount.
+   - Release (`services/commissionRelease.service.ts`): a commission can only be
+     approved (single or batch) when its appointment is `attended` and the
+     patient paid at least part of the treatment (order paid net allocated to
+     its packages in sale order, same as `allocatePaidByPackage`; a free
+     treatment needs no payment; an interest commission looks at what was done
+     in that appointment). `GET /commissions` returns `release` (`waitingFor`:
+     `attendance` | `payment` | null) for every row; non-admins only get their own.
+   - Concluding a treatment still does not touch its commission.
 
 **Appointment sessions (`services/appointmentSessions.service.ts`):**
 - An **occupied** session is a non-deleted session in a `reserved`,
@@ -620,9 +649,11 @@ Other methods: `createSingleServiceInstancePaymentOrder`,
 
 ### Managing Commissions
 Commissions have a workflow: pending → approved → paid
-- Only admins can approve/reject commissions
+- Only admins can approve/reject commissions, and only once released (appointment
+  attended and treatment partly paid)
 - Only admins can mark commissions as paid
-- Sales users can view their own commissions
+- Sales, medical_staff and assistant users can view their own commissions and
+  register a manual one for a cabin sale (upselling)
 
 ## Important Notes
 

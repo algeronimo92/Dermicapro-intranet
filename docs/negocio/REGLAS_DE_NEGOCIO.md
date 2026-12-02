@@ -720,7 +720,8 @@ model PatientRecord {
 `pending` → `approved` → `paid`, más `rejected` (la rechaza administración, con
 motivo) y `cancelled`.
 
-- Aprobar, rechazar y pagar: sólo administración. Ventas ve las suyas.
+- Aprobar, rechazar y pagar: sólo administración. Ventas y el personal de
+  cabina (médico, asistente) ven las suyas.
 - Si se **deshace la atención** de la cita que generó la comisión: una
   `pending` la cancela el sistema (`system_cancel_reason = 'appointment_reverted'`)
   y vuelve a nacer en la siguiente sesión atendida; una `approved` o `paid`
@@ -733,6 +734,63 @@ motivo) y `cancelled`.
 
 - Los totales de un vendedor suman sólo comisiones `pending`, `approved` y
   `paid` (`EARNED_COMMISSION_STATUSES`). Las rechazadas y canceladas no cuentan.
+
+### 9.5 Servicio de interés y venta en cabina (2 de diciembre de 2026)
+
+El paciente separa la cita por un servicio (HIFU) y en cabina puede terminar
+haciéndose otro (un bioestimulador). Reglas del dueño:
+
+- **Servicio de interés.** La cita guarda con qué se separó
+  (`appointment_interests`: servicio, paquete, precio y quién lo vendió). No
+  cambia cuando en cabina se hace otra cosa. Sólo lo corrige **quien separó la
+  cita**, o administración mientras la cita sigue agendada. La cita y la
+  comisión muestran «vino por» y «se hizo». Las citas anteriores al 2 de
+  diciembre de 2026 quedaron con lo que tenían ese día.
+- **Venta en cabina (upselling).** Lo que agrega a la cita alguien que no la
+  separó (el personal de cabina, o administración con el paciente ya en
+  atención) queda como `sale_origin = 'upsell'`: **no genera comisión
+  automática**. La comisión de ese cambio se registra a mano (§9.6).
+- **La automática es de quien separó la cita, por el servicio de interés,
+  también si no se hizo.** Si en cabina el servicio de interés se cambió por
+  otro (su paquete ya no existe y la cita tiene una venta en cabina), al
+  atender la cita nace la comisión de ese servicio de interés para quien lo
+  vendió, con la comisión de ese paquete del catálogo sobre el precio con que
+  se separó. Si el paciente simplemente no quiso el servicio y no hubo venta en
+  cabina, no nace nada. Fuente: `ensureInterestCommissions` en
+  `backend/src/services/interestCommission.service.ts`.
+- Concluir un tratamiento antes de tiempo **no** cambia su comisión (se
+  mantiene §9.2). Si un paquete se cambia por otro antes de la primera sesión,
+  la comisión nace sobre el paquete que quedó.
+
+### 9.6 Comisión manual por cambio en cabina
+
+- La registra quien hizo el cambio (ventas, médico, asistente: para sí mismo) o
+  administración (para cualquier persona activa), en Comisiones → «Agregar
+  comisión» o desde el detalle de la cita.
+- Va siempre contra una **cita atendida** y **uno de los tratamientos** que se
+  hicieron en ella. Monto a mano (mayor que 0, nunca más que el precio del
+  tratamiento) y explicación obligatoria.
+- Nace `pending`: administración la aprueba (puede corregir el monto) o la
+  rechaza.
+- **Por tratamiento puede haber una comisión automática viva y una manual
+  viva** (son dos personas y dos ventas), nunca dos del mismo origen
+  (`commissions.origin`; índice `commissions_one_live_per_instance` sobre
+  tratamiento + origen).
+- Fuente: `backend/src/services/manualCommission.service.ts`, `POST /api/commissions`.
+
+### 9.7 Cuándo se libera una comisión
+
+- Una comisión (automática o manual) sólo se puede **aprobar** cuando el
+  paciente **vino a su cita** (atendida) y **pagó al menos una parte del
+  tratamiento**. Mientras tanto se ve como «Esperando pago» y no entra en la
+  aprobación en lote.
+- «Pagó una parte» es lo pagado neto de la orden de pago repartido entre sus
+  tratamientos en el orden en que se vendieron (el mismo reparto de «Estado de
+  pago» de la cita). Una reserva o un abono de saldo todavía no es pago del
+  tratamiento. Un tratamiento gratuito no tiene nada que pagar.
+- La del servicio de interés que no se hizo se libera cuando hay pago de lo que
+  sí se hizo en esa cita.
+- Fuente: `backend/src/services/commissionRelease.service.ts`.
 
 ---
 

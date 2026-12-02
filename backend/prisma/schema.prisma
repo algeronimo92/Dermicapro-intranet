@@ -100,6 +100,8 @@ model User {
   commissions                Commission[]             @relation("SalesPersonCommissions")
   commissionsApproved        Commission[]             @relation("CommissionApprovals")
   commissionsPaid            Commission[]             @relation("CommissionPayments")
+  commissionsCreated         Commission[]             @relation("CommissionCreatedBy")
+  appointmentInterestsSold   AppointmentInterest[]    @relation("AppointmentInterestSeller")
   invoicesRegistered         RegisteredInvoice[]
   paymentOrdersCreated       PaymentOrder[]           @relation("PaymentOrderCreatedBy")
   paymentOrdersCancelled     PaymentOrder[]           @relation("PaymentOrderCancelledBy")
@@ -206,6 +208,7 @@ model Service {
   packages         ServicePackage[]
   serviceInstances ServiceInstance[]
   commissions      Commission[]
+  appointmentInterests AppointmentInterest[]
 
   @@index([deletedAt, name], map: "services_deleted_at_name_idx")
   @@index([isActive, deletedAt, name], map: "services_active_lookup_idx")
@@ -236,6 +239,7 @@ model ServicePackage {
   service           Service                     @relation(fields: [serviceId], references: [id])
   serviceInstances  ServiceInstance[]
   commissions       Commission[]
+  appointmentInterests AppointmentInterest[]
   adjustmentsBefore ServiceInstanceAdjustment[] @relation("PackageAdjustmentPackageBefore")
   adjustmentsAfter  ServiceInstanceAdjustment[] @relation("PackageAdjustmentPackageAfter")
 
@@ -263,6 +267,10 @@ model ServiceInstance {
   concludedAt       DateTime? @map("concluded_at") // Tratamiento concluido antes de completar todas las sesiones
   concludedById     String?   @map("concluded_by_id")
   concludeReason    String?   @map("conclude_reason")
+  /// 'booking' = lo vendió quien separó la cita (comisión automática al atender
+  /// la primera sesión). 'upsell' = lo agregó el personal de cabina a una cita
+  /// ajena: no genera comisión sola, se registra a mano y la aprueba administración.
+  saleOrigin        String    @default("booking") @map("sale_origin")
   createdById       String    @map("created_by_id")
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
@@ -277,6 +285,7 @@ model ServiceInstance {
   appointmentServices Session[]
   commissions         Commission[]
   adjustments         ServiceInstanceAdjustment[]
+  appointmentInterests AppointmentInterest[]
 
   @@index([patientId, createdAt(sort: Desc)], map: "service_instances_patient_created_at_idx")
   @@index([serviceId], map: "service_instances_service_id_idx")
@@ -310,6 +319,7 @@ model Appointment {
   appointmentNotes    AppointmentNote[]
   attendees           AppointmentAttendee[]
   packageAdjustments  ServiceInstanceAdjustment[]
+  interests           AppointmentInterest[]
   changes             AppointmentChange[]         @relation("AppointmentChangeOf")
   replacedByChanges   AppointmentChange[]         @relation("AppointmentChangeReplaced")
 
@@ -435,6 +445,14 @@ model Commission {
   // El índice único parcial commissions_one_live_per_instance (una comisión
   // pendiente o aprobada por paquete) vive solo en SQL: Prisma no lo expresa.
   systemCancelReason String? @map("system_cancel_reason")
+  /// 'automatic' = la generó el sistema al atender (de quien separó la cita).
+  /// 'manual' = la registró una persona por un cambio en cabina (upselling);
+  /// la aprueba administración. Por tratamiento puede haber una viva de cada origen.
+  origin             String  @default("automatic")
+  /// Quién registró una comisión manual.
+  createdById        String? @map("created_by_id")
+  /// Comisión por un servicio de interés que no se hizo (se cambió en cabina).
+  appointmentInterestId String? @map("appointment_interest_id")
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
 
@@ -446,6 +464,8 @@ model Commission {
   servicePackage  ServicePackage?  @relation(fields: [servicePackageId], references: [id])
   approvedBy      User?            @relation("CommissionApprovals", fields: [approvedById], references: [id])
   paidBy          User?            @relation("CommissionPayments", fields: [paidById], references: [id])
+  createdBy       User?            @relation("CommissionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  appointmentInterest AppointmentInterest? @relation(fields: [appointmentInterestId], references: [id], onDelete: SetNull)
 
   @@index([salesPersonId, status, createdAt(sort: Desc)], map: "commissions_sales_status_created_at_idx")
   @@index([appointmentId], map: "commissions_appointment_id_idx")
@@ -454,8 +474,44 @@ model Commission {
   @@index([servicePackageId], map: "commissions_service_package_id_idx")
   @@index([approvedById], map: "commissions_approved_by_id_idx")
   @@index([paidById], map: "commissions_paid_by_id_idx")
+  @@index([createdById], map: "commissions_created_by_id_idx")
+  @@index([appointmentInterestId], map: "commissions_appointment_interest_id_idx")
   @@index([status, createdAt(sort: Desc)], map: "commissions_status_created_at_idx")
   @@map("commissions")
+}
+
+/// Servicio de interés de una cita: el tratamiento con el que se separó. No
+/// cambia cuando en cabina se hace otra cosa; sólo lo corrige quien separó la
+/// cita (o administración mientras sigue agendada). Guarda su propia copia de
+/// servicio, paquete, precio y vendedor porque el paquete vendido puede dejar de
+/// existir (serviceInstanceId queda null cuando se cambió por otro en cabina).
+model AppointmentInterest {
+  id                String   @id @default(uuid())
+  appointmentId     String   @map("appointment_id")
+  serviceId         String   @map("service_id")
+  servicePackageId  String   @map("service_package_id")
+  serviceInstanceId String?  @map("service_instance_id")
+  /// Precio con que se separó (el precio final del paquete en ese momento).
+  price             Decimal  @db.Decimal(10, 2)
+  /// Quién lo vendió al separar la cita: de esa persona es la comisión automática.
+  sellerId          String   @map("seller_id")
+  /// 'booking' | 'backfill' (cita anterior a esta tabla).
+  source            String   @default("booking")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  appointment     Appointment      @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  service         Service          @relation(fields: [serviceId], references: [id])
+  servicePackage  ServicePackage   @relation(fields: [servicePackageId], references: [id])
+  serviceInstance ServiceInstance? @relation(fields: [serviceInstanceId], references: [id], onDelete: SetNull)
+  seller          User             @relation("AppointmentInterestSeller", fields: [sellerId], references: [id])
+  commissions     Commission[]
+
+  @@index([appointmentId], map: "appointment_interests_appointment_id_idx")
+  @@index([serviceInstanceId], map: "appointment_interests_service_instance_id_idx")
+  @@index([serviceId], map: "appointment_interests_service_id_idx")
+  @@index([servicePackageId], map: "appointment_interests_service_package_id_idx")
+  @@index([sellerId], map: "appointment_interests_seller_id_idx")
+  @@map("appointment_interests")
 }
 
 model Session {

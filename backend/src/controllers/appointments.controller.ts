@@ -11,6 +11,14 @@ import {
   releasePackageCommissions,
 } from '../services/commission.service';
 import { soldPackageSnapshot } from '../services/servicePackagePricing';
+import {
+  addAppointmentInterests,
+  APPOINTMENT_INTERESTS_INCLUDE,
+  isBookingEdit,
+  removeAppointmentInterests,
+  SALE_ORIGIN,
+} from '../services/appointmentInterest.service';
+import { ensureInterestCommissions } from '../services/interestCommission.service';
 import { setNegotiatedPrice } from '../services/serviceInstancePricing.service';
 import { lockPaymentOrder, recalculatePaymentOrder } from '../services/paymentOrderBalance.service';
 import { parseChangeReason, recordReschedule, recordStatusChange } from '../services/appointmentChanges.service';
@@ -281,6 +289,8 @@ export const getAppointmentById = async (req: Request, res: Response): Promise<v
             },
           },
         },
+        // Con qué se separó la cita («vino por»), aunque después se haya hecho otra cosa.
+        interests: APPOINTMENT_INTERESTS_INCLUDE,
         appointmentNotes: {
           orderBy: { createdAt: 'desc' },
           include: {
@@ -459,6 +469,17 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
       }
 
       // ============================================
+      // PASO 3.5: Servicio de interés — con qué se separó la cita
+      // ============================================
+      // Queda anotado aunque después en cabina se cambie por otro tratamiento.
+      await addAppointmentInterests(
+        tx,
+        createdAppointment.id,
+        services.map((session: any) =>
+          session.tempPackageId ? newOrdersMap.get(session.tempPackageId)! : String(session.orderId)),
+      );
+
+      // ============================================
       // PASO 4: Crear comisiones por cada paquete/servicio vendido
       // ============================================
       // Nota: Las comisiones se generan cuando se marca la cita como "attended"
@@ -550,6 +571,20 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
     const appointment = await prisma.$transaction(async (tx) => {
       const { status: currentStatus, patientId, scheduledDate: currentDate } = await lockAppointment(tx, id);
       assertAppointmentAsExpected({ status: currentStatus, scheduledDate: currentDate }, expected);
+
+      // ¿Corrige la separación quien separó la cita, o es un cambio en cabina?
+      // De eso depende si el servicio de interés se actualiza y si lo que se
+      // agregue genera comisión sola (ver appointmentInterest.service.ts).
+      const { createdById: appointmentCreatedById } = await tx.appointment.findUniqueOrThrow({
+        where: { id },
+        select: { createdById: true },
+      });
+      const bookingEdit = isBookingEdit({
+        editorId: req.user!.id,
+        editorIsAdmin: req.user!.roleName === ROLES.ADMIN,
+        appointmentCreatedById,
+        appointmentStatus: currentStatus,
+      });
 
       // Marcar como atendida solo por /attend: es el camino que valida a los
       // profesionales y genera la comisión del paquete.
@@ -670,6 +705,18 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
       // PASO 1: Soft delete de sesiones marcadas
       // ============================================
       if (sessionsToDelete.length > 0) {
+        // Quien separó la cita corrige lo que separó: deja de ser el servicio de
+        // interés. En un cambio en cabina la fila se queda: es lo que recuerda
+        // por qué vino el paciente cuando su paquete se elimine más abajo.
+        if (bookingEdit) {
+          const kept = new Set(onExistingPackages.map((s) => s.serviceInstanceId));
+          await removeAppointmentInterests(
+            tx,
+            id,
+            sessionsToDelete.map((s) => s.serviceInstanceId).filter((instanceId) => !kept.has(instanceId)),
+          );
+        }
+
         await tx.session.updateMany({
           where: { id: { in: sessionsToDelete.map((s) => s.id) } },
           data: {
@@ -727,7 +774,13 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
             discount: 0,
             finalPrice: servicePackage.price,
             ...soldPackageSnapshot(servicePackage),
-            createdById: req.user!.id,
+            // Agregado por el personal de cabina a una cita ajena: venta en
+            // cabina, sin comisión automática (se registra a mano).
+            saleOrigin: bookingEdit ? SALE_ORIGIN.BOOKING : SALE_ORIGIN.UPSELL,
+            // Una corrección de la separación (también la que hace
+            // administración) sigue siendo venta de quien separó la cita: suya
+            // es la comisión automática.
+            createdById: bookingEdit ? appointmentCreatedById : req.user!.id,
           },
         });
 
@@ -752,6 +805,16 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
         });
       }
 
+      // Lo que agrega quien separó la cita pasa a ser parte de su servicio de interés.
+      if (bookingEdit && toCreate.length > 0) {
+        await addAppointmentInterests(
+          tx,
+          id,
+          toCreate.map((newSession) =>
+            newSession.tempPackageId ? newOrdersMap.get(newSession.tempPackageId)! : (newSession.orderId as string)),
+        );
+      }
+
       // ============================================
       // PASO 3.5: Actualizar precios de paquetes existentes
       // ============================================
@@ -763,6 +826,19 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
           patientId,
           finalPrice: priceUpdate?.finalPrice,
         });
+      }
+      // El precio pactado por quien separó la cita es el precio de su servicio
+      // de interés: la fila se vuelve a anotar con el precio nuevo (borrar e
+      // insertar; la tabla no se actualiza).
+      const repriced = priceUpdates.map((p) => p?.orderId).filter((v): v is string => typeof v === 'string');
+      if (bookingEdit && repriced.length > 0) {
+        const noted = await tx.appointmentInterest.findMany({
+          where: { appointmentId: id, serviceInstanceId: { in: repriced } },
+          select: { serviceInstanceId: true },
+        });
+        const ids = noted.map((row) => row.serviceInstanceId!).filter(Boolean);
+        await removeAppointmentInterests(tx, id, ids);
+        await addAppointmentInterests(tx, id, ids);
       }
 
       // ============================================
@@ -930,6 +1006,8 @@ const APPOINTMENT_INCLUDE_WITH_ATTENDEES = {
     where: { deletedAt: null },
     include: { serviceInstance: { include: { service: true, servicePackage: true } } },
   },
+  // Con qué se separó la cita («vino por»), aunque después se haya hecho otra cosa.
+  interests: APPOINTMENT_INTERESTS_INCLUDE,
   payments: {
     where: { paymentType: 'reservation' as const, voidedAt: null },
     select: { id: true, receiptUrl: true, receiptUrls: true, amountPaid: true, paymentMethod: true },
@@ -1009,6 +1087,10 @@ export const markAsAttended = async (req: Request, res: Response): Promise<void>
       for (const serviceInstanceId of serviceInstanceIds) {
         await ensurePackageCommission(tx, serviceInstances.get(serviceInstanceId)!, id);
       }
+
+      // Y la de quien separó la cita por un servicio de interés que en cabina
+      // se cambió por otro (su paquete ya no existe).
+      await ensureInterestCommissions(tx, id, [...serviceInstances.values()]);
 
       return updatedAppointment;
     });

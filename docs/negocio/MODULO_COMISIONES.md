@@ -21,6 +21,22 @@ Se ha implementado un módulo completo y profesional para gestionar las comision
 - Si el paquete se cambia por otro **antes** de la primera sesión, la comisión
   todavía no existe y nacerá sobre el paquete nuevo
 
+### 2.1 **Servicio de interés, venta en cabina y comisión manual** (2-dic-2026)
+- La cita guarda su **servicio de interés** (con qué se separó). Cita y comisión
+  muestran «vino por» y «se hizo»
+- La comisión automática es de **quien separó la cita, por el servicio de
+  interés**. Si en cabina ese servicio se cambió por otro, al atender nace igual
+  la del servicio de interés para quien lo vendió
+- Lo que el personal de cabina agrega a una cita ajena es **venta en cabina**
+  (upselling): no genera comisión sola. Quien hizo el cambio la **registra a
+  mano** («Agregar comisión»: cita atendida, tratamiento, monto y explicación) y
+  nace pendiente de aprobación
+- Por tratamiento: como mucho una automática viva y una manual viva
+- **Liberación:** una comisión sólo se puede aprobar cuando la cita fue atendida
+  y el paciente pagó al menos una parte del tratamiento. Antes aparece como
+  «Esperando pago»
+- Detalle de reglas: `docs/negocio/REGLAS_DE_NEGOCIO.md` §9.5 a §9.7
+
 ### 3. **Flujo de Estados**
 ```
 PENDING → APPROVED → PAID

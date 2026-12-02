@@ -7,6 +7,7 @@ import {
   lockPackageCommissions,
   releasePackageCommissions,
 } from '../../services/commission.service';
+import { ensureInterestCommissions } from '../../services/interestCommission.service';
 
 /**
  * Qué hace el controlador de citas con la comisión del paquete: cuándo la pide,
@@ -16,7 +17,7 @@ import {
 
 const tx = {
   $queryRaw: jest.fn(),
-  appointment: { findUnique: jest.fn(), update: jest.fn() },
+  appointment: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), update: jest.fn() },
   appointmentChange: { create: jest.fn() },
   appointmentAttendee: { count: jest.fn() },
   session: { findMany: jest.fn(), updateMany: jest.fn(), deleteMany: jest.fn() },
@@ -32,6 +33,14 @@ jest.mock('../../services/commission.service', () => ({
   ensurePackageCommission: jest.fn(),
   lockPackageCommissions: jest.fn(),
   releasePackageCommissions: jest.fn(),
+}));
+jest.mock('../../services/appointmentInterest.service', () => ({
+  ...jest.requireActual('../../services/appointmentInterest.service'),
+  addAppointmentInterests: jest.fn(),
+  removeAppointmentInterests: jest.fn(),
+}));
+jest.mock('../../services/interestCommission.service', () => ({
+  ensureInterestCommissions: jest.fn(),
 }));
 
 const ensure = ensurePackageCommission as jest.Mock;
@@ -62,6 +71,7 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   (prisma.$transaction as jest.Mock).mockImplementation((fn: (client: typeof tx) => unknown) => fn(tx));
   tx.appointment.update.mockResolvedValue({ id: 'apt1' });
+  tx.appointment.findUniqueOrThrow.mockResolvedValue({ createdById: 'u1' });
   tx.session.findMany.mockResolvedValue([]);
   tx.serviceInstance.findMany.mockResolvedValue([]);
 });
@@ -201,6 +211,20 @@ describe('POST /appointments/:id/attend', () => {
     expect(lock).toHaveBeenCalledWith(tx, ['si-a', 'si-b']);
     expect(order).toEqual(['lock', 'si-a', 'si-b']);
     expect(ensure).toHaveBeenCalledWith(tx, pkg('si-a'), 'apt1');
+  });
+
+  it('también pide la de quien separó la cita por un servicio de interés que se cambió en cabina', async () => {
+    storedStatus('in_progress');
+    const sold = { ...pkg('si-a'), saleOrigin: 'upsell' };
+    tx.appointment.findUnique.mockResolvedValue({
+      id: 'apt1', status: 'in_progress',
+      appointmentServices: [{ serviceInstanceId: 'si-a', serviceInstance: sold }],
+    });
+    tx.appointmentAttendee.count.mockResolvedValue(1);
+
+    await run(markAsAttended);
+
+    expect(ensureInterestCommissions).toHaveBeenCalledWith(tx, 'apt1', [sold]);
   });
 
   it('una cita ya atendida no vuelve a pedir comisión', async () => {

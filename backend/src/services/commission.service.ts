@@ -32,6 +32,8 @@ export interface CommissionableServiceInstance {
   servicePackageId: string;
   createdById: string;
   finalPrice: Decimal;
+  /** 'upsell' = venta en cabina: no genera comisión sola. */
+  saleOrigin?: string | null;
   service: CommissionSettings & { name: string };
   servicePackage: CommissionSettings;
 }
@@ -113,7 +115,7 @@ export async function lockPackageCommissions(
 }
 
 /**
- * Una comisión por paquete vendido: nace al atender su primera sesión y es de
+ * Una comisión automática por paquete vendido: nace al atender su primera sesión y es de
  * quien vendió el paquete. Si el paquete ya tiene una comisión (del estado que
  * sea) no crea otra y devuelve null; la única excepción es la que el sistema
  * canceló porque se deshizo la atención, que sí deja nacer una nueva.
@@ -125,9 +127,15 @@ export async function ensurePackageCommission(
   serviceInstance: CommissionableServiceInstance,
   appointmentId: string,
 ): Promise<Commission | null> {
+  // La venta en cabina (upselling) no genera comisión sola: la registra una
+  // persona y la aprueba administración (manualCommission.service.ts).
+  if (serviceInstance.saleOrigin === 'upsell') return null;
+
   const existing = await tx.commission.findFirst({
     where: {
       serviceInstanceId: serviceInstance.id,
+      // Sólo las automáticas: una manual por un cambio en cabina convive con ella.
+      origin: 'automatic',
       // Con NULL, "distinto de" no se cumple en SQL: hay que pedirlo aparte.
       OR: [
         { systemCancelReason: null },
@@ -137,6 +145,17 @@ export async function ensurePackageCommission(
     select: { id: true },
   });
   if (existing) return null;
+
+  // Su servicio de interés ya se comisionó cuando en cabina se cambió por otro
+  // (interestCommission.service.ts): si el paquete se retoma, no se paga otra vez.
+  const paidAsInterest = await tx.commission.findFirst({
+    where: {
+      appointmentInterest: { serviceInstanceId: serviceInstance.id },
+      status: { in: ['pending', 'approved', 'paid'] },
+    },
+    select: { id: true },
+  });
+  if (paidAsInterest) return null;
 
   const baseAmount = serviceInstance.finalPrice;
   const effectiveCommission = resolveEffectiveCommission(serviceInstance.service, serviceInstance.servicePackage);
@@ -173,8 +192,8 @@ export async function releasePackageCommissions(
 ): Promise<number> {
   // Bloquea las comisiones de la cita: una aprobación simultánea espera y no
   // se cuela entre la comprobación y la cancelación.
-  const rows = await tx.$queryRaw<{ id: string; status: string }[]>`
-    SELECT id, status::text AS status FROM commissions
+  const rows = await tx.$queryRaw<{ id: string; status: string; origin: string }[]>`
+    SELECT id, status::text AS status, origin FROM commissions
     WHERE appointment_id = ${appointmentId} AND status IN ('pending', 'approved', 'paid')
     ORDER BY id FOR UPDATE`;
 
@@ -184,10 +203,14 @@ export async function releasePackageCommissions(
       409,
     );
   }
-  if (rows.length === 0) return 0;
+  // Sólo las automáticas: vuelven a nacer solas al atender de nuevo. Una manual
+  // la escribió una persona y no renacería; se queda pendiente («esperando
+  // asistencia») hasta que la cita se atienda otra vez o administración la rechace.
+  const automatic = rows.filter((row) => row.origin !== 'manual');
+  if (automatic.length === 0) return 0;
 
   const { count } = await tx.commission.updateMany({
-    where: { id: { in: rows.map((row) => row.id) } },
+    where: { id: { in: automatic.map((row) => row.id) } },
     data: { status: 'cancelled', systemCancelReason: SYSTEM_CANCEL_REASON.APPOINTMENT_REVERTED },
   });
   return count;
