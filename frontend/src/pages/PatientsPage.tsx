@@ -32,7 +32,7 @@ const AVATAR_PALETTES = [
   'linear-gradient(135deg,var(--color-info-light),var(--color-info-dark))',
   'linear-gradient(135deg,var(--color-warning-light),var(--color-warning-dark))',
   'linear-gradient(135deg,var(--color-success-light),var(--color-success-dark))',
-  'linear-gradient(135deg,#a78bfa,#7c3aed)',
+  'linear-gradient(135deg,var(--chart-4),var(--chart-3))',
 ];
 const avatarPalette = (name: string) => {
   let h = 0;

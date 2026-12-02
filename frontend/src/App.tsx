@@ -9,6 +9,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { PatientAuthProvider, usePatientAuth } from './contexts/PatientAuthContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { SystemSettingsProvider, useSystemSettings } from './contexts/SystemSettingsContext';
+import { ToastProvider } from './contexts/ToastContext';
 import { PatientsPage } from './pages/PatientsPage';
 import { PatientFormPage } from './pages/PatientFormPage';
 import { PatientDetailPage } from './pages/PatientDetailPage';
@@ -74,39 +75,41 @@ function SystemSettingsWrapper({ children }: { children: React.ReactNode }) {
 function App() {
   return (
     <ThemeProvider>
-      <AuthProvider>
-        <PatientAuthProvider>
-          <SystemSettingsWrapper>
-            <Router>
-              <Routes>
-                {/* Rutas del Portal de Pacientes */}
-                <Route path="/patient/login" element={<PatientLoginPage />} />
-                <Route
-                  path="/patient/*"
-                  element={
-                    <ProtectedPatientRoute>
-                      <PatientPortalRoutes />
-                    </ProtectedPatientRoute>
-                  }
-                />
-
-                {/* Rutas del Sistema de Staff */}
-                <Route path="/login" element={<LoginPage />} />
-                <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-                <Route path="/reset-password" element={<ResetPasswordPage />} />
-                <Route
-                  path="/*"
-                  element={
-                    <ProtectedRoute>
-                      <DashboardLayout />
-                    </ProtectedRoute>
-                  }
-                />
-              </Routes>
-            </Router>
-          </SystemSettingsWrapper>
-        </PatientAuthProvider>
-      </AuthProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <PatientAuthProvider>
+            <SystemSettingsWrapper>
+              <Router>
+                <Routes>
+                  {/* Rutas del Portal de Pacientes */}
+                  <Route path="/patient/login" element={<PatientLoginPage />} />
+                  <Route
+                    path="/patient/*"
+                    element={
+                      <ProtectedPatientRoute>
+                        <PatientPortalRoutes />
+                      </ProtectedPatientRoute>
+                    }
+                  />
+  
+                  {/* Rutas del Sistema de Staff */}
+                  <Route path="/login" element={<LoginPage />} />
+                  <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                  <Route path="/reset-password" element={<ResetPasswordPage />} />
+                  <Route
+                    path="/*"
+                    element={
+                      <ProtectedRoute>
+                        <DashboardLayout />
+                      </ProtectedRoute>
+                    }
+                  />
+                </Routes>
+              </Router>
+            </SystemSettingsWrapper>
+          </PatientAuthProvider>
+        </AuthProvider>
+      </ToastProvider>
     </ThemeProvider>
   );
 }

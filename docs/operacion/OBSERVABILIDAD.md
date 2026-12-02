@@ -389,7 +389,7 @@ Qué mirar:
   `invoice_ai_failed` seguidas con `reason` `invalid_key`, `permission` o
   `key_unreadable`. El admin también lo ve en Integraciones (último fallo). Pasa si la clave se revocó en Google o si
   cambió `SETTINGS_ENCRYPTION_KEY` / `JWT_SECRET` y la guardada ya no se puede
-  leer (ver DOCKER-README.md, lista de salida a producción). El admin vuelve a
+  leer (ver docs/operacion/DOCKER-README.md, lista de salida a producción). El admin vuelve a
   escribir la clave en Integraciones.
 - **Gasto en Gemini:** la suma de `input_tokens` y `output_tokens` por día.
 - **Calidad de lectura:** muchas `warnings` por lectura indican fotos malas o un

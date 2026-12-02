@@ -1238,7 +1238,7 @@ async function main() {
 // ── Inventario de demostración ──────────────────────────────────────────────
 // Productos de venta e insumos con su mínimo y su objetivo, para que quien
 // levanta un entorno de prueba o capacita al personal no vea el inventario
-// vacío. Se cargan como se cargará el real (GUIA_INVENTARIO.md): fichas en
+// vacío. Se cargan como se cargará el real (docs/guias/GUIA_INVENTARIO.md): fichas en
 // stock 0, una compra «Carga inicial» con lo que hay y el primer conteo el mismo
 // día, con algunas diferencias para que la Lista de compras tenga qué mostrar.
 //

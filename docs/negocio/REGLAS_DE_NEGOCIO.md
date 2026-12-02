@@ -688,7 +688,7 @@ model PatientRecord {
 ## 9. Gestión de Comisiones (Commissions)
 
 > Sección reescrita el 1 de diciembre de 2026. El detalle de pantallas y
-> endpoints está en `MODULO_COMISIONES.md`; el modelo, en
+> endpoints está en `docs/negocio/MODULO_COMISIONES.md`; el modelo, en
 > `backend/prisma/schema.prisma` (`Commission`).
 
 ### 9.1 Una comisión por paquete vendido
@@ -1424,7 +1424,7 @@ enum PaymentType {
 
 **Última actualización:** 29 de noviembre de 2026. Fuentes: decisiones de la
 dueña, `backend/src/services/inventory/`, `backend/src/constants/modules.ts` y
-`backend/prisma/schema.prisma`. Guía para el personal: [GUIA_INVENTARIO.md](GUIA_INVENTARIO.md).
+`backend/prisma/schema.prisma`. Guía para el personal: [GUIA_INVENTARIO.md](../guias/GUIA_INVENTARIO.md).
 
 ### Decisiones de la dueña
 
