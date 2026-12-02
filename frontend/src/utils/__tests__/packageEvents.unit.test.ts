@@ -113,6 +113,7 @@ describe('conclusión', () => {
 
   it('una conclusión que luego se deshizo lo dice en el título', () => {
     expect(packageEventTitle(conclusion({ reverted: true }))).toBe('Tratamiento concluido (se deshizo después)');
+    expect(packageEventLines(conclusion({ reverted: true }))[1]).toBe('Se cobraba lo realizado: 1 sesión × S/. 180.00 = S/. 180.00');
   });
 });
 

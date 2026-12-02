@@ -980,7 +980,7 @@ export const AppointmentDetailPage: React.FC = () => {
                   <div>
                     <div className="adet-payment-order-item__name">{order.serviceName}</div>
                     <div className="adet-payment-order-item__status">
-                      {order.status === 'pending' ? 'Sin pagar' : 'Pago parcial'}
+                      {order.amountPaid > 0 ? 'Pago parcial' : 'Sin pagar'}
                     </div>
                   </div>
                   <div>

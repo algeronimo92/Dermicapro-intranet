@@ -104,8 +104,12 @@ export const getPaymentOrderById = async (req: Request, res: Response): Promise<
     const refunded = await getRefundedNetByOrder(prisma, [id]);
     const orders = await withAttendedSessions(prisma, paymentOrder.orders ?? []);
     // Por qué cada tratamiento vale lo que vale: cambio de paquete, conclusión, conclusión deshecha.
+    // Un paquete pudo estar antes en otra orden (cancelada después): los totales
+    // de aquella orden no se muestran como si fueran de esta.
     const packageEvents = groupByPackage(
-      await getPackageEvents(prisma, { serviceInstanceId: { in: orders.map((o) => o.id) } }),
+      (await getPackageEvents(prisma, { serviceInstanceId: { in: orders.map((o) => o.id) } })).map((event) =>
+        event.paymentOrderId === id ? event : { ...event, orderTotalBefore: null, orderTotalAfter: null },
+      ),
     );
 
     res.json({

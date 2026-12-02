@@ -38,7 +38,8 @@ function chargedLine(event: PackageEvent): string | null {
   if (event.unitPriceUsed === null) return null;
   if (event.attendedSessions === 0) return 'Sin sesiones realizadas: no se cobra nada';
   const consumed = (cents(event.unitPriceUsed) * event.attendedSessions) / 100;
-  const line = `Se cobra lo realizado: ${sessionsText(event.attendedSessions)} × ${soles(event.unitPriceUsed)} = ${soles(consumed)}`;
+  // Una conclusión deshecha ya no rige: se cuenta en pasado.
+  const line = `${event.reverted ? 'Se cobraba' : 'Se cobra'} lo realizado: ${sessionsText(event.attendedSessions)} × ${soles(event.unitPriceUsed)} = ${soles(consumed)}`;
   return cents(consumed) > cents(event.finalPriceBefore)
     ? `${line}, con tope en el precio del paquete (${soles(event.finalPriceBefore)})`
     : line;
