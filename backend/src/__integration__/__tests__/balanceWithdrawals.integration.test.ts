@@ -4,6 +4,8 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { AppError } from '../../middlewares/errorHandler';
 import {
   createBalanceWithdrawal,
+  listBalanceWithdrawals,
+  parseWithdrawalListFilters,
   voidBalanceWithdrawal,
   WithdrawalMethod,
 } from '../../services/balanceWithdrawal.service';
@@ -269,3 +271,70 @@ describe('dónde se ve', () => {
     expect(after.withdrawals.find((w) => w.id === mistaken.id)).toMatchObject({ voided: true });
   });
 });
+
+describe('la lista de retiros de toda la clínica (Pagos)', () => {
+  const dniOf = async (db: PrismaClient, patientId: string) =>
+    (await db.patient.findUniqueOrThrow({ where: { id: patientId } })).dni;
+  const list = (query: Record<string, string>) => listBalanceWithdrawals(parseWithdrawalListFilters(query));
+
+  dbIt('del más reciente al más antiguo, con paciente, autor y saldo que quedó; los anulados no salen', async (db) => {
+    const patientId = await patientWith(db, 300);
+    const first = await withdraw(patientId, 100, { method: 'cash' });
+    const second = await withdraw(patientId, 50, { method: 'yape' });
+    const mistaken = await withdraw(patientId, 30, { method: 'plin' });
+    await voidBalanceWithdrawal(adminId, mistaken.id, 'Monto mal digitado');
+
+    const result = await list({ search: await dniOf(db, patientId) });
+    expect(result.data.map((w) => w.id)).toEqual([second.id, first.id]);
+    expect(result.data[1]).toMatchObject({
+      amount: 100, method: 'cash', note: 'Entregado a la paciente en recepción', balanceAfter: 200, voided: false,
+      patient: { id: patientId, firstName: 'Paciente', lastName: 'Retira' },
+      createdBy: { id: doctorId, firstName: 'Diego', lastName: 'Médico' },
+      voidedBy: null, voidReason: null,
+    });
+    expect(result.pagination).toEqual({ page: 1, limit: 15, total: 2, totalPages: 1 });
+    // Los totales son de todo lo filtrado: lo vigente suma, lo anulado sólo se cuenta.
+    expect(result.totals).toEqual({ activeCount: 2, activeAmount: 150, voidedCount: 1 });
+  });
+
+  dbIt('con «ver anulados» salen también, con quién los anuló y por qué, sin sumar', async (db) => {
+    const patientId = await patientWith(db, 300);
+    const kept = await withdraw(patientId, 100);
+    const mistaken = await withdraw(patientId, 30);
+    await voidBalanceWithdrawal(adminId, mistaken.id, 'Monto mal digitado');
+
+    const result = await list({ search: await dniOf(db, patientId), includeVoided: 'true' });
+    expect(result.data.map((w) => w.id).sort()).toEqual([kept.id, mistaken.id].sort());
+    expect(result.data.find((w) => w.id === mistaken.id)).toMatchObject({
+      voided: true, voidReason: 'Monto mal digitado', voidedBy: { id: adminId, firstName: 'Ana' },
+    });
+    expect(result.totals).toEqual({ activeCount: 1, activeAmount: 100, voidedCount: 1 });
+  });
+
+  dbIt('filtra por método y pagina', async (db) => {
+    const patientId = await patientWith(db, 300);
+    await withdraw(patientId, 10, { method: 'cash' });
+    await withdraw(patientId, 20, { method: 'cash' });
+    await withdraw(patientId, 40, { method: 'transfer' });
+    const search = await dniOf(db, patientId);
+
+    const cash = await list({ search, method: 'cash', limit: '1', page: '2' });
+    expect(cash.data.map((w) => w.amount)).toEqual([10]);
+    expect(cash.pagination).toEqual({ page: 2, limit: 1, total: 2, totalPages: 2 });
+    expect(cash.totals).toEqual({ activeCount: 2, activeAmount: 30, voidedCount: 0 });
+    // Más allá de la última página se responde con la última.
+    const beyond = await list({ search, method: 'cash', limit: '1', page: '9' });
+    expect(beyond.data.map((w) => w.amount)).toEqual([10]);
+    expect(beyond.pagination).toEqual({ page: 2, limit: 1, total: 2, totalPages: 2 });
+  });
+
+  dbIt('busca por nombre y apellido del paciente', async (db) => {
+    const patientId = await patientWith(db, 100);
+    const surname = `Zeta${randomUUID().slice(0, 8)}`;
+    await db.patient.update({ where: { id: patientId }, data: { lastName: surname } });
+    const { id } = await withdraw(patientId, 25);
+    expect((await list({ search: `paciente ${surname.toLowerCase()}` })).data.map((w) => w.id)).toEqual([id]);
+    expect((await list({ search: `${surname} noexiste` })).data).toEqual([]);
+  });
+});
+

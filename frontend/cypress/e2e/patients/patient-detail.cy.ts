@@ -242,6 +242,17 @@ describe("Retiro de saldo a favor", () => {
     cy.contains("Dinero devuelto al paciente (Yape)").should("exist");
   });
 
+  it("el retiro aparece en Pagos, en «Dinero devuelto»", () => {
+    cy.loginAsAdminAndVisit("/payments");
+    cy.get('[data-testid="payments-tab-withdrawals"]', { timeout: 8000 }).click();
+    cy.get("#withdrawals-search").type("SaldoPrueba{enter}");
+    cy.get('[data-testid="withdrawal-row"]', { timeout: 8000 })
+      .should("contain.text", "Retira SaldoPrueba")
+      .and("contain.text", "75.00")
+      .and("contain.text", "Entregado al paciente · prueba automática")
+      .and("contain.text", "Vigente");
+  });
+
   it("administración anula el retiro y el dinero vuelve al saldo", () => {
     cy.loginAsAdminAndVisit(`/patients/${patientId}/payment-orders`);
     cy.contains("Dinero devuelto al paciente (Yape)", { timeout: 8000 }).should(

@@ -202,3 +202,144 @@ export async function voidBalanceWithdrawal(userId: string, withdrawalId: string
     return toResult(withdrawal, false);
   });
 }
+
+// ---------------------------------------------------------------------------
+// Lista de retiros de toda la clínica (pantalla Pagos, sólo administración)
+// ---------------------------------------------------------------------------
+
+export const WITHDRAWAL_PAGE_DEFAULT = 15;
+export const WITHDRAWAL_PAGE_MAX = 100;
+
+export interface WithdrawalListFilters {
+  page: number;
+  limit: number;
+  method: WithdrawalMethod | null;
+  /** Nombre, apellido o DNI del paciente. */
+  search: string | null;
+  /** Por defecto los anulados no se listan. */
+  includeVoided: boolean;
+}
+
+const positiveInt = (value: unknown, fallback: number): number => {
+  const parsed = typeof value === 'string' && /^\d+$/.test(value) ? parseInt(value, 10) : NaN;
+  // Con tope: un número descomunal no debe llegar a la consulta.
+  return Number.isFinite(parsed) && parsed >= 1 && parsed <= 1_000_000 ? parsed : fallback;
+};
+
+export function parseWithdrawalListFilters(query: unknown): WithdrawalListFilters {
+  const raw = (query ?? {}) as Record<string, unknown>;
+  const method = typeof raw.method === 'string' && raw.method !== '' ? raw.method : null;
+  if (method !== null && !WITHDRAWAL_METHODS.includes(method as WithdrawalMethod)) {
+    throw new AppError('Método de retiro no válido', 400);
+  }
+  const search = typeof raw.search === 'string' ? raw.search.trim().slice(0, 100) : '';
+  return {
+    page: positiveInt(raw.page, 1),
+    limit: Math.min(positiveInt(raw.limit, WITHDRAWAL_PAGE_DEFAULT), WITHDRAWAL_PAGE_MAX),
+    method: method as WithdrawalMethod | null,
+    search: search === '' ? null : search,
+    includeVoided: raw.includeVoided === 'true',
+  };
+}
+
+/** El filtro en forma de consulta (sin el de anulados, que se aplica aparte). */
+export function withdrawalListWhere(filters: Pick<WithdrawalListFilters, 'method' | 'search'>): Prisma.BalanceWithdrawalWhereInput {
+  const where: Prisma.BalanceWithdrawalWhereInput = {};
+  if (filters.method) where.method = filters.method;
+  if (filters.search) {
+    // Cada palabra debe aparecer en el nombre, el apellido o el DNI.
+    where.AND = filters.search.split(/\s+/).map((word) => ({
+      patient: {
+        OR: [
+          { firstName: { contains: word, mode: 'insensitive' as const } },
+          { lastName: { contains: word, mode: 'insensitive' as const } },
+          { dni: { contains: word } },
+        ],
+      },
+    }));
+  }
+  return where;
+}
+
+const LIST_PERSON = { select: { id: true, firstName: true, lastName: true } } as const;
+
+const LIST_FIELDS = {
+  id: true, amount: true, method: true, note: true, balanceAfter: true, createdAt: true,
+  voidedAt: true, voidReason: true,
+  patient: { select: { id: true, firstName: true, lastName: true, dni: true } },
+  createdBy: LIST_PERSON,
+  voidedBy: LIST_PERSON,
+} satisfies Prisma.BalanceWithdrawalSelect;
+
+type ListedWithdrawal = Prisma.BalanceWithdrawalGetPayload<{ select: typeof LIST_FIELDS }>;
+
+export interface WithdrawalListItem {
+  id: string;
+  amount: number;
+  method: PaymentMethod;
+  note: string;
+  /** Saldo a favor que le quedó al paciente tras el retiro. */
+  balanceAfter: number;
+  createdAt: Date;
+  patient: { id: string; firstName: string; lastName: string; dni: string | null };
+  createdBy: { id: string; firstName: string; lastName: string };
+  voided: boolean;
+  voidedAt: Date | null;
+  voidReason: string | null;
+  voidedBy: { id: string; firstName: string; lastName: string } | null;
+}
+
+export function toWithdrawalListItem(row: ListedWithdrawal): WithdrawalListItem {
+  return {
+    id: row.id,
+    amount: money(row.amount),
+    method: row.method,
+    note: row.note,
+    balanceAfter: money(row.balanceAfter),
+    createdAt: row.createdAt,
+    patient: row.patient,
+    createdBy: row.createdBy,
+    voided: row.voidedAt !== null,
+    voidedAt: row.voidedAt,
+    voidReason: row.voidReason,
+    voidedBy: row.voidedBy,
+  };
+}
+
+export interface WithdrawalList {
+  data: WithdrawalListItem[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+  /** De todo lo que cumple el filtro (no sólo de la página): lo entregado que sigue vigente y lo anulado. */
+  totals: { activeCount: number; activeAmount: number; voidedCount: number };
+}
+
+export async function listBalanceWithdrawals(filters: WithdrawalListFilters): Promise<WithdrawalList> {
+  const base = withdrawalListWhere(filters);
+  const where = filters.includeVoided ? base : { ...base, voidedAt: null };
+  // Una consulta tras otra: dentro del contexto del rol hay una sola conexión.
+  const total = await prisma.balanceWithdrawal.count({ where });
+  const totalPages = Math.max(1, Math.ceil(total / filters.limit));
+  // Una página más allá de la última (por ejemplo, tras anular la única fila de
+  // la última) se responde con la última que existe.
+  const page = Math.min(filters.page, totalPages);
+  const rows = await prisma.balanceWithdrawal.findMany({
+    where,
+    select: LIST_FIELDS,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    skip: (page - 1) * filters.limit,
+    take: filters.limit,
+  });
+  const active = await prisma.balanceWithdrawal.aggregate({
+    where: { ...base, voidedAt: null }, _count: { _all: true }, _sum: { amount: true },
+  });
+  const voidedCount = await prisma.balanceWithdrawal.count({ where: { ...base, voidedAt: { not: null } } });
+  return {
+    data: rows.map(toWithdrawalListItem),
+    pagination: { page, limit: filters.limit, total, totalPages },
+    totals: {
+      activeCount: active._count._all,
+      activeAmount: money(active._sum.amount ?? new Prisma.Decimal(0)),
+      voidedCount,
+    },
+  };
+}
