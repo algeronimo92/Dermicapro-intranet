@@ -1,5 +1,6 @@
 import { Commission, Prisma } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
+import { hasCabinReservation } from './cabinReservation.service';
 
 type Decimal = Prisma.Decimal;
 
@@ -271,7 +272,9 @@ export async function lockPackageCommissions(
  * Se calcula con el cuadro del paquete que le toca a quien lo vendió
  * (commissionSchemeFor): vendedores, o personal de cabina «por cambio»
  * (`replacedInterest`: ocupó el lugar del servicio de interés de la cita) o
- * «por venta». Un cuadro de cabina en 0 no deja fila: antes de existir estos
+ * «por venta». Al personal de cabina, lo que agenda al separar la cita sólo le
+ * comisiona con la separación mínima pagada (cabinReservation.service.ts); lo
+ * que vende el mismo día de la atención, siempre. Un cuadro de cabina en 0 no deja fila: antes de existir estos
  * cuadros la venta en cabina no generaba comisión, y sin monto sigue sin hacerlo.
  *
  * El llamador debe haber tomado antes el turno con lockPackageCommissions.
@@ -316,6 +319,13 @@ export async function ensurePackageCommission(
   const effectiveCommission = resolveEffectiveCommission(commissionSettingsOf(serviceInstance.servicePackage, scheme));
   const { commissionRate, commissionAmount } = calculateCommissionAmount(baseAmount, effectiveCommission);
   if (scheme !== 'sales' && !(commissionAmount > 0)) return null;
+  // Lo que el personal de cabina agenda sólo le comisiona si la cita se separó
+  // con el adelanto mínimo. Lo que vende el mismo día de la atención (upsell)
+  // no lo necesita, y a los vendedores no se les exige.
+  if (scheme !== 'sales' && serviceInstance.saleOrigin !== 'upsell'
+    && !(await hasCabinReservation(tx, serviceInstance.id))) {
+    return null;
+  }
 
   return tx.commission.create({
     data: {

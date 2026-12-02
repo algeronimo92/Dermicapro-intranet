@@ -43,7 +43,7 @@ const COMMISSION_TABLES = [
   {
     key: 'cabinSale',
     title: 'Cabina: venta',
-    help: 'Personal médico, asistentes o administración venden este paquete (uno adicional en cabina, o separando la cita ellos mismos).',
+    help: 'Personal médico, asistentes o administración venden este paquete. Si lo agendan ellos, la cita debe separarse con al menos S/ 30 por paquete; lo que venden el mismo día de la atención no lo necesita.',
     fields: { type: 'cabinSaleCommissionType', rate: 'cabinSaleCommissionRate', fixed: 'cabinSaleCommissionFixedAmount' },
   },
 ] as const;
