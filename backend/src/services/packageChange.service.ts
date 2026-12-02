@@ -1,12 +1,13 @@
 import { PaymentOrderStatus, Prisma } from '@prisma/client';
 import prisma from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
-import { lockAppointment } from './appointmentSessions.service';
+import { lockAppointment, PACKAGE_CHANGED_REASON } from './appointmentSessions.service';
 import { lockPackageCommissions } from './commission.service';
 import {
   AdjustmentResult,
   AMOUNTS_CHANGED,
   appointmentsLeftEmpty,
+  cancelEmptiedAppointments,
   CHANGED_WHILE_SAVING,
   loadPackageState,
   money,
@@ -47,7 +48,7 @@ type Decimal = Prisma.Decimal;
 type Db = Prisma.TransactionClient;
 
 const ZERO = new Prisma.Decimal(0);
-const SESSION_DELETE_REASON = 'Cambio de paquete';
+const SESSION_DELETE_REASON = PACKAGE_CHANGED_REASON;
 
 const ALREADY_STARTED =
   'Este tratamiento ya tiene sesiones realizadas o comisión: no se cambia de paquete. Si el paciente decide parar, concluya el tratamiento desde su ficha.';
@@ -425,13 +426,8 @@ async function changeInTransaction(tx: Db, userId: string, serviceInstanceId: st
       await tx.session.update({ where: { id: session.id }, data: { sessionNumber: index + 1 } });
     }
   }
-  if (leftEmpty.size > 0) {
-    // Su reserva, si la tenía, ya es saldo a favor del paciente y se conserva.
-    await tx.appointment.updateMany({
-      where: { id: { in: [...leftEmpty] }, status: 'reserved' },
-      data: { status: 'cancelled' },
-    });
-  }
+  // Su reserva, si la tenía, ya es saldo a favor del paciente y se conserva.
+  await cancelEmptiedAppointments(tx, leftEmpty, SESSION_DELETE_REASON, userId);
 
   // 3. La orden de pago, con el recálculo único.
   let orderAfter: { total: Decimal; status: string } | null = null;

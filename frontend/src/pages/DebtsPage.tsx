@@ -1,40 +1,47 @@
-import { Fragment, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { AlertTriangle, CalendarDays, ChevronDown, ChevronRight, Download, HandCoins, Search, Wallet } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { AlertTriangle, Download, HandCoins, Search } from 'lucide-react';
 import {
   debtsService,
   type DebtAgeBucket,
-  type DebtAppointmentStatus,
-  type DebtItem,
+  type DebtAttention,
   type DebtListResponse,
   type DebtSituation,
   type DebtSort,
-  type PatientDebt,
 } from '../services/debts.service';
+import type { RescheduleAppointmentResult } from '../services/appointments.service';
+import { AppointmentCancelModal } from '../components/AppointmentCancelModal';
+import { AppointmentNoShowModal } from '../components/AppointmentNoShowModal';
+import { AppointmentRescheduleModal } from '../components/AppointmentRescheduleModal';
+import { DebtAttentionChips } from '../components/debts/DebtAttentionChips';
+import { DEBT_COLUMNS, DebtorRow } from '../components/debts/DebtorRow';
+import type { DebtActionRequest } from '../components/debts/DebtorDetail';
 import { Pagination } from '../components/Pagination';
 import { Select } from '../components/Select';
 import { TableSkeleton } from '../components/ui/Skeleton';
+import { useToast } from '../contexts/ToastContext';
 import { apiErrorMessage } from '../utils/apiError';
-import { formatDate, formatDateTime } from '../utils/dateUtils';
+import { doneText, doneToast, emptyState, money, plural, type DebtActionKind } from '../utils/debtTexts';
+import {
+  DEBT_PAGE_SIZES,
+  displayRows,
+  dropPendingAgain,
+  isRowOpen,
+  listScope,
+  readDebtsView,
+  toggleRow,
+  withAttention,
+  withNewList,
+  writeDebtsView,
+  type DebtsView,
+  type DoneAction,
+} from '../utils/debtsView';
 import '../styles/debts-page.css';
-
-const SITUATION_LABELS: Record<DebtSituation, string> = {
-  unpaid: 'Sin ningún pago',
-  partial: 'Pagando por partes',
-};
-
-/** Cómo quedó una cita ya pasada, cuando no fue una atención normal. */
-const PAST_STATUS_NOTES: Record<DebtAppointmentStatus, string> = {
-  attended: 'atendida',
-  reserved: 'sin marcar como atendida',
-  in_progress: 'en atención',
-  no_show: 'no asistió',
-};
 
 const SITUATION_OPTIONS = [
   { value: '', label: 'Todas las situaciones' },
-  { value: 'unpaid', label: SITUATION_LABELS.unpaid },
-  { value: 'partial', label: SITUATION_LABELS.partial },
+  { value: 'unpaid', label: 'Sin ningún pago' },
+  { value: 'partial', label: 'Pagando por partes' },
 ];
 
 const AGE_OPTIONS = [
@@ -49,33 +56,17 @@ const SORT_OPTIONS = [
   { value: 'debt', label: 'Mayor deuda primero' },
   { value: 'oldest', label: 'Deuda más antigua primero' },
   { value: 'lastPayment', label: 'Más tiempo sin pagar primero' },
+  { value: 'attendedUnpaid', label: 'Más atendido sin pagar' },
+  { value: 'nextAppointment', label: 'Próxima cita más cercana primero' },
 ];
 
 const SEARCH_DELAY_MS = 350;
-const SHORT_DAY: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' };
 
-const money = (amount: number) =>
-  `S/ ${amount.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+interface ListError { text: string; retryLabel: string }
 
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-
-const daysText = (days: number) => (days === 0 ? 'hoy' : `hace ${plural(days, 'día', 'días')}`);
-
-/** Días de calendario desde una fecha hasta hoy. */
-function daysSince(iso: string): number {
-  const then = new Date(iso);
-  const today = new Date();
-  const a = new Date(then.getFullYear(), then.getMonth(), then.getDate()).getTime();
-  const b = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-  return Math.max(0, Math.round((b - a) / 86_400_000));
-}
-
-const percentPaid = (paid: number, total: number) =>
-  total > 0 ? Math.min(100, Math.max(0, Math.round((paid / total) * 100))) : 0;
-
-function SummaryCard({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: 'unpaid' | 'partial' }) {
+function SummaryCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className={`debts-card${tone ? ` debts-card--${tone}` : ''}`}>
+    <div className="debts-card">
       <span className="debts-card__label">{label}</span>
       <span className="debts-card__value">{value}</span>
       {sub && <span className="debts-card__sub">{sub}</span>}
@@ -83,266 +74,213 @@ function SummaryCard({ label, value, sub, tone }: { label: string; value: string
   );
 }
 
-function DebtItemRow({ item }: { item: DebtItem }) {
-  return (
-    <li className="debts-item">
-      <div className="debts-item__main">
-        {item.treatments.length === 0 ? (
-          <span className="debts-item__treatment">Orden de pago sin tratamientos</span>
-        ) : item.treatments.map((t) => (
-          <span key={t.serviceInstanceId} className="debts-item__treatment">
-            {t.serviceName}
-            <span className="debts-item__sessions">
-              {' · '}{t.attendedSessions} de {plural(t.totalSessions, 'sesión hecha', 'sesiones hechas')}
-              {t.concluded && ' · tratamiento concluido'}
-            </span>
-            {t.sessions.length > 0 && (
-              <span className="debts-item__visits">
-                {t.sessions.map((visit) => (
-                  <Link
-                    key={`${visit.appointmentId}-${visit.sessionNumber}`}
-                    to={`/appointments/${visit.appointmentId}`}
-                    className={`debts-visit debts-visit--${visit.status}`}
-                  >
-                    {visit.sessionNumber ? `Sesión ${visit.sessionNumber}` : 'Sesión'}: {formatDate(visit.date, SHORT_DAY)}
-                    {' · '}{new Date(visit.date) > new Date() ? 'agendada' : PAST_STATUS_NOTES[visit.status]}
-                  </Link>
-                ))}
-              </span>
-            )}
-          </span>
-        ))}
-        <span className="debts-item__meta">
-          {item.kind === 'unbilled' ? (
-            <>
-              <span className="debts-tag debts-tag--unpaid">Sin orden de pago</span>
-              {' '}vendido el {formatDate(item.since, SHORT_DAY)}
-            </>
-          ) : (
-            <>
-              <Link to={`/payment-orders/${item.id}`} className="debts-item__link">Orden de pago</Link>
-              {' '}del {formatDate(item.since, SHORT_DAY)}
-            </>
-          )}
-        </span>
-      </div>
-      <div className="debts-item__figures">
-        <span className="debts-item__debt">debe {money(item.debt)}</span>
-        <span className="debts-item__of">
-          {item.paid > 0 ? `pagó ${money(item.paid)} de ${money(item.total)}` : `de ${money(item.total)}`}
-        </span>
-      </div>
-    </li>
-  );
-}
-
-function DebtorRow({ debtor, open, onToggle }: { debtor: PatientDebt; open: boolean; onToggle: () => void }) {
-  const navigate = useNavigate();
-  const { patient } = debtor;
-  const name = `${patient.firstName} ${patient.lastName}`;
-  const pct = percentPaid(debtor.paid, debtor.total);
-  const detailId = `debt-detail-${patient.id}`;
-
-  return (
-    <Fragment>
-      <tr className={`debts-row${open ? ' debts-row--open' : ''}`} onClick={onToggle}>
-        <td>
-          <div className="debts-row__patient">
-            <button
-              type="button"
-              className="debts-row__toggle"
-              aria-expanded={open}
-              aria-controls={detailId}
-              aria-label={`${open ? 'Ocultar' : 'Ver'} el detalle de la deuda de ${name}`}
-              onClick={(e) => { e.stopPropagation(); onToggle(); }}
-            >
-              {open ? <ChevronDown size={16} strokeWidth={2} /> : <ChevronRight size={16} strokeWidth={2} />}
-            </button>
-            <div className="debts-row__who">
-              <Link
-                to={`/patients/${patient.id}`}
-                className="debts-row__name"
-                title="Ver la ficha del paciente"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {name}
-              </Link>
-              <span className="debts-row__meta">DNI {patient.dni}{patient.phone ? ` · ${patient.phone}` : ''}</span>
-              <span className={`debts-tag debts-tag--${debtor.situation}`}>{SITUATION_LABELS[debtor.situation]}</span>
-            </div>
-          </div>
-        </td>
-        <td className="debts-row__debt" data-label="Debe">{money(debtor.debt)}</td>
-        <td data-label="Pagado">
-          <span className="debts-row__paid">{money(debtor.paid)} de {money(debtor.total)}</span>
-          <span className="debts-bar" role="img" aria-label={`Pagado ${pct}%`}>
-            <span className="debts-bar__fill" style={{ width: `${pct}%` }} />
-          </span>
-        </td>
-        <td data-label="Sesiones">
-          <span className="debts-row__sessions">{debtor.attendedSessions} de {debtor.totalSessions}</span>
-          <span className="debts-row__meta">{debtor.attendedSessions === 1 ? 'hecha' : 'hechas'}</span>
-        </td>
-        <td data-label="Cita">
-          {debtor.lastAppointment ? (
-            <>
-              <span>{formatDate(debtor.lastAppointment.scheduledDate, SHORT_DAY)}</span>
-              <span className="debts-row__meta">
-                {debtor.lastAppointment.status === 'attended'
-                  ? daysText(daysSince(debtor.lastAppointment.scheduledDate))
-                  : PAST_STATUS_NOTES[debtor.lastAppointment.status]}
-              </span>
-            </>
-          ) : (
-            <span className="debts-row__meta">Sin citas pasadas</span>
-          )}
-          {debtor.nextAppointment && (
-            <span className="debts-row__meta">Próxima: {formatDate(debtor.nextAppointment.scheduledDate, SHORT_DAY)}</span>
-          )}
-        </td>
-        <td data-label="Último pago">
-          {debtor.lastPaymentAt ? (
-            <>
-              <span>{formatDate(debtor.lastPaymentAt, SHORT_DAY)}</span>
-              <span className="debts-row__meta">{daysText(daysSince(debtor.lastPaymentAt))}</span>
-            </>
-          ) : (
-            <span className="debts-row__meta">Sin pagos</span>
-          )}
-        </td>
-        <td data-label="Debe desde">
-          <span>{formatDate(debtor.oldestSince, SHORT_DAY)}</span>
-          <span className="debts-row__meta">{daysText(debtor.daysOwing)}</span>
-        </td>
-      </tr>
-      {open && (
-        <tr className="debts-detail" id={detailId}>
-          <td colSpan={7}>
-            <ul className="debts-detail__items">
-              {debtor.items.map((item) => <DebtItemRow key={`${item.kind}-${item.id}`} item={item} />)}
-            </ul>
-            <div className="debts-detail__footer">
-              <div className="debts-detail__facts">
-                <span>
-                  <CalendarDays size={14} strokeWidth={1.75} aria-hidden="true" />
-                  {debtor.nextAppointment ? (
-                    <>
-                      Próxima cita:{' '}
-                      <Link to={`/appointments/${debtor.nextAppointment.id}`}>
-                        {formatDateTime(debtor.nextAppointment.scheduledDate, { ...SHORT_DAY, hour: '2-digit', minute: '2-digit' })}
-                      </Link>
-                    </>
-                  ) : 'Sin próxima cita'}
-                </span>
-                <span>
-                  <Wallet size={14} strokeWidth={1.75} aria-hidden="true" />
-                  Saldo a favor: {money(debtor.accountBalance)}
-                </span>
-                {debtor.soldBy.length > 0 && <span>Vendió: {debtor.soldBy.join(', ')}</span>}
-              </div>
-              <div className="debts-detail__actions">
-                <Link to={`/patients/${patient.id}`} className="btn btn-secondary btn-sm">Ver paciente</Link>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => navigate(`/patients/${patient.id}/payment-orders`)}
-                >
-                  Ir a cobrar
-                </button>
-              </div>
-            </div>
-          </td>
-        </tr>
-      )}
-    </Fragment>
-  );
-}
-
-/** Deudas pendientes: quién debe en toda la clínica. Sólo consulta; se cobra en las órdenes de pago del paciente. */
+/**
+ * Deudas pendientes: quién debe en toda la clínica, de qué tratamientos y cómo le fue en sus citas.
+ * Se cobra en las órdenes de pago del paciente; desde aquí sólo se actúa sobre las citas que quedaron pendientes.
+ *
+ * Búsqueda, aviso, filtros, orden, página y filas abiertas viven en la dirección de la página:
+ * al volver con «Atrás» la lista está como se dejó.
+ */
 export function DebtsPage() {
-  const [result, setResult] = useState<DebtListResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [downloading, setDownloading] = useState(false);
+  const toast = useToast();
+  const [params, setParams] = useSearchParams();
+  const view = useMemo(() => readDebtsView(params), [params]);
+  const { search, attention, situation, age, sort, page, limit } = view;
 
-  const [searchText, setSearchText] = useState('');
-  const [search, setSearch] = useState('');
-  const [situation, setSituation] = useState<DebtSituation | ''>('');
-  const [age, setAge] = useState<DebtAgeBucket | ''>('');
-  const [sort, setSort] = useState<DebtSort>('debt');
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(20);
+  const update = useCallback((change: (current: DebtsView) => DebtsView) => {
+    setParams((previous) => writeDebtsView(change(readDebtsView(previous))), { replace: true });
+  }, [setParams]);
+  // La última versión de `update`, para usarla al llegar una respuesta sin volver a pedir la lista.
+  const updateRef = useRef(update);
+  useEffect(() => { updateRef.current = update; }, [update]);
+
+  const [result, setResult] = useState<DebtListResponse | null>(null);
+  const [error, setError] = useState<ListError | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadFailed, setDownloadFailed] = useState(false);
+  const [searchText, setSearchText] = useState(search);
+  // La búsqueda de la dirección que ya se tuvo en cuenta, y la última que esta pantalla escribió allí.
+  const [urlSearch, setUrlSearch] = useState(search);
+  const [writtenSearch, setWrittenSearch] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
+  const [action, setAction] = useState<DebtActionRequest | null>(null);
+  const [done, setDone] = useState<DoneAction[]>([]);
+  // La fila que se tocó antes de salir de la lista: al volver se muestra de nuevo.
+  const [returnTo] = useState(() => view.focus);
+  const returned = useRef(false);
+  // La línea «Listo» que debe recibir el foco, y si la carga en curso viene de una acción ya guardada.
+  const focusDone = useRef<string | null>(null);
+  const afterAction = useRef(false);
+
+  // Si la búsqueda de la dirección cambió por fuera (el menú «Deudas», un enlace, «Atrás»),
+  // el cuadro de búsqueda la adopta; si la escribió esta pantalla, lo que se esté tecleando no se toca.
+  if (search !== urlSearch) {
+    setUrlSearch(search);
+    setWrittenSearch(null);
+    if (search !== writtenSearch && search !== searchText.trim()) setSearchText(search);
+  }
 
   // La búsqueda se aplica al dejar de escribir.
   useEffect(() => {
+    const next = searchText.trim();
+    if (next === search) return;
     const timer = window.setTimeout(() => {
-      setSearch(searchText.trim());
-      setPage(1);
+      setWrittenSearch(next);
+      updateRef.current((current) => withNewList(current, { search: next }));
     }, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [searchText]);
+  }, [searchText, search]);
 
   // Está cargando mientras lo último que llegó no sea lo que se pide ahora.
-  const queryKey = JSON.stringify([search, situation, age, sort, page, limit, attempt]);
+  const queryKey = JSON.stringify([search, situation, age, attention, sort, page, limit, attempt]);
   const [settledKey, setSettledKey] = useState<string | null>(null);
   const loading = settledKey !== queryKey;
 
   useEffect(() => {
     // Sólo cuenta la respuesta de la última consulta: una lenta no pisa a una nueva.
     let cancelled = false;
-    debtsService.list({ search, situation, age, sort, page, limit })
+    debtsService.list({ search, situation, age, attention, sort, page, limit })
       .then((response) => {
         if (cancelled) return;
+        afterAction.current = false;
         setResult(response);
         setError(null);
+        // Una cita que vuelve a venir por resolver deja de mostrarse como «Listo».
+        setDone((list) => dropPendingAgain(list, response.data));
         // La API devuelve la última página si se pidió una que ya no existe.
-        if (response.page !== page) setPage(response.page);
+        if (response.page !== page) updateRef.current((current) => ({ ...current, page: response.page }));
         else setSettledKey(queryKey);
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(apiErrorMessage(err, 'No se pudieron cargar las deudas pendientes'));
+        const saved = afterAction.current;
+        afterAction.current = false;
+        setError(saved
+          ? { text: 'Se guardó el cambio, pero no se pudo actualizar la lista.', retryLabel: 'Actualizar' }
+          : { text: apiErrorMessage(err, 'No se pudieron cargar las deudas pendientes.'), retryLabel: 'Reintentar' });
         setSettledKey(queryKey);
       });
     return () => { cancelled = true; };
-  }, [search, situation, age, sort, page, limit, queryKey]);
+  }, [search, situation, age, attention, sort, page, limit, queryKey]);
+
+  const scope = listScope(view);
+  // Los «Listo» son de la lista en la que se resolvieron: al cambiar de página, aviso,
+  // filtro u orden se olvidan, y no reaparecen al volver a esa misma lista.
+  const [doneScope, setDoneScope] = useState(scope);
+  if (doneScope !== scope) {
+    setDoneScope(scope);
+    if (done.length > 0) setDone([]);
+  }
+  const rows = useMemo(() => displayRows(result?.data ?? [], done, scope), [result, done, scope]);
+
+  // Al volver a la lista, la última fila que se tocó queda a la vista.
+  useEffect(() => {
+    if (returned.current || !result) return;
+    returned.current = true;
+    if (returnTo) document.getElementById(`debt-row-${returnTo}`)?.scrollIntoView({ block: 'center' });
+  }, [result, returnTo]);
+
+  // Después de una acción, el foco va a la línea «Listo» de esa cita.
+  useEffect(() => {
+    const appointmentId = focusDone.current;
+    if (!appointmentId) return;
+    // Si ese «Listo» ya no existe (se cambió de lista), no queda foco pendiente para después.
+    if (!done.some((entry) => entry.appointmentId === appointmentId)) {
+      focusDone.current = null;
+      return;
+    }
+    const line = document.getElementById(`debt-done-${appointmentId}`);
+    if (!line) return;
+    line.focus();
+    focusDone.current = null;
+  }, [done, rows]);
 
   const retry = () => setAttempt((n) => n + 1);
 
   const download = async () => {
     setDownloading(true);
-    setError(null);
+    setDownloadFailed(false);
     try {
-      await debtsService.downloadExcel({ search, situation, age, sort });
-    } catch (err) {
-      setError(apiErrorMessage(err, 'No se pudo descargar la lista'));
+      await debtsService.downloadExcel({ search, situation, age, attention, sort });
+    } catch {
+      setDownloadFailed(true);
     } finally {
       setDownloading(false);
     }
   };
 
-  const toggle = (patientId: string) => {
-    setOpenIds((current) => {
-      const next = new Set(current);
-      if (next.has(patientId)) next.delete(patientId);
-      else next.add(patientId);
-      return next;
-    });
+  const clearSearch = () => {
+    setSearchText('');
+    update((current) => withNewList(current, { search: '' }));
   };
 
   const clearFilters = () => {
     setSearchText('');
-    setSearch('');
-    setSituation('');
-    setAge('');
-    setPage(1);
+    update((current) => withAttention({ ...current, search: '', situation: '', age: '' }, ''));
+  };
+
+  // La fila en la que se está trabajando: a ella se vuelve al regresar a la lista.
+  const remember = (patientId: string) => {
+    if (view.focus !== patientId) update((current) => ({ ...current, focus: patientId }));
+  };
+
+  const selectAttention = (value: DebtAttention | '') => update((current) => withAttention(current, value));
+
+  // Tras una acción se vuelve a pedir la lista sin perder el sitio: mismos filtros, página y filas abiertas.
+  const finish = (kind: DebtActionKind, rescheduled?: RescheduleAppointmentResult) => {
+    if (!action) return;
+    const { target, patientId, pendingKind } = action;
+    const index = rows.findIndex((row) => row.debtor.patient.id === patientId);
+    const newDate = rescheduled?.appointment.scheduledDate;
+    if (index !== -1) {
+      const resolved: DoneAction = {
+        patientId,
+        appointmentId: target.appointmentId,
+        pendingKind,
+        text: doneText(kind, newDate),
+        scope,
+        snapshot: rows[index].debtor,
+        index,
+      };
+      setDone((list) => [...list.filter((other) => other.appointmentId !== target.appointmentId), resolved]);
+      focusDone.current = target.appointmentId;
+    }
+    afterAction.current = true;
+    setAction(null);
+    toast.success(doneToast(
+      kind,
+      target.date,
+      rescheduled && newDate
+        ? {
+          newDate,
+          created: rescheduled.created,
+          carriedSessions: rescheduled.carriedSessions,
+          skippedSessions: rescheduled.skippedSessions,
+        }
+        : undefined,
+    ));
+    retry();
+  };
+
+  // La cita ya no estaba como se veía: se cierra la ventana y se vuelve a cargar.
+  const refreshAfterStale = () => {
+    setAction(null);
+    retry();
   };
 
   const summary = result?.summary;
-  const hasFilters = Boolean(search || situation || age);
-  const debtors = result?.data ?? [];
-  const nobodyOwes = summary !== undefined && summary.patients === 0;
+  const hasFilters = Boolean(search || situation || age || attention);
+  const empty = result && rows.length === 0 && summary
+    ? emptyState({ search, attention, otherFilters: Boolean(situation || age) }, summary)
+    : null;
+
+  const runEmptyAction = () => {
+    const next = empty?.action;
+    if (!next) return;
+    if (next.kind === 'attention') selectAttention(next.value);
+    else if (next.kind === 'clearSearch') clearSearch();
+    else clearFilters();
+  };
 
   return (
     <div className="page-container debts-page">
@@ -353,31 +291,36 @@ export function DebtsPage() {
             Pacientes que todavía deben: los que no han pagado su tratamiento y los que lo están pagando por partes.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={download}
-          disabled={downloading || !result || result.total === 0}
-        >
-          <Download size={16} strokeWidth={2} aria-hidden="true" />
-          {downloading ? 'Descargando…' : 'Descargar Excel'}
-        </button>
+        <div className="debts-download">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={download}
+            disabled={downloading || !result || result.total === 0}
+          >
+            <Download size={16} strokeWidth={2} aria-hidden="true" />
+            {downloading ? 'Descargando…' : 'Descargar Excel'}
+          </button>
+          {downloadFailed && (
+            <p className="debts-download__error" role="alert">
+              No se pudo descargar.{' '}
+              <button type="button" className="debts-link" onClick={download}>Intentar de nuevo</button>
+            </p>
+          )}
+        </div>
       </div>
+
+      <DebtAttentionChips summary={summary} active={attention} onSelect={selectAttention} />
 
       <div className="debts-cards">
         <SummaryCard label="Total por cobrar" value={summary ? money(summary.totalDebt) : '—'} />
+        <SummaryCard label="Pacientes que deben" value={summary ? String(summary.patients) : '—'} />
         <SummaryCard
-          label="Pacientes que deben"
-          value={summary ? String(summary.patients) : '—'}
-        />
-        <SummaryCard
-          tone="unpaid"
           label="Sin ningún pago"
           value={summary ? money(summary.unpaid.debt) : '—'}
           sub={summary ? plural(summary.unpaid.patients, 'paciente', 'pacientes') : undefined}
         />
         <SummaryCard
-          tone="partial"
           label="Pagando por partes"
           value={summary ? money(summary.partial.debt) : '—'}
           sub={summary ? plural(summary.partial.patients, 'paciente', 'pacientes') : undefined}
@@ -399,75 +342,95 @@ export function DebtsPage() {
           aria-label="Situación"
           options={SITUATION_OPTIONS}
           value={situation}
-          onChange={(e) => { setSituation(e.target.value as DebtSituation | ''); setPage(1); }}
+          onChange={(e) => {
+            const value = e.target.value as DebtSituation | '';
+            update((current) => withNewList(current, { situation: value }));
+          }}
         />
         <Select
           aria-label="Antigüedad de la deuda"
           options={AGE_OPTIONS}
           value={age}
-          onChange={(e) => { setAge(e.target.value as DebtAgeBucket | ''); setPage(1); }}
+          onChange={(e) => {
+            const value = e.target.value as DebtAgeBucket | '';
+            update((current) => withNewList(current, { age: value }));
+          }}
         />
         <Select
           aria-label="Orden"
           options={SORT_OPTIONS}
           value={sort}
-          onChange={(e) => { setSort(e.target.value as DebtSort); setPage(1); }}
+          onChange={(e) => {
+            const value = e.target.value as DebtSort;
+            update((current) => withNewList(current, { sort: value }));
+          }}
         />
       </div>
 
       {error && (
         <p className="debts-error" role="alert">
           <AlertTriangle size={16} strokeWidth={2} aria-hidden="true" />
-          {error}
-          <button type="button" className="btn btn-secondary btn-sm" onClick={retry}>Reintentar</button>
+          <span>{error.text}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={retry}>{error.retryLabel}</button>
         </p>
       )}
 
       <div className="debts-sheet">
         <div className="debts-sheet__header">
-          {loading && !result ? 'Cargando…' : result && (
-            <>
-              <strong>{plural(result.filtered.patients, 'paciente', 'pacientes')}</strong>
-              {' · '}{result.filtered.patients === 1 ? 'debe' : 'deben'} {money(result.filtered.debt)}
-              {hasFilters && (
-                <button type="button" className="debts-sheet__clear" onClick={clearFilters}>Quitar filtros</button>
-              )}
-            </>
+          <span aria-live="polite">
+            {loading && !result ? 'Cargando…' : result && (
+              <>
+                <strong>{plural(result.filtered.patients, 'paciente', 'pacientes')}</strong>
+                {' · '}{result.filtered.patients === 1 ? 'debe' : 'deben'} {money(result.filtered.debt)}
+              </>
+            )}
+          </span>
+          {hasFilters && (
+            <button type="button" className="debts-sheet__clear" onClick={clearFilters}>Quitar filtros</button>
           )}
         </div>
 
-        {loading && !result && <TableSkeleton rows={8} columns={7} />}
+        {loading && !result && <TableSkeleton rows={8} columns={DEBT_COLUMNS} />}
 
-        {result && debtors.length === 0 && (
+        {empty && (
           <div className="debts-empty">
             <HandCoins size={28} strokeWidth={1.5} aria-hidden="true" />
-            <p>{nobodyOwes ? 'Nadie debe: todos los tratamientos están pagados.' : 'Ningún paciente con deuda cumple esos filtros.'}</p>
+            <p>{empty.message}</p>
+            {empty.action && (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={runEmptyAction}>
+                {empty.action.label}
+              </button>
+            )}
           </div>
         )}
 
-        {debtors.length > 0 && (
-          <div className={`debts-table-wrap${loading ? ' debts-table-wrap--loading' : ''}`}>
+        {rows.length > 0 && (
+          <div className={`debts-table-wrap${loading ? ' debts-table-wrap--loading' : ''}`} aria-busy={loading}>
             <table className="debts-table">
               <thead>
                 <tr>
-                  <th>Paciente</th>
-                  <th className="debts-table__num">Debe</th>
-                  <th>Pagado</th>
-                  <th>Sesiones</th>
-                  <th>Última cita</th>
-                  <th>Último pago</th>
-                  <th>Debe desde</th>
+                  <th scope="col">Paciente</th>
+                  <th scope="col" className="debts-table__num">Debe</th>
+                  <th scope="col">Pagado</th>
+                  <th scope="col">Sesiones</th>
+                  <th scope="col">Última cita</th>
+                  <th scope="col">Deuda desde</th>
                 </tr>
               </thead>
               <tbody>
-                {debtors.map((debtor) => (
-                  <DebtorRow
-                    key={debtor.patient.id}
-                    debtor={debtor}
-                    open={openIds.has(debtor.patient.id)}
-                    onToggle={() => toggle(debtor.patient.id)}
-                  />
-                ))}
+                {rows.map((row) => {
+                  const patientId = row.debtor.patient.id;
+                  return (
+                    <DebtorRow
+                      key={patientId}
+                      row={row}
+                      open={isRowOpen(view, patientId)}
+                      onToggle={() => update((current) => toggleRow(current, patientId))}
+                      onAction={(request) => { setAction(request); remember(patientId); }}
+                      onLeave={() => remember(patientId)}
+                    />
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -478,11 +441,38 @@ export function DebtsPage() {
         <Pagination
           currentPage={result.page}
           totalPages={result.totalPages}
-          onPageChange={setPage}
+          onPageChange={(next) => update((current) => withNewList(current, { page: next }))}
           totalItems={result.total}
           pageSize={limit}
-          onPageSizeChange={(size) => { setLimit(size); setPage(1); }}
+          onPageSizeChange={(size) => update((current) => withNewList(current, { limit: size }))}
+          pageSizeOptions={DEBT_PAGE_SIZES}
           itemLabel="pacientes"
+        />
+      )}
+
+      {action?.kind === 'noShow' && (
+        <AppointmentNoShowModal
+          target={action.target}
+          onClose={() => setAction(null)}
+          onMarked={() => finish('noShow')}
+          onStale={refreshAfterStale}
+        />
+      )}
+      {action?.kind === 'reschedule' && (
+        <AppointmentRescheduleModal
+          target={action.target}
+          onClose={() => setAction(null)}
+          onRescheduled={(rescheduled) => finish('reschedule', rescheduled)}
+          onStale={refreshAfterStale}
+        />
+      )}
+      {action?.kind === 'cancel' && (
+        <AppointmentCancelModal
+          target={action.target}
+          onClose={() => setAction(null)}
+          onCancelled={() => finish('cancel')}
+          onStale={refreshAfterStale}
+          onMarkNoShowInstead={() => setAction({ ...action, kind: 'noShow' })}
         />
       )}
     </div>

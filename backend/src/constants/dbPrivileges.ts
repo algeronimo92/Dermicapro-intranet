@@ -29,6 +29,9 @@ export const DB_TABLES: DbTable[] = [
   { name: 'appointment_attendees',          label: 'Personal asignado a citas',   module: 'Citas' },
   { name: 'appointment_notes',              label: 'Notas de citas',              module: 'Citas' },
   { name: 'sessions',                       label: 'Sesiones de citas',           module: 'Citas' },
+  // Historial de cambios de fecha y de estado de las citas: sólo se inserta.
+  // Quien puede modificar citas necesita SELECT e INSERT aquí (lo da la migración).
+  { name: 'appointment_changes',            label: 'Historial de cambios de citas', module: 'Citas', allowed: ['SELECT', 'INSERT'] },
   { name: 'services',                       label: 'Servicios',                   module: 'Servicios' },
   { name: 'service_packages',               label: 'Paquetes de servicios',       module: 'Servicios' },
   { name: 'service_instances',              label: 'Paquetes vendidos',           module: 'Servicios' },

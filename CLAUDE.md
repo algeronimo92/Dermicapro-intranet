@@ -176,6 +176,7 @@ App.tsx (routing) → Pages → Components
 - `Appointment` - Scheduled visits (can have multiple sessions)
 - `AppointmentAttendee` - Staff assigned to an appointment
 - `AppointmentNote` - Notes attached to appointments
+- `AppointmentChange` - Insert-only history of an appointment (`appointment_changes`): `kind` is `rescheduled` (with `fromDate`/`toDate`) or `status_changed` (with `fromStatus`/`toStatus`), optional `reason` (max 500), author and date. Written in the same transaction by `updateAppointment` (only when the date or the status really changes; optional body field `changeReason`), `deleteAppointment`, `markAsAttended`, the reschedule endpoint, and concluding a treatment or changing the package when they cancel a `reserved` appointment left empty (`cancelEmptiedAppointments`, reason «Tratamiento concluido» / «Cambio de paquete») (`services/appointmentChanges.service.ts`). Rescheduling a `no_show` appointment creates a new appointment: the row lives on the new one and `replacedAppointmentId` points to the missed one. No data before the table existed. Whoever can INSERT/UPDATE `appointments` needs SELECT+INSERT here (the migration grants it; a role given UPDATE on `appointments` later from Privilegios must also get this table)
 - `Session` - Links an appointment to a `ServiceInstance` and its `sessionNumber`
 - `PatientRecord` - Medical history, photos, measurements
 - `PaymentOrder` - Bills covering one or more `ServiceInstance`s
@@ -316,6 +317,26 @@ App.tsx (routing) → Pages → Components
 - `ServiceInstance.completedSessions` is never written (always 0). Sessions done
   are counted from attended appointments (`countAttendedSessions`); the payment
   order endpoints return them as `attendedSessions`.
+
+**Rescheduling (`services/appointmentReschedule.service.ts`, `POST /appointments/:id/reschedule` `{ scheduledDate, reason? }`):**
+- Roles: admin, medical_staff, sales (same as cancelling). `scheduledDate` must parse and be in the future (400).
+- `reserved`: the same appointment gets the new date. `no_show`: a NEW `reserved` appointment is created for the same
+  patient, same duration and same `createdById`, with only the sessions (package + `sessionNumber`) that can still be
+  scheduled: a session whose number is already occupied or whose package is concluded is left out (it needs no date);
+  409 only when none is left (same messages as `assertCanSchedule`). The old one stays `no_show` (the miss keeps
+  counting). Packages locked with `lockPackagesForScheduling`. No package is sold, no payment order or commission is touched.
+- Any other status → 409; so do a `no_show` appointment left without treatments or with a session without number.
+  A `reserved` appointment sent its own date is 400. Response `{ appointment: { id, scheduledDate, status }, created,
+  carriedSessions, skippedSessions }` (200 moved, 201 created; a moved appointment carries all its sessions, skipped 0). No `clientRequestId`: a retry of a `no_show` reschedule answers 409 (number already
+  taken), never a duplicate. The time slot is not checked (see Known Issues, double-booking).
+- Every change leaves an `appointment_changes` row (`recordReschedule`/`recordStatusChange`, nothing is written when
+  the value did not change). The optional reason is `reason` here and `changeReason` in `PUT /appointments/:id` and in
+  the body of `DELETE /appointments/:id` (`parseChangeReason`: text, max 500, 400 otherwise).
+- Stale lists (`services/appointmentExpectation.ts`): `PUT /appointments/:id` and the reschedule endpoint accept optional
+  `expectedStatus` and `expectedScheduledDate` (ISO). With the appointment locked, if either differs from the current
+  value the answer is 409 «La cita ya fue cambiada por otra persona. Actualice la lista y revise cómo quedó.» and
+  nothing changes (`assertAppointmentAsExpected`); absent = no check, unreadable = 400. `authorizeAppointment` answers
+  the same 409 (instead of its 403) when `expectedStatus` no longer matches.
 
 **Soft Deletes:**
 - Appointments: Changed to status `cancelled` (not deleted)
@@ -502,14 +523,56 @@ single instance, a consolidated order, creation from a list of
   else `unpaid`. `daysOwing` are clinic days since the oldest item (`since` =
   order date or, without order, sale date); age buckets 0-30, 31-60, 61-90, 90+.
   `PaymentOrder.dueDate` is not used (no screen sets it).
-- Each treatment carries its `sessions` (non-deleted sessions in non-cancelled
-  appointments, with date and appointment status); `attendedSessions` counts
-  the attended ones, same as `countAttendedSessions`. Per patient:
-  `attendedSessions`/`totalSessions` of what they owe and `lastAppointment`
-  (most recent past appointment of an owed treatment, any status but cancelled).
-- Filters (`search`, `situation`, `age`), `sort` (`debt`, `oldest`,
-  `lastPayment`) and pagination are applied in memory after building the list;
+- Each treatment carries its `sessions` (date and appointment status; see
+  attendance below); `attendedSessions` counts the attended ones, same as
+  `countAttendedSessions` and always equal to `counters.attended`. Per patient:
+  `attendedSessions`/`totalSessions` of what they owe, `lastAppointment` (most
+  recent appointment of an owed treatment already past **at this instant**, any
+  status but cancelled) and `nextAppointment` (first `reserved`/`in_progress`
+  appointment of the patient from today on).
+- Filters (`search`, `situation`, `age`, `attention`), `sort` (`debt`, `oldest`,
+  `lastPayment`, `attendedUnpaid`, `nextAppointment` = soonest first, none last) and pagination are applied in memory after building the list;
   `summary` is always of the whole clinic and `filtered` of what matches.
+- Attendance of what is owed (facts, never a score; none changes the debt). "Today" is the start of the clinic day.
+  Each treatment has `packageLabel`, `counters` and its `sessions`, now including the ones of an appointment still
+  `cancelled` (`deleteReason` «Cita cancelada», with `cancelledAt`/`cancelledBy`; or not soft-deleted at all in
+  appointments cancelled before that existed, with both null) and the no-shows whose session was removed by concluding
+  the treatment or changing the package (appointment still `no_show`; read with `sessionNumber: null`, so they count in
+  `noShow`/`lastAppointment` and nothing else). A cancellation older than the package's last `package_change` is also
+  read without number (`cancelledSessionNumber`: the change renumbered the sessions).
+  `counters`: `attended`, `noShow`, `cancelled`, `unmarked` (`reserved`/`in_progress` before today), `rescheduled`
+  (per package + session number, distinct appointments that held it − 1, plus `rescheduled` rows of
+  `appointment_changes` without `replacedAppointmentId`; those rows only exist since the table was created, so older
+  date changes made by editing the same appointment are not counted) and `withoutNewDate` (numbers released by a no-show or a
+  cancellation that no `reserved`/`in_progress`/`attended` appointment holds; 0 in a concluded package; a null
+  `sessionNumber` never counts). Per patient the first four count distinct appointments; the last two are summed
+  (one appointment with two owed treatments moved once adds 2 to `rescheduled`). A `reserved` appointment of today
+  is never `unmarked`, even if its hour already passed (it can already be `lastAppointment`).
+- Each session carries `needsAction` (`unmarked`, or `missed` = the latest no-show of a number without new date in a
+  non-concluded package) and `rescheduledIn` (the appointment that holds that number today); `pendingActions` counts
+  those appointments per patient. A cancellation without new date counts in `withoutNewDate` but has no `needsAction`
+  (a cancelled appointment cannot be rescheduled: a new one is created).
+- `attendedUnpaid` (informative, part of the debt): per order `min(Σ finalPrice, Σ min(finalPrice, attended ×
+  unitSessionPrice)) − paid net`, floored at 0 and capped at the order debt; an unbilled package owes all it received;
+  a package without `unitSessionPrice` counts 0. Also on each item.
+- `attention` filter: `unmarked`, `missed`, `attendedUnpaid`, `noNextAppointment`, `comingSoon` (`needsAttention`);
+  `comingSoon` = `nextAppointment` today or tomorrow in clinic days (`isComingSoon`: before the start of the day after
+  tomorrow). `summary.attention` counts patients for each of the five (and the amount of `attendedUnpaid`). An unknown
+  value is 400.
+- Excel: sheet «Pacientes» (with the counters and «Atendido sin pagar»), «Detalle» (one row per debt) and
+  «Tratamientos» (one row per owed treatment with package, price, sessions, counters, seller, concluded). Same words as
+  the screen (Asistió, No asistió, Canceladas, Sin marcar, Agendada, En atención, Reagendó; `ATTENTION_LABELS`,
+  `lastAppointmentLabel` in `controllers/debts.controller.ts`).
+- Actions on the screen (`DebtsPage`, only where `needsAction` says so; the debt never changes): on an `unmarked`
+  appointment «No asistió» (`PUT { status: 'no_show' }`, `AppointmentNoShowModal`), «Reagendar»
+  (`AppointmentRescheduleModal`, disabled while `in_progress`) and «Cancelar cita» (`PUT { status: 'cancelled',
+  changeReason }`, reason required by the modal, `AppointmentCancelModal`); on a `missed` one only «Reagendar».
+  Attending is not offered here (it needs the appointment screen). Texts live in `frontend/src/utils/debtTexts.ts`.
+- Cancelling an appointment never removes its debt from this list. `releaseOrphanedServiceInstanceDebt` unlinks the
+  package from its order only when the package has no session left in any appointment, is not concluded, has no
+  adjustment and the order has no payment row (voided ones count); the package then becomes a package without payment
+  order (`PENDING_BILLING`) at `finalPrice`: same amount, `kind: 'unbilled'`, `since` = sale date. Otherwise the order
+  and its debt stay as they were. Payments, the reservation (stays as balance) and the commission are not touched.
 
 **Analytics System:**
 Complex analytics architecture in `services/analytics/`:

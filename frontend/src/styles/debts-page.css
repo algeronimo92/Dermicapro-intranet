@@ -1,12 +1,121 @@
-/* Deudas pendientes: resumen, filtros y lista de pacientes que deben. */
+/* Deudas pendientes: avisos «Para resolver hoy», resumen, filtros y lista de pacientes que deben. */
 
 .debts-page {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-lg);
+  /* Texto de estado sobre fondo claro: la variante oscura del color. En tema
+     oscuro esa variante queda apagada, así que se usa el color base. */
+  --debts-danger: var(--color-error-dark);
+  --debts-warn: var(--color-warning-dark);
+  --debts-ok: var(--color-success-dark);
+}
+
+[data-theme="dark"] .debts-page {
+  --debts-danger: var(--color-error);
+  --debts-warn: var(--color-warning);
+  --debts-ok: var(--color-success);
 }
 
 .debts-page .page-header { margin-bottom: 0; }
+
+/* Enlace con forma de botón de texto */
+.debts-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text-link);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.debts-link:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+
+/* ── Descargar Excel y su error, junto al botón ── */
+.debts-download {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--spacing-xs);
+}
+
+.debts-download__error {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--debts-danger);
+}
+
+/* ── Para resolver hoy: cada aviso filtra la lista ── */
+.debts-attention {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.debts-attention__label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.debts-attention__chips { display: flex; flex-wrap: wrap; gap: var(--spacing-sm); }
+
+.debts-attention__none {
+  flex-basis: 100%;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+.debts-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-height: var(--control-height-sm);
+  padding: 4px 6px 4px 14px;
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.debts-chip__count {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+  text-align: center;
+}
+
+.debts-chip:hover:not(:disabled) { background: var(--color-bg-hover); }
+.debts-chip:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.debts-chip:disabled { cursor: default; color: var(--color-text-tertiary); }
+
+/* En cero: apagado, pero en su sitio */
+.debts-chip--zero {
+  border-color: var(--color-border-secondary);
+  color: var(--color-text-tertiary);
+  font-weight: var(--font-weight-normal);
+}
+
+.debts-chip--zero .debts-chip__count { background: transparent; color: var(--color-text-tertiary); }
+
+.debts-chip--active,
+.debts-chip--active:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.debts-chip--active .debts-chip__count { background: var(--color-bg-primary); color: var(--color-text-primary); }
 
 /* ── Resumen ── */
 .debts-cards {
@@ -26,10 +135,7 @@
   box-shadow: var(--shadow-sm);
 }
 
-.debts-card__label {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
-}
+.debts-card__label { font-size: var(--font-size-sm); color: var(--color-text-secondary); }
 
 .debts-card__value {
   font-size: var(--font-size-2xl);
@@ -39,13 +145,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.debts-card__sub {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-
-.debts-card--unpaid .debts-card__value { color: var(--color-error); }
-.debts-card--partial .debts-card__value { color: var(--color-warning); }
+.debts-card__sub { font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
 
 /* ── Filtros ── */
 .debts-filters {
@@ -87,6 +187,7 @@
 
 .debts-error {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-sm);
   margin: 0;
@@ -94,10 +195,11 @@
   border: 1px solid var(--color-error);
   border-radius: var(--radius-lg);
   background: var(--color-error-alpha-10);
-  color: var(--color-error);
+  color: var(--color-text-primary);
   font-size: var(--font-size-sm);
 }
 
+.debts-error svg { flex-shrink: 0; color: var(--color-error); }
 .debts-error .btn { margin-left: auto; }
 
 /* ── Lista ── */
@@ -138,19 +240,22 @@
   cursor: pointer;
 }
 
+.debts-sheet__clear:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+
 .debts-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--spacing-sm);
   padding: var(--spacing-3xl) var(--spacing-lg);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   text-align: center;
 }
 
+.debts-empty svg { color: var(--color-text-tertiary); }
 .debts-empty p { margin: 0; font-size: var(--font-size-sm); }
 
-.debts-table-wrap { overflow-x: auto; transition: opacity var(--transition-fast, 0.15s); }
+.debts-table-wrap { overflow-x: auto; transition: opacity var(--transition-fast); }
 .debts-table-wrap--loading { opacity: 0.55; }
 
 .debts-table {
@@ -170,50 +275,71 @@
 }
 
 .debts-table th:first-child,
-.debts-table td:first-child { padding-left: var(--spacing-lg); }
+.debts-cell.debts-cell--patient { padding-left: var(--spacing-lg); }
 
 .debts-table th.debts-table__num { text-align: right; }
 
+/* ── Fila de un paciente: tres renglones como máximo ── */
 .debts-row { cursor: pointer; }
 .debts-row:hover,
 .debts-row--open { background: var(--color-bg-hover); }
 
-.debts-row td {
-  padding: 12px 12px;
+.debts-cell {
+  padding: 12px;
   border-bottom: 1px solid var(--color-border-secondary);
-  vertical-align: middle;
+  vertical-align: top;
   color: var(--color-text-primary);
 }
 
-.debts-row--open td { border-bottom-color: transparent; }
+.debts-row--open .debts-cell { border-bottom-color: transparent; }
 
-.debts-row td > span { display: block; white-space: nowrap; }
+.debts-cell__main,
+.debts-cell__sub {
+  display: block;
+  max-width: 190px;
+}
+
+/* La última cita necesita sitio para «Sin marcar · 27 nov» en un renglón */
+.debts-cell--last { min-width: 150px; }
+.debts-cell--last .debts-status { white-space: nowrap; }
+
+.debts-cell__main { font-variant-numeric: tabular-nums; }
+
+.debts-cell__sub {
+  margin-top: 2px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
 
 .debts-row__patient {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--spacing-sm);
   min-width: 200px;
 }
 
-.debts-row__who { display: flex; flex-direction: column; min-width: 0; }
+.debts-row__who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 
 .debts-row__toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  margin-top: -6px;
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   cursor: pointer;
 }
 
 .debts-row__toggle:hover { background: var(--color-bg-active); color: var(--color-text-primary); }
 .debts-row__toggle:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+.debts-row__toggle--done,
+.debts-row__toggle--done:hover { background: transparent; color: var(--debts-ok); cursor: default; }
 
 .debts-row__name {
   align-self: flex-start;
@@ -225,32 +351,77 @@
 .debts-row__name:hover,
 .debts-row__name:focus-visible { color: var(--color-text-link); text-decoration: underline; }
 
-.debts-row__who .debts-tag { align-self: flex-start; margin-top: 4px; }
-
-.debts-row__meta {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-
-.debts-row__debt {
-  text-align: right;
-  font-weight: var(--font-weight-bold);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.debts-row__sessions { font-weight: var(--font-weight-semibold); white-space: nowrap; font-variant-numeric: tabular-nums; }
-
-.debts-row__paid {
+/* De qué tratamientos es la deuda: un renglón */
+.debts-row__treatments {
+  max-width: 205px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
-  font-variant-numeric: tabular-nums;
 }
 
+/* Tercer renglón: la única señal del paciente y su teléfono */
+.debts-row__third {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--spacing-sm);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.debts-row__more { color: var(--color-text-tertiary); font-weight: var(--font-weight-semibold); }
+.debts-row__phone { font-variant-numeric: tabular-nums; }
+
+/* Sólo en la tarjeta angosta (ver abajo) */
+.debts-row__call,
+.debts-row__last-narrow { display: none; }
+
+.debts-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+}
+
+.debts-tag--unmarked { background: var(--color-warning-alpha-10); color: var(--debts-warn); }
+.debts-tag--missed,
+.debts-tag--attendedUnpaid { background: var(--color-error-alpha-10); color: var(--debts-danger); }
+
+.debts-cell--debt {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.debts-cell--debt .debts-cell__main { margin-left: auto; font-weight: var(--font-weight-bold); }
+.debts-cell--debt .debts-cell__sub { margin-left: auto; }
+
+.debts-row__attended { color: var(--debts-danger); }
+
+.debts-row__sessions { font-weight: var(--font-weight-semibold); white-space: nowrap; }
+
+.debts-row__missed {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--debts-danger);
+  font-weight: var(--font-weight-semibold);
+}
+
+.debts-row__paid { margin-top: 0; max-width: 118px; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+
 .debts-bar {
+  display: block;
   height: 5px;
   min-width: 90px;
+  max-width: 170px;
   margin-top: 6px;
   border-radius: var(--radius-full);
   background: var(--color-bg-tertiary);
@@ -264,27 +435,124 @@
   background: var(--color-success);
 }
 
-.debts-tag {
-  display: inline-block;
-  padding: 2px 10px;
-  border-radius: var(--radius-full);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  white-space: nowrap;
+/* Estado de una cita: icono y palabra. El color sólo acompaña. */
+.debts-status {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--color-text-primary);
 }
 
-.debts-row td > .debts-tag { display: inline-block; }
+.debts-status svg { flex-shrink: 0; margin-top: 2px; color: var(--color-text-secondary); }
+.debts-status--attended svg { color: var(--debts-ok); }
+.debts-status--missed svg { color: var(--debts-danger); }
+.debts-status--unmarked svg { color: var(--debts-warn); }
 
-.debts-tag--unpaid { background: var(--color-error-alpha-10); color: var(--color-error-dark); }
-.debts-tag--partial { background: var(--color-warning-alpha-10); color: var(--color-warning-dark); }
+/* Paciente ya resuelto que dejó de cumplir el aviso: queda en su sitio, atenuado */
+.debts-row--resolved { cursor: default; }
+.debts-row--resolved .debts-cell > * { opacity: 0.55; }
 
 /* ── Detalle del paciente ── */
 .debts-detail > td {
-  padding: 0 var(--spacing-lg) var(--spacing-md) calc(var(--spacing-lg) + 36px);
+  padding: 0 var(--spacing-lg) var(--spacing-md) calc(var(--spacing-lg) + var(--control-height-sm) + var(--spacing-sm));
   background: var(--color-bg-hover);
   border-bottom: 1px solid var(--color-border-secondary);
 }
 
+.debts-detail__who {
+  margin: 0 0 var(--spacing-sm);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* «Listo»: lo que se acaba de resolver */
+.debts-done {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: 0 0 var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-left: 3px solid var(--color-success);
+  border-radius: var(--radius-md);
+  background: var(--color-success-alpha-10);
+  color: var(--debts-ok);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.debts-done:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+
+/* Por resolver: va primero y es lo único con botones */
+.debts-pending {
+  margin-bottom: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-warning-alpha-10);
+}
+
+.debts-pending__title {
+  margin: 0 0 var(--spacing-xs);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+
+.debts-pending__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.debts-pending__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm) var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-left: 3px solid var(--color-warning);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-primary);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+}
+
+.debts-pending__line--missed { border-left-color: var(--color-error); }
+
+.debts-pending__text { display: flex; align-items: flex-start; gap: var(--spacing-sm); flex: 1 1 280px; min-width: 0; }
+.debts-pending__text svg { flex-shrink: 0; margin-top: 2px; color: var(--debts-warn); }
+.debts-pending__line--missed .debts-pending__text svg { color: var(--debts-danger); }
+
+.debts-pending__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+/* «Cancelar cita»: texto en tono de peligro, separado de los botones. El botón rojo está en la ventana. */
+.debts-pending__cancel {
+  margin-left: var(--spacing-md);
+  padding: 4px 2px;
+  border: none;
+  background: none;
+  color: var(--debts-danger);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  font-family: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.debts-pending__cancel:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+
+/* Historial: cada orden de pago con sus tratamientos y citas */
 .debts-detail__items {
   list-style: none;
   margin: 0;
@@ -296,49 +564,78 @@
 
 .debts-item {
   display: flex;
-  justify-content: space-between;
-  gap: var(--spacing-md);
+  flex-direction: column;
+  gap: var(--spacing-sm);
   padding: 10px var(--spacing-md);
 }
 
 .debts-item + .debts-item { border-top: 1px solid var(--color-border-secondary); }
 
-.debts-item__main,
-.debts-item__figures {
+.debts-item__head {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px var(--spacing-md);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
 }
 
-.debts-item__figures { align-items: flex-end; flex-shrink: 0; white-space: nowrap; }
+.debts-item__title { font-weight: var(--font-weight-semibold); color: var(--color-text-primary); }
+.debts-item__link { display: inline-flex; align-items: center; gap: 4px; color: var(--color-text-link); }
+.debts-item__figures { font-variant-numeric: tabular-nums; }
+.debts-item__figures strong { color: var(--color-text-primary); }
+.debts-item__attended { color: var(--debts-danger); }
+.debts-item__meta { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
 
-.debts-item__treatment { color: var(--color-text-primary); }
-.debts-item__sessions,
-.debts-item__meta,
-.debts-item__of {
+.debts-treatment { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.debts-treatment + .debts-treatment { padding-top: var(--spacing-sm); border-top: 1px dashed var(--color-border-secondary); }
+.debts-treatment__name { color: var(--color-text-primary); font-weight: var(--font-weight-semibold); }
+
+.debts-treatment__counters {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.debts-visits {
+  list-style: none;
+  margin: 4px 0 2px;
+  padding: 0;
+}
+
+/* Toda la línea es el enlace a la cita */
+.debts-visit {
+  display: grid;
+  grid-template-columns: 7.5em 8em 1fr;
+  align-items: start;
+  gap: 2px var(--spacing-md);
+  padding: 6px var(--spacing-sm);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+
+.debts-visit:hover { background: var(--color-bg-hover); }
+.debts-visit:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.debts-visit__session { color: var(--color-text-primary); }
+
+.debts-visit__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--spacing-sm);
+}
+
+.debts-visit__extra { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+
+.debts-detail__note {
+  margin: var(--spacing-sm) 0 0;
   font-size: var(--font-size-xs);
   color: var(--color-text-tertiary);
 }
-
-.debts-item__visits { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 4px 0 2px; }
-
-.debts-visit {
-  padding: 1px 8px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-tertiary);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.debts-visit:hover { color: var(--color-text-primary); }
-.debts-visit--attended { background: var(--color-success-alpha-10); color: var(--color-success-dark); }
-.debts-visit--no_show { background: var(--color-error-alpha-10); color: var(--color-error-dark); }
-
-.debts-item__link { color: var(--color-text-link); }
-.debts-item__debt { font-weight: var(--font-weight-semibold); font-variant-numeric: tabular-nums; }
 
 .debts-detail__footer {
   display: flex;
@@ -363,7 +660,7 @@
 .debts-detail__actions { display: flex; gap: var(--spacing-sm); margin-left: auto; }
 .debts-detail__actions .btn { text-decoration: none; }
 
-/* ── Poco ancho: cada paciente es una tarjeta ── */
+/* ── Poco ancho: cada paciente es una tarjeta de tres renglones ── */
 @container (max-width: 860px) {
   .debts-table thead { display: none; }
   .debts-table,
@@ -379,24 +676,107 @@
 
   .debts-row--open { border-bottom-color: transparent; }
 
-  .debts-row td,
-  .debts-table td:first-child { padding: 0; border: none; }
+  .debts-row .debts-cell { padding: 0; border: none; }
 
-  .debts-row td:first-child { grid-column: 1 / -1; }
-  .debts-row__patient { min-width: 0; }
-  .debts-row__debt { text-align: left; }
+  /* Renglón 1: nombre a la izquierda y lo que debe, en negrita, a la derecha */
+  .debts-cell--patient { grid-column: 1 / -1; grid-row: 1; }
 
-  .debts-row td[data-label]::before {
+  .debts-cell--debt {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: start;
+    justify-self: end;
+    pointer-events: none;
+  }
+
+  .debts-cell--debt .debts-cell__sub { display: none; }
+  .debts-row__patient { min-width: 0; align-items: flex-start; }
+  .debts-row__who { flex: 1; }
+  /* Deja sitio a la cifra de la derecha */
+  .debts-row__name { max-width: calc(100% - 110px); }
+  .debts-row__treatments { max-width: 100%; }
+
+  /* Renglón 3: la señal (o cómo le fue en la última cita) y «Llamar» */
+  .debts-row__phone { display: none; }
+  .debts-row__last-narrow { display: inline; }
+
+  .debts-row__call {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    margin-left: auto;
+    padding: 0 var(--spacing-md);
+    border: 1px solid var(--color-border-primary);
+    border-radius: var(--radius-md);
+    background: var(--color-bg-primary);
+    color: var(--color-text-primary);
+    font-weight: var(--font-weight-semibold);
+    text-decoration: none;
+  }
+
+  .debts-row__call:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+
+  .debts-row__toggle { width: 44px; height: 44px; margin-top: 0; }
+
+  /* El resto de la fila sólo se ve al abrirla, en dos columnas, antes del detalle */
+  .debts-row .debts-cell:not(.debts-cell--patient):not(.debts-cell--debt) { display: none; }
+  .debts-row--open .debts-cell:not(.debts-cell--patient):not(.debts-cell--debt) { display: block; }
+  .debts-row--open .debts-cell--last { grid-column: 1 / -1; }
+  .debts-row--resolved .debts-cell:not(.debts-cell--patient):not(.debts-cell--debt) { display: none; }
+
+  .debts-cell[data-label]:not(.debts-cell--debt)::before {
     content: attr(data-label);
     display: block;
     margin-bottom: 2px;
     font-size: var(--font-size-xs);
     color: var(--color-text-tertiary);
-    font-weight: var(--font-weight-normal);
   }
+
+  .debts-cell__main,
+  .debts-cell__sub,
+  .debts-bar { max-width: none; }
 
   .debts-detail { display: block; }
   .debts-detail > td { display: block; padding: 0 var(--spacing-md) var(--spacing-md); }
-  .debts-item { flex-direction: column; gap: 6px; }
-  .debts-item__figures { align-items: flex-start; }
+
+  /* Botones a todo el ancho, uno bajo otro; «Cancelar cita» debajo, como enlace */
+  .debts-pending__text { flex-basis: 100%; }
+  .debts-pending__actions { flex-direction: column; align-items: stretch; width: 100%; }
+  .debts-pending__actions .btn { width: 100%; min-height: 44px; }
+  .debts-pending__cancel { min-height: 44px; margin-left: 0; text-align: center; }
+
+  .debts-visit { grid-template-columns: auto 1fr; min-height: 44px; align-items: center; }
+  .debts-visit__status { grid-column: 1 / -1; }
+
+  .debts-detail__actions { width: 100%; flex-direction: column; margin-left: 0; }
+  .debts-detail__actions .btn { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+}
+
+/* Encabezado en pantallas angostas: el botón de descarga baja y ocupa su renglón */
+@media (max-width: 640px) {
+  .debts-download { align-items: stretch; width: 100%; }
+  .debts-download .btn { min-height: 44px; }
+}
+
+/* Con el dedo: botones y enlaces con área suficiente y separados */
+@media (pointer: coarse) {
+  .debts-chip,
+  .debts-pending__actions .btn,
+  .debts-pending__cancel,
+  .debts-detail__actions .btn,
+  .debts-empty .btn,
+  .debts-error .btn,
+  .debts-sheet__clear { min-height: 44px; }
+  .debts-row__toggle { width: 44px; height: 44px; margin-top: 0; }
+  .debts-visit { min-height: 44px; align-items: center; }
+  .debts-link,
+  .debts-detail__facts a,
+  .debts-item__link { display: inline-flex; align-items: center; min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .debts-chip,
+  .debts-table-wrap { transition: none; }
 }

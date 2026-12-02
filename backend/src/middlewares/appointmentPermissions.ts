@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../config/database';
 import { ROLES } from '../constants/roles';
+import { APPOINTMENT_CHANGED_MESSAGE } from '../services/appointmentExpectation';
 import { logUnexpectedError } from './errorHandler';
 
 type Action = 'edit' | 'photos' | 'receipt' | 'attend' | 'attendees';
@@ -37,6 +38,13 @@ export const authorizeAppointment = (action: Action) => async (
     });
     if (!appointment) {
       res.status(404).json({ error: 'Cita no encontrada' });
+      return;
+    }
+    // Quien manda el estado que veía en pantalla y ya no es ese: la cita cambió
+    // mientras tanto. Se dice eso, y no «no tienes permiso».
+    const expectedStatus = req.body?.expectedStatus;
+    if (typeof expectedStatus === 'string' && expectedStatus !== '' && expectedStatus !== appointment.status) {
+      res.status(409).json({ error: APPOINTMENT_CHANGED_MESSAGE });
       return;
     }
     const role = req.user.roleName;

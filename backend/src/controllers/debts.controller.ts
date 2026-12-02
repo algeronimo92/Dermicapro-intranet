@@ -8,11 +8,15 @@ import {
   parseDebtQuery,
   summarizeDebtors,
   type DebtAgeBucket,
+  type DebtAppointmentStatus,
+  type DebtAttention,
   type DebtItem,
   type DebtSituation,
+  type DebtTreatment,
   type PatientDebt,
 } from '../services/debts.service';
 import { clinicDateTimeText, excelClinicDate } from '../services/inventory/reports.service';
+import { clinicDateKey, clinicDayStartUtc } from '../utils/dateUtils';
 
 /** Deudas pendientes (sólo administración): lista de quienes deben y su descarga. Sólo lectura. */
 
@@ -25,11 +29,31 @@ const SITUATION_LABELS: Record<DebtSituation, string> = {
   partial: 'Pagando por partes',
 };
 
-const APPOINTMENT_STATUS_LABELS: Record<string, string> = {
-  attended: 'Atendida',
-  reserved: 'Reservada',
+/** Las mismas palabras que la pantalla. */
+const APPOINTMENT_STATUS_LABELS: Record<DebtAppointmentStatus, string> = {
+  attended: 'Asistió',
+  reserved: 'Agendada',
   in_progress: 'En atención',
   no_show: 'No asistió',
+};
+
+/**
+ * Estado de la última cita. Una cita de un día anterior que sigue agendada o
+ * en atención es «Sin marcar», igual que en la pantalla y en los contadores.
+ */
+export function lastAppointmentLabel(appointment: NonNullable<PatientDebt['lastAppointment']>, now: Date): string {
+  const pending = appointment.status === 'reserved' || appointment.status === 'in_progress';
+  const todayStart = clinicDayStartUtc(clinicDateKey(now));
+  if (pending && appointment.scheduledDate.getTime() < todayStart.getTime()) return 'Sin marcar';
+  return APPOINTMENT_STATUS_LABELS[appointment.status];
+}
+
+export const ATTENTION_LABELS: Record<DebtAttention, string> = {
+  comingSoon: 'vienen hoy o mañana',
+  unmarked: 'con cita sin marcar',
+  missed: 'no asistieron y no tienen nueva fecha',
+  attendedUnpaid: 'atendido sin pagar',
+  noNextAppointment: 'sin próxima cita',
 };
 
 const AGE_LABELS: Record<DebtAgeBucket, string> = {
@@ -81,14 +105,27 @@ function addTitle(sheet: ExcelJS.Worksheet, lines: string[]): void {
 
 const patientName = (d: PatientDebt) => `${d.patient.firstName} ${d.patient.lastName}`.trim();
 const itemLabel = (item: DebtItem) => (item.kind === 'unbilled' ? 'Sin orden de pago' : 'Orden de pago');
-const treatmentsText = (item: DebtItem) =>
-  item.treatments
-    .map((t) => `${t.serviceName} (${t.attendedSessions} de ${t.totalSessions} sesiones)`)
+/** «HIFU facial x6»: el servicio y, si tiene, el nombre del paquete. */
+const treatmentName = (t: DebtTreatment) => (t.packageLabel ? `${t.serviceName} ${t.packageLabel}` : t.serviceName);
+const treatmentsText = (treatments: readonly DebtTreatment[]) =>
+  treatments
+    .map((t) => `${treatmentName(t)} (${t.attendedSessions} de ${t.totalSessions} sesiones)`)
     .join('; ');
+const allTreatments = (d: PatientDebt) => d.items.flatMap((item) => item.treatments);
+
+/** Lo que el conteo de «Reagendó» no alcanza a ver; va al pie de las hojas que lo muestran. */
+const RESCHEDULED_NOTE =
+  '«Reagendó» cuenta las veces que una sesión pasó a otra cita y los cambios de fecha de una misma cita. ' +
+  'Los cambios de fecha anteriores al historial de citas no quedaron registrados y no se cuentan.';
+
+function addNote(sheet: ExcelJS.Worksheet, text: string): void {
+  sheet.addRow([]);
+  sheet.addRow([text]).font = { italic: true, color: { argb: 'FF555555' } };
+}
 
 export function buildDebtsWorkbook(debtors: readonly PatientDebt[], filters: string[], now: Date = new Date()) {
   const at = clinicDateTimeText(now);
-  const summary = summarizeDebtors(debtors);
+  const summary = summarizeDebtors(debtors, now);
   const title = [
     `Deudas pendientes al ${at.display}`,
     `${summary.patients} paciente${summary.patients === 1 ? '' : 's'} · total por cobrar S/ ${summary.totalDebt.toFixed(2)}`,
@@ -107,16 +144,24 @@ export function buildDebtsWorkbook(debtors: readonly PatientDebt[], filters: str
     { header: 'Debe', width: 13, numFmt: MONEY },
     { header: 'Pagado', width: 13, numFmt: MONEY },
     { header: 'Total', width: 13, numFmt: MONEY },
-    { header: 'Debe desde', width: 13, numFmt: DAY },
+    { header: 'Deuda desde', width: 13, numFmt: DAY },
     { header: 'Días', width: 8, numFmt: '0' },
     { header: 'Último pago', width: 13, numFmt: DAY },
     { header: 'Sesiones hechas', width: 15, numFmt: '0' },
     { header: 'Sesiones del tratamiento', width: 22, numFmt: '0' },
     { header: 'Última cita', width: 13, numFmt: DAY },
-    { header: 'Estado de la cita', width: 20 },
+    { header: 'Estado de la última cita', width: 22 },
     { header: 'Próxima cita', width: 13, numFmt: DAY },
     { header: 'Saldo a favor', width: 14, numFmt: MONEY },
     { header: 'Vendió', width: 28 },
+    { header: 'Tratamientos', width: 50 },
+    { header: 'Asistió', width: 9, numFmt: '0' },
+    { header: 'No asistió', width: 11, numFmt: '0' },
+    { header: 'Canceladas', width: 11, numFmt: '0' },
+    { header: 'Sin marcar', width: 11, numFmt: '0' },
+    { header: 'Reagendó', width: 10, numFmt: '0' },
+    { header: 'Sesiones sin nueva fecha', width: 22, numFmt: '0' },
+    { header: 'Atendido sin pagar', width: 18, numFmt: MONEY },
   ], debtors.map((d) => [
     patientName(d),
     d.patient.dni,
@@ -131,11 +176,25 @@ export function buildDebtsWorkbook(debtors: readonly PatientDebt[], filters: str
     d.attendedSessions,
     d.totalSessions,
     d.lastAppointment ? excelClinicDate(d.lastAppointment.scheduledDate) : '',
-    d.lastAppointment ? (APPOINTMENT_STATUS_LABELS[d.lastAppointment.status] ?? d.lastAppointment.status) : '',
+    d.lastAppointment ? lastAppointmentLabel(d.lastAppointment, now) : '',
     d.nextAppointment ? excelClinicDate(d.nextAppointment.scheduledDate) : '',
     d.accountBalance,
     d.soldBy.join(', '),
+    treatmentsText(allTreatments(d)),
+    d.counters.attended,
+    d.counters.noShow,
+    d.counters.cancelled,
+    d.counters.unmarked,
+    d.counters.rescheduled,
+    d.counters.withoutNewDate,
+    d.attendedUnpaid,
   ]));
+  addNote(
+    patients,
+    'Asistió, No asistió, Canceladas y Sin marcar son citas de los tratamientos que debe. ' +
+      'Sin marcar: citas de días anteriores que siguen agendadas o en atención. ' +
+      'Atendido sin pagar es parte de «Debe», no se suma. ' + RESCHEDULED_NOTE,
+  );
 
   const detail = workbook.addWorksheet('Detalle');
   addTitle(detail, title);
@@ -152,12 +211,58 @@ export function buildDebtsWorkbook(debtors: readonly PatientDebt[], filters: str
     patientName(d),
     d.patient.dni,
     itemLabel(item),
-    treatmentsText(item),
+    treatmentsText(item.treatments),
     excelClinicDate(item.since),
     item.total,
     item.paid,
     item.debt,
   ])));
+
+  // Una fila por tratamiento que se debe: sirve para repartir llamadas.
+  const treatments = workbook.addWorksheet('Tratamientos');
+  addTitle(treatments, title);
+  addTable(treatments, [
+    { header: 'Paciente', width: 32 },
+    { header: 'DNI', width: 12 },
+    { header: 'Teléfono', width: 14 },
+    { header: 'Tratamiento', width: 30 },
+    { header: 'Paquete', width: 16 },
+    { header: 'Precio', width: 13, numFmt: MONEY },
+    { header: 'Tipo de deuda', width: 18 },
+    { header: 'Sesiones hechas', width: 15, numFmt: '0' },
+    { header: 'Sesiones del tratamiento', width: 22, numFmt: '0' },
+    { header: 'Asistió', width: 9, numFmt: '0' },
+    { header: 'No asistió', width: 11, numFmt: '0' },
+    { header: 'Canceladas', width: 11, numFmt: '0' },
+    { header: 'Sin marcar', width: 11, numFmt: '0' },
+    { header: 'Reagendó', width: 10, numFmt: '0' },
+    { header: 'Sesiones sin nueva fecha', width: 22, numFmt: '0' },
+    { header: 'Vendió', width: 28 },
+    { header: 'Concluido', width: 10 },
+  ], debtors.flatMap((d) => d.items.flatMap((item) => item.treatments.map((t) => [
+    patientName(d),
+    d.patient.dni,
+    d.patient.phone ?? '',
+    t.serviceName,
+    t.packageLabel ?? '',
+    t.finalPrice,
+    itemLabel(item),
+    t.attendedSessions,
+    t.totalSessions,
+    t.counters.attended,
+    t.counters.noShow,
+    t.counters.cancelled,
+    t.counters.unmarked,
+    t.counters.rescheduled,
+    t.counters.withoutNewDate,
+    t.soldBy,
+    t.concluded ? 'Sí' : 'No',
+  ]))));
+  addNote(
+    treatments,
+    'El precio es el del tratamiento; lo pagado y lo que debe son de la orden de pago entera (hoja «Detalle»). ' +
+      RESCHEDULED_NOTE,
+  );
 
   return { workbook, filename: `deudas-pendientes-${at.day}.xlsx` };
 }
@@ -171,6 +276,7 @@ export const exportDebts = async (req: Request, res: Response): Promise<void> =>
       query.search ? `búsqueda «${query.search}»` : '',
       query.situation ? SITUATION_LABELS[query.situation].toLowerCase() : '',
       query.age ? `antigüedad ${AGE_LABELS[query.age]}` : '',
+      query.attention ? ATTENTION_LABELS[query.attention] : '',
     ].filter(Boolean);
     const { workbook, filename } = buildDebtsWorkbook(debtors, filters);
     // Se arma completo antes de mandar cabeceras: si algo falla, llega un error

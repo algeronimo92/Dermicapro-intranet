@@ -17,6 +17,7 @@ import {
 const tx = {
   $queryRaw: jest.fn(),
   appointment: { findUnique: jest.fn(), update: jest.fn() },
+  appointmentChange: { create: jest.fn() },
   appointmentAttendee: { count: jest.fn() },
   session: { findMany: jest.fn(), updateMany: jest.fn(), deleteMany: jest.fn() },
   serviceInstance: { findUnique: jest.fn(), findMany: jest.fn(), delete: jest.fn() },
