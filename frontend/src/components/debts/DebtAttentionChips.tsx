@@ -1,6 +1,8 @@
 import type { DebtAttention, DebtSummary } from '../../services/debts.service';
 import { ATTENTION_LABELS, ATTENTION_ORDER, attentionChips, nothingToResolve, plural, type AttentionChip } from '../../utils/debtTexts';
 
+const UNMARKED_CHIP_HELP = 'Pacientes con una cita que ya pasó y en la que nadie registró si asistieron.';
+
 interface Props {
   /** Sin resumen todavía (primera carga): los avisos salen sin número y no se pueden pulsar. */
   summary: DebtSummary | undefined;
@@ -9,7 +11,7 @@ interface Props {
 }
 
 /**
- * «Para resolver hoy»: cada aviso es un botón que filtra la lista. Los que
+ * «Por resolver»: cada aviso es un botón que filtra la lista. Los que
  * están en cero se muestran apagados, no se ocultan, para que el lugar de cada
  * uno no cambie de un día a otro.
  */
@@ -21,7 +23,7 @@ export function DebtAttentionChips({ summary, active, onSelect }: Props) {
 
   return (
     <div className="debts-attention">
-      <span className="debts-attention__label" id="debts-attention-label">Para resolver hoy:</span>
+      <span className="debts-attention__label" id="debts-attention-label">Por resolver:</span>
       <div className="debts-attention__chips" role="group" aria-labelledby="debts-attention-label">
         {chips.map((chip) => {
           const pressed = active === chip.value;
@@ -35,6 +37,7 @@ export function DebtAttentionChips({ summary, active, onSelect }: Props) {
               className={classes.join(' ')}
               aria-pressed={pressed}
               aria-label={chip.count === null ? chip.label : `${chip.label}: ${plural(chip.count, 'paciente', 'pacientes')}`}
+              title={chip.value === 'unmarked' ? UNMARKED_CHIP_HELP : undefined}
               disabled={chip.count === null}
               // Pulsar el aviso activo lo quita y vuelve a «Todos».
               onClick={() => onSelect(pressed ? '' : chip.value)}
@@ -46,7 +49,7 @@ export function DebtAttentionChips({ summary, active, onSelect }: Props) {
         })}
       </div>
       {summary && summary.patients > 0 && nothingToResolve(summary) && (
-        <span className="debts-attention__none">Nada pendiente por resolver hoy.</span>
+        <span className="debts-attention__none">Nada por resolver.</span>
       )}
     </div>
   );

@@ -1,5 +1,5 @@
 /* Modales para actuar sobre una cita desde otra pantalla:
-   «Marcar que no asistió», «Reagendar cita» y «Cancelar cita». */
+   «Registrar que no asistió», «Reagendar cita» y «Cancelar cita». */
 
 .aptact { display: flex; flex-direction: column; gap: var(--spacing-md); }
 .aptact .alert { margin: 0; }

@@ -17,7 +17,7 @@ interface Props {
   onCancelled: () => void;
   /** La cita ya no está como se veía: cerrar y volver a cargar. */
   onStale: () => void;
-  /** El paciente simplemente no vino: pasar a «Marcar que no asistió». Sólo se ofrece en una cita pasada. */
+  /** El paciente simplemente no vino: pasar a «Registrar que no asistió». Sólo se ofrece en una cita pasada. */
   onMarkNoShowInstead?: () => void;
 }
 
@@ -72,19 +72,19 @@ export const AppointmentCancelModal: React.FC<Props> = ({
         </div>
 
         <ul className="aptact-text">
+          <li>Su deuda no cambia: sigue debiendo {money(target.patientDebt)}.</li>
           <li>
-            Su deuda no cambia: sigue debiendo {money(target.patientDebt)}. Si era la única cita de un tratamiento
-            sin pagos, queda «Sin orden de pago» y habrá que generar la orden otra vez.
+            Si era la única cita de un tratamiento sin ningún pago, habrá que generar su orden de pago otra vez.
           </li>
           <li>Si pagó una reserva, queda como saldo a favor.</li>
           {target.isPast && (
             <li>
-              Si simplemente no vino, usa “No asistió”: cancelar no cuenta como falta.
+              Si simplemente no vino, usa «No asistió»: una cita cancelada no cuenta como «No asistió».
               {onMarkNoShowInstead && (
                 <>
                   {' '}
                   <button type="button" className="aptact-link" onClick={onMarkNoShowInstead} disabled={saving}>
-                    Marcar No asistió en su lugar
+                    Registrar que no asistió en su lugar
                   </button>
                 </>
               )}

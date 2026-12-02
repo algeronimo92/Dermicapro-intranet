@@ -1,4 +1,4 @@
-/* Deudas pendientes: avisos «Para resolver hoy», resumen, filtros y lista de pacientes que deben. */
+/* Deudas pendientes: avisos «Por resolver», resumen, filtros y lista de pacientes que deben. */
 
 .debts-page {
   display: flex;
@@ -46,7 +46,7 @@
   color: var(--debts-danger);
 }
 
-/* ── Para resolver hoy: cada aviso filtra la lista ── */
+/* ── Por resolver: cada aviso filtra la lista ── */
 .debts-attention {
   display: flex;
   flex-wrap: wrap;
@@ -299,9 +299,11 @@
   max-width: 190px;
 }
 
-/* La última cita necesita sitio para «Sin marcar · 27 nov» en un renglón */
-.debts-cell--last { min-width: 150px; }
+/* La última cita necesita sitio para «Falta registrar · 27 nov» en un renglón */
+.debts-cell--last { min-width: 170px; }
 .debts-cell--last .debts-status { white-space: nowrap; }
+/* …y con el año («Falta registrar · 27 nov 2025») no debe salirse sobre la columna de al lado */
+.debts-cell--last .debts-cell__main { max-width: none; }
 
 .debts-cell__main { font-variant-numeric: tabular-nums; }
 
@@ -402,6 +404,8 @@
 
 .debts-cell--debt .debts-cell__main { margin-left: auto; font-weight: var(--font-weight-bold); }
 .debts-cell--debt .debts-cell__sub { margin-left: auto; }
+/* «incluye S/ 300.00 de sesiones hechas» puede partir en dos renglones */
+.debts-cell--debt .debts-row__attended { max-width: 150px; white-space: normal; }
 
 .debts-row__attended { color: var(--debts-danger); }
 
@@ -498,6 +502,12 @@
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--color-text-secondary);
+}
+
+.debts-pending__help {
+  margin: 0 0 var(--spacing-sm);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
 }
 
 .debts-pending__list {
@@ -658,7 +668,8 @@
 .debts-detail__facts a { color: var(--color-text-link); }
 
 .debts-detail__actions { display: flex; gap: var(--spacing-sm); margin-left: auto; }
-.debts-detail__actions .btn { text-decoration: none; }
+.debts-detail__actions .btn,
+.debts-pending__actions .btn { text-decoration: none; }
 
 /* ── Poco ancho: cada paciente es una tarjeta de tres renglones ── */
 @container (max-width: 860px) {
@@ -744,7 +755,7 @@
   /* Botones a todo el ancho, uno bajo otro; «Cancelar cita» debajo, como enlace */
   .debts-pending__text { flex-basis: 100%; }
   .debts-pending__actions { flex-direction: column; align-items: stretch; width: 100%; }
-  .debts-pending__actions .btn { width: 100%; min-height: 44px; }
+  .debts-pending__actions .btn { width: 100%; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
   .debts-pending__cancel { min-height: 44px; margin-left: 0; text-align: center; }
 
   .debts-visit { grid-template-columns: auto 1fr; min-height: 44px; align-items: center; }

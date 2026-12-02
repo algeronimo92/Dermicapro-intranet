@@ -126,7 +126,7 @@ export interface DoneAction {
   appointmentId: string;
   /** Por qué la cita estaba por resolver: esa línea deja de pedirse; otra nueva de la misma cita, no. */
   pendingKind: DebtSessionAction;
-  /** «Listo: marcada como no asistió». */
+  /** «Listo: se registró que no asistió». */
   text: string;
   /** La lista en la que se resolvió: al cambiar de página, aviso o filtro se olvida (no vuelve al regresar). */
   scope: string;
@@ -138,7 +138,7 @@ export interface DoneAction {
 /**
  * Los «Listo» que siguen valiendo después de cargar la lista: se quita el de
  * una cita que el servidor vuelve a traer por resolver por el mismo motivo
- * (por ejemplo, se reagendó y la nueva fecha ya pasó sin marcarse), para que
+ * (por ejemplo, se reagendó y la nueva fecha ya pasó sin registrarse si asistió), para que
  * su línea y sus botones se vean otra vez. Si no cambia nada devuelve la misma
  * lista.
  */
