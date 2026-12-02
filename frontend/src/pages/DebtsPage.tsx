@@ -4,6 +4,7 @@ import { AlertTriangle, CalendarDays, ChevronDown, ChevronRight, Download, HandC
 import {
   debtsService,
   type DebtAgeBucket,
+  type DebtAppointmentStatus,
   type DebtItem,
   type DebtListResponse,
   type DebtSituation,
@@ -20,6 +21,14 @@ import '../styles/debts-page.css';
 const SITUATION_LABELS: Record<DebtSituation, string> = {
   unpaid: 'Sin ningún pago',
   partial: 'Pagando por partes',
+};
+
+/** Cómo quedó una cita ya pasada, cuando no fue una atención normal. */
+const PAST_STATUS_NOTES: Record<DebtAppointmentStatus, string> = {
+  attended: 'atendida',
+  reserved: 'sin marcar como atendida',
+  in_progress: 'en atención',
+  no_show: 'no asistió',
 };
 
 const SITUATION_OPTIONS = [
@@ -87,6 +96,20 @@ function DebtItemRow({ item }: { item: DebtItem }) {
               {' · '}{t.attendedSessions} de {plural(t.totalSessions, 'sesión hecha', 'sesiones hechas')}
               {t.concluded && ' · tratamiento concluido'}
             </span>
+            {t.sessions.length > 0 && (
+              <span className="debts-item__visits">
+                {t.sessions.map((visit) => (
+                  <Link
+                    key={`${visit.appointmentId}-${visit.sessionNumber}`}
+                    to={`/appointments/${visit.appointmentId}`}
+                    className={`debts-visit debts-visit--${visit.status}`}
+                  >
+                    {visit.sessionNumber ? `Sesión ${visit.sessionNumber}` : 'Sesión'}: {formatDate(visit.date, SHORT_DAY)}
+                    {' · '}{new Date(visit.date) > new Date() ? 'agendada' : PAST_STATUS_NOTES[visit.status]}
+                  </Link>
+                ))}
+              </span>
+            )}
           </span>
         ))}
         <span className="debts-item__meta">
@@ -136,13 +159,18 @@ function DebtorRow({ debtor, open, onToggle }: { debtor: PatientDebt; open: bool
               {open ? <ChevronDown size={16} strokeWidth={2} /> : <ChevronRight size={16} strokeWidth={2} />}
             </button>
             <div className="debts-row__who">
-              <span className="debts-row__name">{name}</span>
+              <Link
+                to={`/patients/${patient.id}`}
+                className="debts-row__name"
+                title="Ver la ficha del paciente"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {name}
+              </Link>
               <span className="debts-row__meta">DNI {patient.dni}{patient.phone ? ` · ${patient.phone}` : ''}</span>
+              <span className={`debts-tag debts-tag--${debtor.situation}`}>{SITUATION_LABELS[debtor.situation]}</span>
             </div>
           </div>
-        </td>
-        <td data-label="Situación">
-          <span className={`debts-tag debts-tag--${debtor.situation}`}>{SITUATION_LABELS[debtor.situation]}</span>
         </td>
         <td className="debts-row__debt" data-label="Debe">{money(debtor.debt)}</td>
         <td data-label="Pagado">
@@ -150,6 +178,27 @@ function DebtorRow({ debtor, open, onToggle }: { debtor: PatientDebt; open: bool
           <span className="debts-bar" role="img" aria-label={`Pagado ${pct}%`}>
             <span className="debts-bar__fill" style={{ width: `${pct}%` }} />
           </span>
+        </td>
+        <td data-label="Sesiones">
+          <span className="debts-row__sessions">{debtor.attendedSessions} de {debtor.totalSessions}</span>
+          <span className="debts-row__meta">{debtor.attendedSessions === 1 ? 'hecha' : 'hechas'}</span>
+        </td>
+        <td data-label="Cita">
+          {debtor.lastAppointment ? (
+            <>
+              <span>{formatDate(debtor.lastAppointment.scheduledDate, SHORT_DAY)}</span>
+              <span className="debts-row__meta">
+                {debtor.lastAppointment.status === 'attended'
+                  ? daysText(daysSince(debtor.lastAppointment.scheduledDate))
+                  : PAST_STATUS_NOTES[debtor.lastAppointment.status]}
+              </span>
+            </>
+          ) : (
+            <span className="debts-row__meta">Sin citas pasadas</span>
+          )}
+          {debtor.nextAppointment && (
+            <span className="debts-row__meta">Próxima: {formatDate(debtor.nextAppointment.scheduledDate, SHORT_DAY)}</span>
+          )}
         </td>
         <td data-label="Último pago">
           {debtor.lastPaymentAt ? (
@@ -168,7 +217,7 @@ function DebtorRow({ debtor, open, onToggle }: { debtor: PatientDebt; open: bool
       </tr>
       {open && (
         <tr className="debts-detail" id={detailId}>
-          <td colSpan={6}>
+          <td colSpan={7}>
             <ul className="debts-detail__items">
               {debtor.items.map((item) => <DebtItemRow key={`${item.kind}-${item.id}`} item={item} />)}
             </ul>
@@ -387,7 +436,7 @@ export function DebtsPage() {
           )}
         </div>
 
-        {loading && !result && <TableSkeleton rows={8} columns={6} />}
+        {loading && !result && <TableSkeleton rows={8} columns={7} />}
 
         {result && debtors.length === 0 && (
           <div className="debts-empty">
@@ -402,9 +451,10 @@ export function DebtsPage() {
               <thead>
                 <tr>
                   <th>Paciente</th>
-                  <th>Situación</th>
                   <th className="debts-table__num">Debe</th>
                   <th>Pagado</th>
+                  <th>Sesiones</th>
+                  <th>Última cita</th>
                   <th>Último pago</th>
                   <th>Debe desde</th>
                 </tr>

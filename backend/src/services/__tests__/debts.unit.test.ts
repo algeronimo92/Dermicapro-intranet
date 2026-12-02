@@ -34,6 +34,10 @@ const pkg = (id: string, patientId: string, finalPrice: number, extra: Record<st
   service: { name: 'HIFU facial' }, createdBy: seller, ...extra,
 });
 
+const visit = (sessionNumber: number, date: string, status = 'attended') => ({
+  sessionNumber, appointmentId: `a-${sessionNumber}`, date: new Date(date), status,
+});
+
 const patient = (id: string, firstName: string, lastName: string, extra: Record<string, unknown> = {}) => ({
   id, firstName, lastName, dni: `7000000${id.slice(-1)}`, phone: '948 221 310', accountBalance: 0, ...extra,
 });
@@ -42,7 +46,7 @@ const sources = (overrides: Partial<DebtSources> = {}): DebtSources => ({
   orders: [],
   refundedByOrder: new Map(),
   packages: [],
-  attendedByPackage: new Map(),
+  sessionsByPackage: new Map(),
   patients: [patient('p1', 'María', 'Torres'), patient('p2', 'Lucía', 'Paredes'), patient('p3', 'José', 'García')],
   nextAppointments: new Map(),
   ...overrides,
@@ -53,7 +57,7 @@ describe('qué cuenta como deuda', () => {
     const [debtor] = buildDebtors(sources({
       orders: [order('o1', 'p1', 1200, [pay(400, '2026-11-05T15:00:00Z'), pay(200, '2026-11-12T15:00:00Z')])],
       packages: [pkg('s1', 'p1', 1200, { paymentOrderId: 'o1' })],
-      attendedByPackage: new Map([['s1', 2]]),
+      sessionsByPackage: new Map([['s1', [visit(2, '2026-11-12T15:00:00Z'), visit(1, '2026-11-05T15:00:00Z')]]]),
     }), NOW);
 
     expect(debtor).toMatchObject({ situation: 'partial', debt: 600, paid: 600, total: 1200, soldBy: ['Grecia Geronimo'] });
@@ -122,6 +126,39 @@ describe('qué cuenta como deuda', () => {
       patients: [patient('p1', 'María', 'Torres', { accountBalance: '120.50' })],
     }), NOW);
     expect(debtor).toMatchObject({ debt: 400, accountBalance: 120.5 });
+  });
+});
+
+describe('citas y sesiones de lo que debe', () => {
+  const debtor = () => buildDebtors(sources({
+    orders: [order('o1', 'p1', 1200)],
+    packages: [pkg('s1', 'p1', 1200, { paymentOrderId: 'o1' }), pkg('s2', 'p1', 300, { totalSessions: 3 })],
+    sessionsByPackage: new Map([
+      ['s1', [
+        visit(3, '2026-12-05T15:00:00Z', 'reserved'),
+        visit(1, '2026-11-05T15:00:00Z'),
+        visit(2, '2026-11-20T15:00:00Z', 'no_show'),
+      ]],
+      ['s2', [visit(1, '2026-11-12T15:00:00Z')]],
+    ]),
+  }), NOW)[0];
+
+  it('cuenta las sesiones hechas (citas atendidas) sobre el total de lo que debe', () => {
+    expect(debtor()).toMatchObject({ attendedSessions: 2, totalSessions: 9 });
+    expect(debtor().items[0].treatments[0]).toMatchObject({ attendedSessions: 1, totalSessions: 6 });
+  });
+
+  it('la última cita es la más reciente ya pasada, con su estado', () => {
+    expect(debtor().lastAppointment).toEqual({ id: 'a-2', scheduledDate: new Date('2026-11-20T15:00:00Z'), status: 'no_show' });
+  });
+
+  it('cada tratamiento lleva sus citas en orden de fecha', () => {
+    expect(debtor().items[0].treatments[0].sessions.map((s) => s.sessionNumber)).toEqual([1, 2, 3]);
+  });
+
+  it('sin citas no hay última cita ni sesiones hechas', () => {
+    const [d] = buildDebtors(sources({ packages: [pkg('s1', 'p2', 300)] }), NOW);
+    expect(d).toMatchObject({ attendedSessions: 0, totalSessions: 6, lastAppointment: null });
   });
 });
 

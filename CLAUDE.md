@@ -461,6 +461,11 @@ single instance, a consolidated order, creation from a list of
   else `unpaid`. `daysOwing` are clinic days since the oldest item (`since` =
   order date or, without order, sale date); age buckets 0-30, 31-60, 61-90, 90+.
   `PaymentOrder.dueDate` is not used (no screen sets it).
+- Each treatment carries its `sessions` (non-deleted sessions in non-cancelled
+  appointments, with date and appointment status); `attendedSessions` counts
+  the attended ones, same as `countAttendedSessions`. Per patient:
+  `attendedSessions`/`totalSessions` of what they owe and `lastAppointment`
+  (most recent past appointment of an owed treatment, any status but cancelled).
 - Filters (`search`, `situation`, `age`), `sort` (`debt`, `oldest`,
   `lastPayment`) and pagination are applied in memory after building the list;
   `summary` is always of the whole clinic and `filtered` of what matches.
