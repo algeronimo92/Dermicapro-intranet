@@ -20,7 +20,7 @@ interface Props {
   onStale: () => void;
 }
 
-/** Marcar que el paciente no vino a una cita que ya pasó y nadie marcó. */
+/** Registrar que el paciente no asistió a una cita que ya pasó y en la que nadie lo registró. */
 export const AppointmentNoShowModal: React.FC<Props> = ({ target, onClose, onMarked, onStale }) => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<AppointmentActionError | null>(null);
@@ -37,7 +37,7 @@ export const AppointmentNoShowModal: React.FC<Props> = ({ target, onClose, onMar
       });
       onMarked();
     } catch (err) {
-      setError(appointmentActionError(err, 'No se pudo marcar la cita. Vuelve a intentar.'));
+      setError(appointmentActionError(err, 'No se pudo guardar. Vuelve a intentar.'));
       setSaving(false);
     }
   };
@@ -45,7 +45,7 @@ export const AppointmentNoShowModal: React.FC<Props> = ({ target, onClose, onMar
   return (
     <Modal
       isOpen={true}
-      title="Marcar que no asistió"
+      title="Registrar que no asistió"
       onClose={saving ? () => undefined : onClose}
       size="small"
       describedBy={describedBy}
@@ -60,7 +60,7 @@ export const AppointmentNoShowModal: React.FC<Props> = ({ target, onClose, onMar
           <li>{freedSessionsText(target.treatments)}</li>
           <li>Su deuda no cambia.</li>
           <li>
-            ¿Sí vino? No la marques aquí: abre la cita y registra la atención.{' '}
+            ¿Sí asistió? No lo registres aquí: abre la cita y registra la atención.{' '}
             <Link to={`/appointments/${target.appointmentId}`} target="_blank" rel="noopener noreferrer">
               Abrir la cita
             </Link>
@@ -72,7 +72,7 @@ export const AppointmentNoShowModal: React.FC<Props> = ({ target, onClose, onMar
         <div className="modal-actions">
           <Button variant="secondary" onClick={onClose} disabled={saving} autoFocus>Volver</Button>
           <Button variant="primary" onClick={submit} disabled={saving}>
-            {saving ? 'Guardando…' : 'Marcar No asistió'}
+            {saving ? 'Guardando…' : 'Registrar que no asistió'}
           </Button>
         </div>
       </div>

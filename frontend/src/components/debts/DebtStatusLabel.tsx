@@ -28,10 +28,10 @@ const SIGNAL_ICONS: Record<DebtSignalKind, LucideIcon> = {
 };
 
 /** La señal del paciente bajo su nombre: una sola etiqueta con icono. */
-export function DebtSignalTag({ kind, label }: { kind: DebtSignalKind; label: string }) {
+export function DebtSignalTag({ kind, label, title }: { kind: DebtSignalKind; label: string; title?: string }) {
   const Icon = SIGNAL_ICONS[kind];
   return (
-    <span className={`debts-tag debts-tag--${kind}`}>
+    <span className={`debts-tag debts-tag--${kind}`} title={title}>
       <Icon size={13} strokeWidth={2} aria-hidden="true" />
       {label}
     </span>

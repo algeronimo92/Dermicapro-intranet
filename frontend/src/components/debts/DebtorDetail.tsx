@@ -74,16 +74,26 @@ function PendingRow({ debtor, line, onAction }: {
         <span>
           <strong>{line.what.join(' + ')}</strong>
           {' · '}{pendingWhen(line)}{' · '}{pendingReason(line.kind)}
-          {inProgress && ' · sigue «En atención», por eso no se puede reagendar'}
+          {inProgress && ' · la atención quedó abierta: abre la cita y termínala'}
         </span>
       </span>
       {target && (
         <span className="debts-pending__actions">
           {line.kind === 'unmarked' && (
+            <Link
+              to={`/appointments/${line.appointmentId}`}
+              {...NEW_TAB}
+              className="btn btn-secondary btn-sm"
+              aria-label={`Sí asistió: abrir la cita del ${longDay(line.date)} de ${name} para registrar la atención ${NEW_TAB_HINT}`}
+            >
+              Sí asistió
+            </Link>
+          )}
+          {line.kind === 'unmarked' && (
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              aria-label={actionAriaLabel('Marcar que no asistió a', line, name)}
+              aria-label={actionAriaLabel('Registrar que no asistió a', line, name)}
               onClick={() => ask('noShow')}
             >
               No asistió
@@ -94,7 +104,7 @@ function PendingRow({ debtor, line, onAction }: {
             className="btn btn-secondary btn-sm"
             aria-label={actionAriaLabel('Reagendar', line, name)}
             disabled={inProgress}
-            title={inProgress ? 'La cita está en atención: no se puede reagendar' : undefined}
+            title={inProgress ? 'La atención de esta cita quedó abierta. Termínala para poder reagendar.' : undefined}
             onClick={() => ask('reschedule')}
           >
             Reagendar
@@ -185,7 +195,7 @@ function DebtItemBlock({ item }: { item: DebtItem }) {
         <span className="debts-item__figures">
           Total {money(item.total)} · Pagado {money(item.paid)} · <strong>Debe {money(item.debt)}</strong>
           {item.attendedUnpaid > 0 && (
-            <span className="debts-item__attended"> · Atendido sin pagar {money(item.attendedUnpaid)}</span>
+            <span className="debts-item__attended"> · incluye {money(item.attendedUnpaid)} de sesiones hechas</span>
           )}
         </span>
       </div>
@@ -237,6 +247,12 @@ export function DebtorDetail({ row, id, colSpan, onAction, onPointerDown }: {
             {pending.length > 0 && (
               <section className="debts-pending" aria-label={`Por resolver de ${debtorName(debtor)}`}>
                 <h3 className="debts-pending__title">Por resolver</h3>
+                {pending.some((line) => line.kind === 'unmarked') && (
+                  <p className="debts-pending__help">
+                    La cita ya pasó y nadie registró si el paciente asistió. Elige «Sí asistió» para abrir la cita y
+                    registrar la atención, o «No asistió» si no vino.
+                  </p>
+                )}
                 <ul className="debts-pending__list">
                   {pending.map((line) => (
                     <PendingRow key={`${line.appointmentId}-${line.kind}`} debtor={debtor} line={line} onAction={onAction} />
@@ -251,7 +267,7 @@ export function DebtorDetail({ row, id, colSpan, onAction, onPointerDown }: {
 
             {hasVisits && (
               <p className="debts-detail__note">
-                Los cambios de fecha hechos editando la cita sólo se cuentan desde esta versión.
+                Puede faltar algún cambio de fecha antiguo: antes no se guardaban.
               </p>
             )}
 
@@ -270,12 +286,12 @@ export function DebtorDetail({ row, id, colSpan, onAction, onPointerDown }: {
                         {shortDayTime(debtor.nextAppointment.scheduledDate)}
                       </Link>
                     </>
-                  ) : 'Próxima cita: ninguna'}
+                  ) : 'Sin próxima cita'}
                 </span>
                 {debtor.accountBalance > 0 && (
                   <span>
                     <Wallet size={14} strokeWidth={1.75} aria-hidden="true" />
-                    Saldo a favor: {money(debtor.accountBalance)}
+                    Saldo a favor: {money(debtor.accountBalance)} (no se descuenta de la deuda)
                   </span>
                 )}
               </div>
