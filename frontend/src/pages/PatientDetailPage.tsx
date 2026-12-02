@@ -518,6 +518,12 @@ export const PatientDetailPage: React.FC = () => {
                     </div>
                   );
                 })}
+                {/* Aquí van los últimos cinco; la lista completa, con notas y autor, está en Órdenes de pago. */}
+                {balanceMovements.length > 5 && (
+                  <button className="pd-view-all" onClick={() => navigate(`/patients/${id}/payment-orders`)}>
+                    Ver todos ({balanceMovements.length}) →
+                  </button>
+                )}
               </div>
             ) : (
               <div className="pd-empty">

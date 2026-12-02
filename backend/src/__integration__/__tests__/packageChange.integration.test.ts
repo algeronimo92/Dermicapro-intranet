@@ -7,6 +7,7 @@ import {
   getChangeOptions,
   previewPackageChange,
 } from '../../services/packageChange.service';
+import { getPackageEvents } from '../../services/packageHistory.service';
 import { getBalanceMovements } from '../../services/patientBalanceHistory.service';
 import { recalculatePaymentOrder } from '../../services/paymentOrderBalance.service';
 
@@ -415,6 +416,58 @@ describe('lo que impide cambiar de paquete', () => {
       status: 409, message: 'Los montos cambiaron, revise el resumen.',
     });
     expect(await snapshot(db, sold)).toMatchObject({ servicePackageId: x3Id, balance: 0, order: { total: 400, status: 'paid' } });
+  });
+});
+
+describe('la historia que se muestra del paquete', () => {
+  dbIt('un cambio con devolución: de qué paquete a cuál, precios, orden y saldo', async (db) => {
+    const sold = await sell(db, { paid: 400 });
+    await change(sold, x1Id);
+    const [event, ...rest] = await getPackageEvents(db, { patientId: sold.patientId });
+    expect(rest).toEqual([]);
+    expect(event).toMatchObject({
+      kind: 'package_change',
+      serviceInstanceId: sold.packageId,
+      paymentOrderId: sold.orderId,
+      appointmentId: sold.appointmentIds[0],
+      serviceName: `Peel de prueba ${peelId}`,
+      createdBy: { id: userId, firstName: 'Recepción', lastName: 'Prueba' },
+      packageBefore: { label: 'x3', sessions: 3 },
+      packageAfter: { label: 'x1', sessions: 1 },
+      finalPriceBefore: 400,
+      finalPriceAfter: 180,
+      orderTotalBefore: 400,
+      orderTotalAfter: 180,
+      balanceDelta: 220,
+      reasonText: null,
+      reverted: false,
+    });
+  });
+
+  dbIt('un cambio que no mueve saldo también queda en la historia', async (db) => {
+    const sold = await sell(db, { pkg: 'x1', sessions: ['reserved'], paid: 180 });
+    await change(sold, x3Id);
+    // Sin devolución no hay movimiento de saldo que lo cuente...
+    expect((await getBalanceMovements(db, sold.patientId)).filter((m) => m.kind === 'package_change_refund')).toEqual([]);
+    // ...pero la historia del paquete sí lo dice.
+    expect(await getPackageEvents(db, { serviceInstanceId: { in: [sold.packageId] } })).toMatchObject([{
+      kind: 'package_change',
+      packageBefore: { label: 'x1', sessions: 1 },
+      packageAfter: { label: 'x3', sessions: 3 },
+      finalPriceBefore: 180,
+      finalPriceAfter: 400,
+      orderTotalBefore: 180,
+      orderTotalAfter: 400,
+      balanceDelta: 0,
+    }]);
+  });
+
+  dbIt('sin orden de pago los totales de la orden van vacíos', async (db) => {
+    const sold = await sell(db);
+    await change(sold, x1Id);
+    expect(await getPackageEvents(db, { patientId: sold.patientId })).toMatchObject([{
+      paymentOrderId: null, orderTotalBefore: null, orderTotalAfter: null, balanceDelta: 0,
+    }]);
   });
 });
 
