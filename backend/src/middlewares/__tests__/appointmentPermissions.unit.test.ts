@@ -62,3 +62,21 @@ it('responde 404 sin ejecutar la operación si la cita no existe', async () => {
   expect(res.status).toHaveBeenCalledWith(404);
   expect(next).not.toHaveBeenCalled();
 });
+it('si la cita ya no está en el estado que se veía en pantalla responde 409, no 403', async () => {
+  find.mockResolvedValue({ status: 'attended' });
+  const res = response();
+  const next = jest.fn();
+  const body = { status: 'no_show', expectedStatus: 'reserved' };
+  await authorizeAppointment('edit')({ params: { id: 'appointment' }, user: { id: 'self', roleName: 'admin' }, body } as unknown as Request, res, next);
+  expect(res.status).toHaveBeenCalledWith(409);
+  expect(res.json).toHaveBeenCalledWith({ error: 'La cita ya fue cambiada por otra persona. Actualice la lista y revise cómo quedó.' });
+  expect(next).not.toHaveBeenCalled();
+});
+it('con el estado esperado correcto decide igual que siempre', async () => {
+  find.mockResolvedValue({ status: 'reserved' });
+  const res = response();
+  const next = jest.fn();
+  const body = { status: 'no_show', expectedStatus: 'reserved' };
+  await authorizeAppointment('edit')({ params: { id: 'appointment' }, user: { id: 'self', roleName: 'admin' }, body } as unknown as Request, res, next);
+  expect(next).toHaveBeenCalledTimes(1);
+});

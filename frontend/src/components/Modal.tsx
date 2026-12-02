@@ -8,6 +8,13 @@ interface ModalProps {
   children: React.ReactNode;
   /** small 400px · medium 500px (por defecto) · large 800px */
   size?: 'small' | 'medium' | 'large';
+  /** Id del texto que explica el modal (lo lee el lector de pantalla al abrirlo). */
+  describedBy?: string;
+  /**
+   * `false`: Escape y el clic fuera no cierran (hay algo escrito que se perdería).
+   * La «×» sigue cerrando. Por defecto `true`.
+   */
+  dismissible?: boolean;
 }
 
 const FOCUSABLE = [
@@ -23,14 +30,20 @@ export const Modal: React.FC<ModalProps> = ({
   onClose,
   title,
   children,
-  size = 'medium'
+  size = 'medium',
+  describedBy,
+  dismissible = true,
 }) => {
   const mouseDownOnOverlay = useRef(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   // El último onClose sin volver a montar los efectos en cada render.
   const onCloseRef = useRef(onClose);
-  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  const dismissibleRef = useRef(dismissible);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    dismissibleRef.current = dismissible;
+  }, [onClose, dismissible]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -46,7 +59,7 @@ export const Modal: React.FC<ModalProps> = ({
       if (openModals[openModals.length - 1] !== titleId || !dialogRef.current) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onCloseRef.current();
+        if (dismissibleRef.current) onCloseRef.current();
         return;
       }
       if (e.key !== 'Tab') return;
@@ -82,7 +95,7 @@ export const Modal: React.FC<ModalProps> = ({
     <div
       className="modal-overlay"
       onMouseDown={(e) => { mouseDownOnOverlay.current = e.target === e.currentTarget; }}
-      onMouseUp={(e) => { if (mouseDownOnOverlay.current && e.target === e.currentTarget) onClose(); }}
+      onMouseUp={(e) => { if (dismissible && mouseDownOnOverlay.current && e.target === e.currentTarget) onClose(); }}
     >
       <div
         ref={dialogRef}
@@ -90,6 +103,7 @@ export const Modal: React.FC<ModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={describedBy}
         tabIndex={-1}
         onMouseDown={(e) => e.stopPropagation()}
       >

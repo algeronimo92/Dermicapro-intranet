@@ -6,6 +6,7 @@ import {
   updateAppointment,
   deleteAppointment,
   markAsAttended,
+  rescheduleAppointment,
   addAttendee,
   removeAttendee,
   uploadReceipt,
@@ -31,6 +32,8 @@ router.post('/', createAppointment);
 router.put('/:id', authorizeAppointment('edit'), updateAppointment);
 router.delete('/:id', authorize(ROLES.ADMIN), deleteAppointment);
 router.post('/:id/attend', authorizeAppointment('attend'), markAsAttended);
+// Reagendar: quienes pueden cancelar una cita (administración, personal médico y ventas).
+router.post('/:id/reschedule', authorize(ROLES.ADMIN, ROLES.MEDICAL_STAFF, ROLES.SALES), rescheduleAppointment);
 router.post('/:id/attendees', authorizeAppointment('attendees'), addAttendee);
 router.delete('/:id/attendees/:userId', authorizeAppointment('attendees'), removeAttendee);
 router.post('/:id/upload-receipt', authorizeAppointment('receipt'), uploadLimiter, receiptUpload.array('receipts', 3), processUpload, uploadReceipt);

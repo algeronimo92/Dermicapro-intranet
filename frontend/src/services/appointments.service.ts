@@ -21,6 +21,32 @@ export interface CreateAppointmentDto {
 
 export interface UpdateAppointmentDto extends Partial<CreateAppointmentDto> {
   status?: AppointmentStatus;
+  /** Por qué se cambia la fecha o el estado; queda en el historial de la cita. */
+  changeReason?: string;
+  /** Estado de la cita tal como se veía en pantalla: si ya es otro, el servidor no guarda nada (409). */
+  expectedStatus?: string;
+  /** Fecha de la cita (ISO) tal como se veía en pantalla: si ya es otra, el servidor no guarda nada (409). */
+  expectedScheduledDate?: string;
+}
+
+export interface RescheduleAppointmentDto {
+  /** Nueva fecha y hora en ISO (UTC); debe ser futura. */
+  scheduledDate: string;
+  reason?: string;
+  /** Estado de la cita tal como se veía en pantalla: si ya es otro, el servidor no guarda nada (409). */
+  expectedStatus?: string;
+  /** Fecha de la cita (ISO) tal como se veía en pantalla: si ya es otra, el servidor no guarda nada (409). */
+  expectedScheduledDate?: string;
+}
+
+export interface RescheduleAppointmentResult {
+  appointment: { id: string; scheduledDate: string; status: string };
+  /** `true`: se creó una cita nueva (la anterior quedó como «no asistió»). */
+  created: boolean;
+  /** Sesiones que pasaron a la nueva fecha. */
+  carriedSessions: number;
+  /** Sesiones de la cita que no pasaron: ya tenían otra cita o su tratamiento fue concluido. */
+  skippedSessions: number;
 }
 
 export interface AttendAppointmentDto {
@@ -63,6 +89,15 @@ export const appointmentsService = {
 
   async updateAppointment(id: string, data: UpdateAppointmentDto): Promise<Appointment> {
     const response = await api.put<Appointment>(`/appointments/${id}`, data);
+    return response.data;
+  },
+
+  /**
+   * Da una nueva fecha: mueve la cita si está reservada o, si el paciente no
+   * asistió, crea una cita nueva sólo para las sesiones que siguen sin fecha.
+   */
+  async reschedule(id: string, data: RescheduleAppointmentDto): Promise<RescheduleAppointmentResult> {
+    const response = await api.post<RescheduleAppointmentResult>(`/appointments/${id}/reschedule`, data);
     return response.data;
   },
 

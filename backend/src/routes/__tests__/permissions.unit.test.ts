@@ -178,6 +178,18 @@ it.each(['sales', 'assistant', 'accountant', 'inventory'])('%s no puede registra
   expect(res.status).toBe(403);
   expect(await res.json()).not.toHaveProperty('executed');
 });
+it.each(['admin', 'medical_staff', 'sales'])('%s puede reagendar una cita (los mismos que la cancelan)', async role => {
+  asRole(role);
+  const res = await call('POST', '/appointments/appointment/reschedule');
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ executed: true });
+});
+it.each(['assistant', 'accountant', 'inventory'])('%s no puede reagendar una cita', async role => {
+  asRole(role);
+  const res = await call('POST', '/appointments/appointment/reschedule');
+  expect(res.status).toBe(403);
+  expect(await res.json()).not.toHaveProperty('executed');
+});
 it.each(['accountant', 'inventory'])('%s no puede concluir tratamientos', async role => {
   asRole(role);
   expect((await call('POST', '/service-instances/package/conclude/preview')).status).toBe(403);

@@ -1,7 +1,8 @@
 import { PaymentOrderStatus, Prisma } from '@prisma/client';
 import prisma from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
-import { lockAppointment } from './appointmentSessions.service';
+import { recordStatusChange } from './appointmentChanges.service';
+import { lockAppointment, TREATMENT_CONCLUDED_REASON } from './appointmentSessions.service';
 import { BINDING_COMMISSIONS, lockPackageCommissions } from './commission.service';
 import { adjustPatientBalance } from './patientBalance.service';
 import {
@@ -49,7 +50,7 @@ export const CONCLUDE_REASONS = {
 
 export type ConcludeReason = keyof typeof CONCLUDE_REASONS;
 
-const SESSION_DELETE_REASON = 'Tratamiento concluido';
+const SESSION_DELETE_REASON = TREATMENT_CONCLUDED_REASON;
 const NOTE_MAX_LENGTH = 500;
 
 const ALREADY_CONCLUDED = 'Este tratamiento ya fue concluido. Si fue un error, administración puede deshacerlo.';
@@ -378,6 +379,34 @@ export async function appointmentsLeftEmpty(db: Db, removed: readonly PackageSes
   return result;
 }
 
+/**
+ * Cancela las citas reservadas que se quedaron sin tratamientos y lo deja en el
+ * historial de cada una (quién, cuándo y por qué). Devuelve cuántas canceló.
+ */
+export async function cancelEmptiedAppointments(
+  tx: Db,
+  leftEmpty: ReadonlySet<string>,
+  reason: string,
+  userId: string,
+): Promise<number> {
+  if (leftEmpty.size === 0) return 0;
+  // Se relee cuáles siguen reservadas: sólo esas se cancelan y sólo de esas se escribe.
+  const reserved = await tx.appointment.findMany({
+    where: { id: { in: [...leftEmpty] }, status: 'reserved' },
+    select: { id: true },
+  });
+  const ids = reserved.map((appointment) => appointment.id);
+  if (ids.length === 0) return 0;
+  await tx.appointment.updateMany({
+    where: { id: { in: ids }, status: 'reserved' },
+    data: { status: 'cancelled' },
+  });
+  for (const appointmentId of ids) {
+    await recordStatusChange(tx, { appointmentId, fromStatus: 'reserved', toStatus: 'cancelled', reason, userId });
+  }
+  return ids.length;
+}
+
 export interface ConclusionSummary {
   serviceInstanceId: string;
   patientId: string;
@@ -680,13 +709,8 @@ async function concludeInTransaction(
       data: { deletedAt: now, deletedById: userId, deleteReason: SESSION_DELETE_REASON },
     });
   }
-  if (leftEmpty.size > 0) {
-    // Su reserva, si la tenía, ya es saldo a favor del paciente y se conserva.
-    await tx.appointment.updateMany({
-      where: { id: { in: [...leftEmpty] }, status: 'reserved' },
-      data: { status: 'cancelled' },
-    });
-  }
+  // Su reserva, si la tenía, ya es saldo a favor del paciente y se conserva.
+  await cancelEmptiedAppointments(tx, leftEmpty, SESSION_DELETE_REASON, userId);
 
   // 3. La orden de pago, con el recálculo único.
   let orderAfter: { total: Decimal; status: string } | null = null;

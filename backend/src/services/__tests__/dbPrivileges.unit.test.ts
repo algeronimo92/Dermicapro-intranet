@@ -88,6 +88,13 @@ describe('tope de privilegios por tabla', () => {
     expect(allowedPrivileges('patients')).toEqual(['SELECT', 'INSERT', 'UPDATE', 'DELETE']);
   });
 
+  it('el historial de cambios de citas sólo admite leer y crear, y aparece en Citas', () => {
+    expect(allowedPrivileges('appointment_changes')).toEqual(['SELECT', 'INSERT']);
+    expect(DB_TABLES.find(t => t.name === 'appointment_changes')?.module).toBe('Citas');
+    expect(() => normalizeGrants({ appointment_changes: ['SELECT', 'UPDATE'] })).toThrow('no admite UPDATE');
+    expect(() => normalizeGrants({ appointment_changes: ['SELECT', 'DELETE'] })).toThrow('no admite DELETE');
+  });
+
   it('las dos tablas aparecen en la pantalla, en Pagos', () => {
     const pagos = DB_TABLES.filter(t => t.module === 'Pagos').map(t => t.name);
     expect(pagos).toEqual(expect.arrayContaining(['service_instance_adjustments', 'balance_withdrawals']));
