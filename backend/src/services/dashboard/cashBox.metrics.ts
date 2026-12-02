@@ -2,6 +2,7 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import { CashBoxDay } from '../../types/dashboard.types';
 import { clinicDayStartUtc, clinicTodayKey, shiftDateKey } from '../../utils/dateUtils';
 import { COLLECTED_PAYMENTS } from '../collectedPayments';
+import { CORRECTION_REASON_PREFIX } from '../payments.service';
 
 type Decimal = Prisma.Decimal;
 
@@ -23,6 +24,9 @@ const METHOD_ORDER = ['cash', 'yape', 'plin', 'transfer', 'card'];
  * Como el retiro ya no pasa por administración (lo registra también el
  * personal médico), el control es posterior: aquí se listan todos los de hoy
  * con su autor.
+ *
+ * Los pagos anulados hoy también se listan, con quién y por qué: una
+ * anulación de un pago de otro día cambia una caja que ya se había cerrado.
  */
 export class CashBoxMetricsService {
   constructor(private prisma: PrismaClient) {}
@@ -31,7 +35,7 @@ export class CashBoxMetricsService {
     const todayKey = clinicTodayKey();
     const range = { gte: clinicDayStartUtc(todayKey), lt: clinicDayStartUtc(shiftDateKey(todayKey, 1)) };
 
-    const [collectedByMethod, withdrawals] = await Promise.all([
+    const [collectedByMethod, withdrawals, voidedPayments] = await Promise.all([
       this.prisma.payment.groupBy({
         by: ['paymentMethod'],
         where: { ...COLLECTED_PAYMENTS, paymentDate: range },
@@ -46,6 +50,17 @@ export class CashBoxMetricsService {
           id: true, amount: true, method: true, note: true, createdAt: true, voidedAt: true,
           patient: { select: { id: true, firstName: true, lastName: true } },
           createdBy: { select: { firstName: true, lastName: true } },
+        },
+      }),
+      // Pagos anulados hoy, sean de hoy o de un día anterior. Los hechos con
+      // saldo a favor no movieron dinero de la caja: no van.
+      this.prisma.payment.findMany({
+        where: { voidedAt: range, paymentMethod: { not: 'account_credit' } },
+        orderBy: { voidedAt: 'desc' },
+        select: {
+          id: true, amountPaid: true, paymentMethod: true, paymentDate: true, voidedAt: true, voidReason: true,
+          patient: { select: { id: true, firstName: true, lastName: true } },
+          voidedBy: { select: { firstName: true, lastName: true } },
         },
       }),
     ]);
@@ -85,6 +100,20 @@ export class CashBoxMetricsService {
         patientId: w.patient.id,
         patientName: `${w.patient.firstName} ${w.patient.lastName}`,
         createdByName: `${w.createdBy.firstName} ${w.createdBy.lastName}`,
+      })),
+      // Sólo informa: un pago anulado ya no está en «cobrado» (COLLECTED_PAYMENTS).
+      voidedPayments: voidedPayments.map((p) => ({
+        id: p.id,
+        voidedAt: p.voidedAt!,
+        paymentDate: p.paymentDate,
+        amount: round2(toNumber(p.amountPaid)),
+        method: p.paymentMethod,
+        reason: p.voidReason,
+        isCorrection: p.voidReason?.startsWith(CORRECTION_REASON_PREFIX) ?? false,
+        patientId: p.patient.id,
+        patientName: `${p.patient.firstName} ${p.patient.lastName}`,
+        voidedByName: p.voidedBy ? `${p.voidedBy.firstName} ${p.voidedBy.lastName}` : null,
+        fromEarlierDay: p.paymentDate < range.gte,
       })),
     };
   }

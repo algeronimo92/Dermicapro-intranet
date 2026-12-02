@@ -4,7 +4,10 @@ import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import { parseStartOfDay } from '../utils/dateUtils';
 import {
+  correctPayment as correctPaymentInTransaction,
+  createPaymentInTx,
   lockOrderForPayment,
+  parseVoidReason,
   settleNewPayment,
   validateNewPayment,
   voidPayment as voidPaymentInTransaction,
@@ -166,20 +169,11 @@ export const createPayment = async (req: Request, res: Response): Promise<void> 
         if (!patient) throw new AppError('Paciente no encontrado', 404);
       }
 
-      const created = await tx.payment.create({
-        data: {
-          patientId: payment.patientId,
-          paymentOrderId: payment.paymentOrderId,
-          appointmentId: payment.appointmentId,
-          amountPaid: payment.amount,
-          paymentMethod: payment.paymentMethod,
-          paymentType: payment.paymentType,
-          paymentDate: paymentDate ? parseStartOfDay(paymentDate) : new Date(),
-          receiptUrl,
-          notes,
-          createdById: req.user!.id,
-        },
-        select: { id: true },
+      const created = await createPaymentInTx(tx, payment, {
+        paymentDate: paymentDate ? parseStartOfDay(paymentDate) : new Date(),
+        receiptUrl,
+        notes,
+        createdById: req.user!.id,
       });
 
       // Descuenta el saldo si se pagó con saldo a favor (409 si no alcanza) y
@@ -292,12 +286,12 @@ export const updatePayment = async (req: Request, res: Response): Promise<void> 
 export const voidPayment = async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
-    const { reason } = req.body;
+    const reason = parseVoidReason(req.body?.reason);
 
     // Todo dentro de la transacción y con la orden y el pago bloqueados: la
     // comprobación de "ya anulado" y el ajuste de saldo no se pueden cruzar con
     // otra anulación ni con una devolución a saldo de la misma orden.
-    await prisma.$transaction((tx) => voidPaymentInTransaction(tx, id, req.user!.id, reason ?? null));
+    await prisma.$transaction((tx) => voidPaymentInTransaction(tx, id, req.user!.id, reason));
 
     res.json({ message: 'Pago anulado correctamente' });
   } catch (error) {
@@ -306,6 +300,41 @@ export const voidPayment = async (req: Request, res: Response): Promise<void> =>
       res.status(error.statusCode).json({ error: error.message });
     } else {
       res.status(500).json({ error: 'Error al anular pago' });
+    }
+  }
+};
+
+/**
+ * Corrige el monto o el método de un pago de una orden: anula el original y
+ * registra el correcto en una sola transacción (ver correctPayment).
+ */
+export const correctPayment = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const { amountPaid, paymentMethod, notes } = req.body ?? {};
+    const reason = parseVoidReason(req.body?.reason, 'Indique por qué se corrige el pago');
+
+    const corrected = await prisma.$transaction((tx) =>
+      correctPaymentInTransaction(tx, id, req.user!.id, { reason, amountPaid, paymentMethod, notes }));
+
+    const payment = await prisma.payment.findUniqueOrThrow({
+      where: { id: corrected.paymentId },
+      include: {
+        patient: true,
+        paymentOrder: true,
+        appointment: true,
+        createdBy: { select: { id: true, firstName: true, lastName: true } },
+      },
+    });
+
+    res.status(201).json({ payment, voidedPaymentId: corrected.voidedPaymentId });
+  } catch (error) {
+    logUnexpectedError(req, error);
+    if (error instanceof AppError) {
+      res.status(error.statusCode).json({ error: error.message });
+    } else {
+      console.error('Error correcting payment:', error);
+      res.status(500).json({ error: 'Error al corregir pago' });
     }
   }
 };

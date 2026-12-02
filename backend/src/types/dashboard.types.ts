@@ -69,7 +69,8 @@ export interface ActivityMetrics {
 }
 
 /**
- * La caja de hoy: cobrado, retiros de saldo y neto, y cada retiro con su autor.
+ * La caja de hoy: cobrado, retiros de saldo y neto, cada retiro con su autor y
+ * los pagos anulados hoy.
  * Por método, cobrado y retirado van por separado (no se restan).
  */
 export interface CashBoxDay {
@@ -88,6 +89,26 @@ export interface CashBoxDay {
     patientId: string;
     patientName: string;
     createdByName: string;
+  }>;
+  /**
+   * Pagos anulados hoy (no los hechos con saldo a favor). Sólo informa: no
+   * cambia cobrado, retiros ni neto. fromEarlierDay = el pago era de un día
+   * anterior: lo cobrado de aquel día cambió. isCorrection = se anuló al
+   * corregirlo, así que en su lugar hay otro pago con la misma fecha (lo que
+   * cambió en caja es sólo la diferencia entre ambos).
+   */
+  voidedPayments: Array<{
+    id: string;
+    voidedAt: Date;
+    paymentDate: Date;
+    amount: number;
+    method: string;
+    reason: string | null;
+    isCorrection: boolean;
+    patientId: string;
+    patientName: string;
+    voidedByName: string | null;
+    fromEarlierDay: boolean;
   }>;
 }
 
