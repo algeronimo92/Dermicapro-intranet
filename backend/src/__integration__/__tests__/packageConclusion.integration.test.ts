@@ -227,14 +227,14 @@ beforeAll(async () => {
   });
   await prisma.service.createMany({
     data: [
-      { id: peelId, name: `Peel de prueba ${peelId}`, commissionType: 'percentage', commissionRate: 0.05 },
-      { id: laserId, name: `Láser de prueba ${laserId}`, commissionType: 'percentage', commissionRate: 0.05 },
+      { id: peelId, name: `Peel de prueba ${peelId}`, unitPrice: 180 },
+      { id: laserId, name: `Láser de prueba ${laserId}`, unitPrice: 300 },
     ],
   });
   await prisma.servicePackage.createMany({
     data: [
-      { id: x3Id, serviceId: peelId, sessions: 3, price: 400, unitPrice: 180, label: 'x3' },
-      { id: laserX1Id, serviceId: laserId, sessions: 1, price: 300, unitPrice: 300, label: 'x1' },
+      { id: x3Id, serviceId: peelId, sessions: 3, price: 400, unitPrice: 180, label: 'x3', commissionType: 'percentage', commissionRate: 0.05 },
+      { id: laserX1Id, serviceId: laserId, sessions: 1, price: 300, unitPrice: 300, label: 'x1', commissionType: 'percentage', commissionRate: 0.05 },
     ],
   });
 }, 30_000);

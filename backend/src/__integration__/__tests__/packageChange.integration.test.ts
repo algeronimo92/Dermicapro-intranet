@@ -196,19 +196,21 @@ beforeAll(async () => {
   await prisma.user.create({
     data: { id: userId, email: `${userId}@integracion.test`, passwordHash: 'x', firstName: 'Recepción', lastName: 'Prueba' },
   });
+  // La sesión suelta del Peel cuesta hoy S/ 200 (los paquetes llevan la copia);
+  // los ya vendidos de estas pruebas guardan la foto de cuando costaba S/ 180.
   await prisma.service.createMany({
     data: [
-      { id: peelId, name: `Peel de prueba ${peelId}`, commissionType: 'percentage', commissionRate: 0.05 },
-      { id: laserId, name: `Láser de prueba ${laserId}`, commissionType: 'percentage', commissionRate: 0.05 },
+      { id: peelId, name: `Peel de prueba ${peelId}`, unitPrice: 200 },
+      { id: laserId, name: `Láser de prueba ${laserId}`, unitPrice: 300 },
     ],
   });
   await prisma.servicePackage.createMany({
     data: [
-      { id: x1Id, serviceId: peelId, sessions: 1, price: 180, unitPrice: 180, label: 'x1' },
-      { id: x3Id, serviceId: peelId, sessions: 3, price: 400, unitPrice: 180, label: 'x3' },
-      { id: x6Id, serviceId: peelId, sessions: 6, price: 900, unitPrice: 200, label: 'x6' },
-      { id: retiredId, serviceId: peelId, sessions: 2, price: 300, unitPrice: 180, label: 'x2', isActive: false },
-      { id: laserX1Id, serviceId: laserId, sessions: 1, price: 300, unitPrice: 300, label: 'x1' },
+      { id: x1Id, serviceId: peelId, sessions: 1, price: 180, unitPrice: 200, label: 'x1', commissionType: 'percentage', commissionRate: 0.05 },
+      { id: x3Id, serviceId: peelId, sessions: 3, price: 400, unitPrice: 200, label: 'x3', commissionType: 'percentage', commissionRate: 0.05 },
+      { id: x6Id, serviceId: peelId, sessions: 6, price: 900, unitPrice: 200, label: 'x6', commissionType: 'percentage', commissionRate: 0.05 },
+      { id: retiredId, serviceId: peelId, sessions: 2, price: 300, unitPrice: 200, label: 'x2', isActive: false, commissionType: 'percentage', commissionRate: 0.05 },
+      { id: laserX1Id, serviceId: laserId, sessions: 1, price: 300, unitPrice: 300, label: 'x1', commissionType: 'percentage', commissionRate: 0.05 },
     ],
   });
 }, 30_000);
@@ -245,7 +247,7 @@ describe('pasar a un paquete más chico (x3 -> x1)', () => {
     const result = await change(sold, x1Id);
     expect(result).toMatchObject({ kind: 'package_change', balanceDelta: 0, finalPriceBefore: 400, finalPriceAfter: 180, replayed: false });
     expect(await snapshot(db, sold)).toEqual({
-      servicePackageId: x1Id, totalSessions: 1, prices: [180, 0, 180], unit: [180, 'sale'],
+      servicePackageId: x1Id, totalSessions: 1, prices: [180, 0, 180], unit: [200, 'sale'],
       order: null, balance: 0,
       sessions: [1, null, null],
       appointments: ['reserved', 'cancelled', 'cancelled'],

@@ -29,6 +29,18 @@ import { PackageEventNote } from '../components/PackageEventNote';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useToast } from '../contexts/ToastContext';
 import { apiErrorMessage } from '../utils/apiError';
+import { Info, Store } from 'lucide-react';
+import commissionsService, { Commission } from '../services/commissions.service';
+import { ManualCommissionModal } from '../components/commissions/ManualCommissionModal';
+import { doneTreatments, summarizeVisit, visitSentence } from '../utils/appointmentInterest';
+import {
+  commissionStatusLabel,
+  liveManualByTreatment,
+  takenStatusByTreatment,
+  waitingLabel,
+} from '../utils/commissionRules';
+import { formatSoles } from '../utils/money';
+import '../styles/manual-commission.css';
 
 const getReceiptUrl = (path: string | null | undefined): string | null => {
   if (!path) return null;
@@ -54,6 +66,11 @@ export const AppointmentDetailPage: React.FC = () => {
   const [packageNotice, setPackageNotice] = useState<string | null>(null);
   // Sube tras un cambio de paquete: el resumen financiero del paciente vuelve a pedirse.
   const [financialsVersion, setFinancialsVersion] = useState(0);
+  // Comisiones de cabina (manuales) de esta cita y el tratamiento para el que se está registrando una.
+  const [manualCommissions, setManualCommissions] = useState<Commission[]>([]);
+  const [commissionTargetId, setCommissionTargetId] = useState<string | null>(null);
+  // Sube al registrar una: la lista se vuelve a pedir.
+  const [manualCommissionsVersion, setManualCommissionsVersion] = useState(0);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState(false);
   const [showPhotoUploadModal, setShowPhotoUploadModal] = useState(false);
@@ -115,6 +132,23 @@ export const AppointmentDetailPage: React.FC = () => {
       }
     }
   }, [appointment?.status]);
+
+  // Comisiones de cabina de la cita: sólo se registran con la cita atendida.
+  // Quien no es administración recibe sólo las suyas; si otra persona ya
+  // registró la del tratamiento, el servidor lo dice al guardar.
+  const appointmentId = appointment?.id;
+  const mayRegisterCommission = !!appointment
+    && hasPermission(appointment.status, 'canRegisterCommission', user?.role);
+  useEffect(() => {
+    // Sin permiso no se piden; lo que hubiera cargado no se muestra (se pinta sólo con el permiso).
+    if (!appointmentId || !mayRegisterCommission) return;
+    let active = true;
+    commissionsService.getAllCommissions({ appointmentId, origin: 'manual', limit: 50 })
+      .then((response) => { if (active) setManualCommissions(response.data ?? []); })
+      // Sin la lista se sigue ofreciendo «Registrar comisión»; el servidor rechaza una repetida.
+      .catch(() => { if (active) setManualCommissions([]); });
+    return () => { active = false; };
+  }, [appointmentId, mayRegisterCommission, manualCommissionsVersion]);
 
   // Fetch patient data with all orders when appointment loads
   useEffect(() => {
@@ -371,6 +405,12 @@ export const AppointmentDetailPage: React.FC = () => {
   const canChangePackage = hasPermission(appointment.status, 'canChangePackage', userRole);
   const roleName = typeof userRole === 'string' ? userRole : userRole?.name;
   const seesCommissions = roleName === Role.admin || roleName === Role.sales;
+  // «Registrar comisión» de una venta en cabina: sólo con la cita atendida.
+  const canRegisterCommission = hasPermission(appointment.status, 'canRegisterCommission', userRole);
+  const treatmentsDone = doneTreatments(appointment.appointmentServices);
+  const visit = summarizeVisit(appointment.interests, treatmentsDone);
+  const visitText = visitSentence(visit);
+  const manualByTreatment = liveManualByTreatment(manualCommissions);
 
   // Calcular datos de pago - Sistema dual de pagos
   // INCLUYE TODAS LAS ÓRDENES DEL PACIENTE, NO SOLO LAS DE ESTA CITA
@@ -825,6 +865,24 @@ export const AppointmentDetailPage: React.FC = () => {
               </div>
             )}
 
+            {visitText && (
+              <p
+                className={`apt-interest${visitText.change ? ' apt-interest--changed' : ''}`}
+                data-testid="appointment-interest"
+              >
+                {visitText.change && <Info size={16} aria-hidden="true" />}
+                <span>
+                  {visitText.cameFor}
+                  {visitText.change && <span className="apt-interest__change">{visitText.change[0].toUpperCase() + visitText.change.slice(1)}.</span>}
+                  {visitText.change && (
+                    <span className="apt-interest__seller">
+                      Separó la cita: {[...new Set(visit.interests.map(i => `${i.seller.firstName} ${i.seller.lastName}`))].join(', ')}
+                    </span>
+                  )}
+                </span>
+              </p>
+            )}
+
             <p className="services-subtitle">
               {appointment.appointmentServices.length} sesión{appointment.appointmentServices.length > 1 ? 'es' : ''} incluida{appointment.appointmentServices.length > 1 ? 's' : ''}
             </p>
@@ -835,20 +893,59 @@ export const AppointmentDetailPage: React.FC = () => {
               services={uniqueServices}
               onRemoveSession={() => {}}
               readOnly={true}
-              renderGroupAction={canChangePackage ? (group) => group.orderId && (
-                <button
-                  type="button"
-                  data-testid="change-package-button"
-                  style={{
-                    padding: '4px 12px', borderRadius: 'var(--radius-md)', background: 'transparent', cursor: 'pointer',
-                    border: '1.5px solid var(--color-border-primary)', color: 'var(--color-text-secondary)',
-                    fontFamily: 'inherit', fontSize: 12, fontWeight: 600,
-                  }}
-                  onClick={() => setChangingPackageId(group.orderId!)}
-                >
-                  Cambiar paquete
-                </button>
-              ) : undefined}
+              renderGroupNote={(group) => {
+                const treatment = treatmentsDone.find(t => t.serviceInstanceId === group.orderId);
+                if (treatment?.saleOrigin !== 'upsell') return null;
+                return (
+                  <>
+                    <span className="sale-origin-badge" data-testid="upsell-badge">
+                      <Store size={12} aria-hidden="true" />
+                      Venta en cabina
+                    </span>
+                    <span>No genera comisión automática; se registra a mano.</span>
+                  </>
+                );
+              }}
+              renderGroupAction={(canChangePackage || canRegisterCommission) ? (group) => {
+                if (!group.orderId) return null;
+                const orderId = group.orderId;
+                const manual = manualByTreatment.get(orderId);
+                const waiting = manual ? waitingLabel(manual) : null;
+                return (
+                  <div className="pkg-commission">
+                    {canChangePackage && (
+                      <button
+                        type="button"
+                        data-testid="change-package-button"
+                        style={{
+                          padding: '4px 12px', borderRadius: 'var(--radius-md)', background: 'transparent', cursor: 'pointer',
+                          border: '1.5px solid var(--color-border-primary)', color: 'var(--color-text-secondary)',
+                          fontFamily: 'inherit', fontSize: 12, fontWeight: 600,
+                        }}
+                        onClick={() => setChangingPackageId(orderId)}
+                      >
+                        Cambiar paquete
+                      </button>
+                    )}
+                    {canRegisterCommission && (manual ? (
+                      <span className="pkg-commission__state" data-testid="manual-commission-state">
+                        Comisión de cabina: <strong>{commissionStatusLabel(manual.status)}</strong>
+                        {waiting ? ` (${waiting.toLowerCase()})` : ''} · {formatSoles(manual.commissionAmount)}
+                        {manual.salesPerson ? ` · para ${manual.salesPerson.firstName} ${manual.salesPerson.lastName}` : ''}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="pkg-action-btn"
+                        data-testid="register-commission-button"
+                        onClick={() => setCommissionTargetId(orderId)}
+                      >
+                        Registrar comisión
+                      </button>
+                    ))}
+                  </div>
+                );
+              } : undefined}
             />
 
             {/* Lo que le pasó a estos tratamientos después de venderlos (cambio de paquete, conclusión). */}
@@ -1703,6 +1800,20 @@ export const AppointmentDetailPage: React.FC = () => {
           // El precio, lo pagado y el saldo a favor cambiaron: se vuelve a pedir todo.
           setFinancialsVersion(version => version + 1);
           await Promise.all([loadAppointment(appointment.id, true), loadPatientData(appointment.patientId)]);
+        }}
+      />
+    )}
+
+    {commissionTargetId && (
+      <ManualCommissionModal
+        appointment={appointment}
+        initialServiceInstanceId={commissionTargetId}
+        taken={takenStatusByTreatment(manualCommissions)}
+        onClose={() => setCommissionTargetId(null)}
+        onCreated={() => {
+          setCommissionTargetId(null);
+          toast.success('Comisión registrada. Queda pendiente hasta que administración la apruebe.');
+          setManualCommissionsVersion(version => version + 1);
         }}
       />
     )}

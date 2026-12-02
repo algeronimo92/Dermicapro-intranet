@@ -13,10 +13,7 @@ interface ServiceFormModalProps {
 const EMPTY_FORM = {
   name: '',
   description: '',
-  commissionType: 'percentage' as 'percentage' | 'fixed',
-  commissionRate: '',
-  commissionFixedAmount: '',
-  commissionNotes: '',
+  unitPrice: '',
   isActive: true,
 };
 
@@ -49,14 +46,9 @@ export const ServiceFormModal: React.FC<ServiceFormModalProps> = ({
       setForm({
         name: service.name,
         description: service.description || '',
-        commissionType: (service.commissionType || 'percentage') as 'percentage' | 'fixed',
-        commissionRate: service.commissionRate
-          ? (parseFloat(service.commissionRate.toString()) * 100).toString()
+        unitPrice: service.unitPrice !== null && service.unitPrice !== undefined
+          ? service.unitPrice.toString()
           : '',
-        commissionFixedAmount: service.commissionFixedAmount
-          ? service.commissionFixedAmount.toString()
-          : '',
-        commissionNotes: service.commissionNotes || '',
         isActive: service.isActive,
       });
     } catch {
@@ -68,6 +60,11 @@ export const ServiceFormModal: React.FC<ServiceFormModalProps> = ({
 
   const validate = (): boolean => {
     if (!form.name.trim()) { setError('El nombre es requerido'); return false; }
+    const unitPrice = parseFloat(form.unitPrice);
+    if (form.unitPrice.trim() === '' || isNaN(unitPrice) || unitPrice < 0) {
+      setError('Indique el precio por sesión sin descuento');
+      return false;
+    }
     return true;
   };
 
@@ -81,16 +78,7 @@ export const ServiceFormModal: React.FC<ServiceFormModalProps> = ({
       const data = {
         name: form.name.trim(),
         description: form.description.trim() || undefined,
-        commissionType: form.commissionType,
-        commissionRate:
-          form.commissionType === 'percentage' && form.commissionRate
-            ? parseFloat(form.commissionRate) / 100
-            : undefined,
-        commissionFixedAmount:
-          form.commissionType === 'fixed' && form.commissionFixedAmount
-            ? parseFloat(form.commissionFixedAmount)
-            : undefined,
-        commissionNotes: form.commissionNotes.trim() || undefined,
+        unitPrice: parseFloat(form.unitPrice),
         isActive: form.isActive,
       };
 
@@ -108,7 +96,7 @@ export const ServiceFormModal: React.FC<ServiceFormModalProps> = ({
   };
 
   const set = (field: keyof typeof EMPTY_FORM) =>
-    (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+    (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const value = e.target.type === 'checkbox'
         ? (e.target as HTMLInputElement).checked
         : e.target.value;
@@ -161,101 +149,31 @@ export const ServiceFormModal: React.FC<ServiceFormModalProps> = ({
               />
             </div>
 
-            {/* Sección comisiones */}
-            <div style={{
-              padding: 'var(--spacing-md)',
-              background: 'var(--color-bg-secondary)',
-              borderRadius: 'var(--radius-xl)',
-              border: '1px solid var(--color-border-secondary)',
-            }}>
-              <div style={{ fontSize: 'var(--font-size-sm)', fontWeight: 'var(--font-weight-semibold)', color: 'var(--color-text-primary)', marginBottom: 'var(--spacing-xs)' }}>
-                Comisión por defecto
-              </div>
-              <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', marginBottom: 'var(--spacing-md)' }}>
-                Se aplica a todos los paquetes de este servicio, salvo que un paquete defina su propia comisión.
+            {/* Precio de una sesión suelta: es del servicio, no de cada paquete */}
+            <div>
+              <label className="field-label" htmlFor="service-unit-price">Precio por sesión sin descuento (S/) *</label>
+              <input
+                id="service-unit-price"
+                type="number"
+                step="0.01"
+                min="0"
+                value={form.unitPrice}
+                onChange={set('unitPrice')}
+                placeholder="0.00"
+                className="filter-select-modern"
+                style={{ width: '100%' }}
+              />
+              <p style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', marginTop: 4, marginBottom: 0 }}>
+                Lo que cuesta una sesión comprada sola. Ningún paquete de este servicio puede costar más que
+                sus sesiones a este precio, y si un paciente deja el tratamiento a medias, las sesiones que
+                se hizo se cobran a este precio.
+                {isEdit && ' Cambiarlo no afecta a los paquetes ya vendidos.'}
               </p>
-
-              {/* Tipo de comisión */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-md)' }}>
-                {(['percentage', 'fixed'] as const).map((type) => (
-                  <label
-                    key={type}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)',
-                      padding: 'var(--spacing-sm) var(--spacing-md)',
-                      border: `2px solid ${form.commissionType === type ? 'var(--color-primary)' : 'var(--color-border-secondary)'}`,
-                      borderRadius: 'var(--radius-lg)',
-                      background: form.commissionType === type ? 'var(--color-primary-alpha-10)' : 'var(--color-bg-primary)',
-                      cursor: 'pointer',
-                      transition: 'all var(--transition-base)',
-                    }}
-                  >
-                    <input
-                      type="radio"
-                      name="commissionType"
-                      value={type}
-                      checked={form.commissionType === type}
-                      onChange={set('commissionType')}
-                      style={{ accentColor: 'var(--color-primary)' }}
-                    />
-                    <span style={{ fontSize: 'var(--font-size-sm)', fontWeight: form.commissionType === type ? 'var(--font-weight-semibold)' : 'normal', color: form.commissionType === type ? 'var(--color-primary)' : 'var(--color-text-secondary)' }}>
-                      {type === 'percentage' ? 'Porcentaje (%)' : 'Monto Fijo (S/)'}
-                    </span>
-                  </label>
-                ))}
-              </div>
-
-              {/* Valor de comisión */}
-              {form.commissionType === 'percentage' && (
-                <div>
-                  <label className="field-label">Porcentaje de Comisión (%)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="100"
-                    value={form.commissionRate}
-                    onChange={set('commissionRate')}
-                    placeholder="10.00"
-                    className="filter-select-modern"
-                    style={{ width: '100%' }}
-                  />
-                  <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', marginTop: 4, display: 'block' }}>
-                    Ej: 10 = 10%. Dejar vacío si no aplica comisión.
-                  </span>
-                </div>
-              )}
-              {form.commissionType === 'fixed' && (
-                <div>
-                  <label className="field-label">Monto Fijo de Comisión (S/)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={form.commissionFixedAmount}
-                    onChange={set('commissionFixedAmount')}
-                    placeholder="50.00"
-                    className="filter-select-modern"
-                    style={{ width: '100%' }}
-                  />
-                  <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', marginTop: 4, display: 'block' }}>
-                    Ej: 50 = S/ 50.00. Dejar vacío si no aplica comisión.
-                  </span>
-                </div>
-              )}
-
-              {/* Notas de comisión */}
-              <div style={{ marginTop: 'var(--spacing-md)' }}>
-                <label className="field-label">Notas de Comisión</label>
-                <textarea
-                  value={form.commissionNotes}
-                  onChange={set('commissionNotes')}
-                  placeholder="Notas sobre el cálculo (opcional)"
-                  rows={2}
-                  className="notes-textarea"
-                />
-              </div>
             </div>
+
+            <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', margin: 0 }}>
+              El precio de venta y la comisión se definen en cada paquete del servicio.
+            </p>
 
             {/* Activo */}
             <label className="checkbox-modern" style={{ alignSelf: 'start' }}>
