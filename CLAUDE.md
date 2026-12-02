@@ -588,9 +588,9 @@ single instance, a consolidated order, creation from a list of
   `comingSoon` = `nextAppointment` today or tomorrow in clinic days (`isComingSoon`: before the start of the day after
   tomorrow). `summary.attention` counts patients for each of the five (and the amount of `attendedUnpaid`). An unknown
   value is 400.
-- Excel: sheet «Pacientes» (with the counters and «Atendido sin pagar»), «Detalle» (one row per debt) and
+- Excel: sheet «Pacientes» (with the counters and «Sesiones hechas sin pagar»), «Detalle» (one row per debt) and
   «Tratamientos» (one row per owed treatment with package, price, sessions, counters, seller, concluded). Same words as
-  the screen (Asistió, No asistió, Canceladas, Sin marcar, Agendada, En atención, Reagendó; `ATTENTION_LABELS`,
+  the screen (Asistió, No asistió, Canceladas, Falta registrar si asistió, Agendada, En atención, Cambios de fecha; `ATTENTION_LABELS`,
   `lastAppointmentLabel` in `controllers/debts.controller.ts`).
 - Actions on the screen (`DebtsPage`, only where `needsAction` says so; the debt never changes): on an `unmarked`
   appointment «No asistió» (`PUT { status: 'no_show' }`, `AppointmentNoShowModal`), «Reagendar»

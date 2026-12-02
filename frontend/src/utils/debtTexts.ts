@@ -70,7 +70,7 @@ export function sessionStatus(session: DebtSession, now: Date = new Date()): { t
       return { text: `Cancelada${when}${who}`, tone: 'cancelled' };
     }
     default:
-      if (session.needsAction === 'unmarked') return { text: 'Sin marcar', tone: 'unmarked' };
+      if (session.needsAction === 'unmarked') return { text: 'Falta registrar si asistió', tone: 'unmarked' };
       return { text: session.status === 'in_progress' ? 'En atención' : 'Agendada', tone: 'neutral' };
   }
 }
@@ -84,8 +84,8 @@ export function countersParts(counters: DebtCounters): string[] {
     [counters.attended, 'Asistió'],
     [counters.noShow, 'No asistió'],
     [counters.cancelled, 'Canceladas'],
-    [counters.unmarked, 'Sin marcar'],
-    [counters.rescheduled, 'Reagendó'],
+    [counters.unmarked, 'Falta registrar'],
+    [counters.rescheduled, 'Cambios de fecha'],
   ];
   return parts.filter(([count]) => count > 0).map(([count, label]) => `${label} ${count}`);
 }
@@ -142,7 +142,7 @@ export function appointmentTreatmentLines(debtor: PatientDebt, appointmentId: st
   );
 }
 
-/** ¿El servidor marcó esa cita como pasada sin marcar? */
+/** ¿El servidor señaló esa cita como pasada y sin registrar si el paciente asistió? */
 export const isUnmarkedAppointment = (debtor: PatientDebt, appointmentId: string): boolean =>
   allTreatments(debtor).some((treatment) =>
     treatment.sessions.some((s) => s.appointmentId === appointmentId && s.needsAction === 'unmarked'));
@@ -158,7 +158,7 @@ export function lastAppointmentNote(
     return { text: `Asistió · ${daysText(daysSince(last.scheduledDate, now))}`, tone: 'attended' };
   }
   if (last.status === 'no_show') return { text: `No asistió · ${day}`, tone: 'missed' };
-  if (isUnmarkedAppointment(debtor, last.id)) return { text: `Sin marcar · ${day}`, tone: 'unmarked' };
+  if (isUnmarkedAppointment(debtor, last.id)) return { text: `Falta registrar · ${day}`, tone: 'unmarked' };
   // Reservada o en atención, pero de hoy: todavía no es un pendiente.
   return { text: last.status === 'in_progress' ? `En atención · ${day}` : `Agendada · ${day}`, tone: 'neutral' };
 }
@@ -170,20 +170,20 @@ export interface DebtSignal { kind: DebtSignalKind; label: string }
 /**
  * Las señales del paciente, de la más urgente a la menos. No decide nada: lee
  * los contadores y pendientes que ya calculó el servidor. «No asistió» sólo se
- * dice cuando el servidor marcó una falta sin nueva fecha; si la sesión quedó
+ * dice cuando el servidor señaló un «No asistió» sin nueva fecha; si la sesión quedó
  * libre por una cancelación, la señal es «Sesión sin nueva fecha».
  */
 export function debtSignals(debtor: PatientDebt): DebtSignal[] {
   const signals: DebtSignal[] = [];
   if (debtor.counters.unmarked > 0 || debtor.pendingActions.unmarked > 0) {
-    signals.push({ kind: 'unmarked', label: 'Cita sin marcar' });
+    signals.push({ kind: 'unmarked', label: 'Falta registrar si asistió' });
   }
   if (debtor.pendingActions.missed > 0) {
     signals.push({ kind: 'missed', label: 'No asistió y sin nueva fecha' });
   } else if (debtor.counters.withoutNewDate > 0) {
     signals.push({ kind: 'withoutNewDate', label: 'Sesión sin nueva fecha' });
   }
-  if (debtor.attendedUnpaid > 0) signals.push({ kind: 'attendedUnpaid', label: 'Atendido sin pagar' });
+  if (debtor.attendedUnpaid > 0) signals.push({ kind: 'attendedUnpaid', label: 'Sesiones hechas sin pagar' });
   return signals;
 }
 
@@ -204,7 +204,7 @@ export interface PendingLine {
 }
 
 const PENDING_REASON: Record<DebtSessionAction, string> = {
-  unmarked: 'pasó y no está marcada',
+  unmarked: 'falta registrar si asistió',
   missed: 'no asistió y no tiene nueva fecha',
 };
 
@@ -257,7 +257,7 @@ export type DebtActionKind = 'noShow' | 'reschedule' | 'cancel';
 
 /** La línea verde que queda en la fila después de actuar. */
 export function doneText(kind: DebtActionKind, newDate?: string, now: Date = new Date()): string {
-  if (kind === 'noShow') return 'Listo: marcada como no asistió';
+  if (kind === 'noShow') return 'Listo: se registró que no asistió';
   if (kind === 'cancel') return 'Listo: cita cancelada';
   return newDate ? `Listo: reagendada para el ${shortDayTime(newDate, now)}` : 'Listo: reagendada';
 }
@@ -270,28 +270,28 @@ export function doneToast(
   now: Date = new Date(),
 ): string {
   const day = shortDay(appointmentDate, now);
-  if (kind === 'noShow') return `Cita del ${day} marcada como No asistió`;
+  if (kind === 'noShow') return `Cita del ${day}: se registró que no asistió`;
   if (kind === 'cancel') return `Cita del ${day} cancelada`;
   if (!result) return `Cita del ${day} reagendada`;
   const when = shortDayTime(result.newDate, now);
   if (!result.created) return `Cita del ${day} reagendada para el ${when}`;
-  // De una falta sólo pasan las sesiones que seguían sin fecha: se dice cuántas pasaron y cuántas no.
+  // De un «No asistió» sólo pasan las sesiones que seguían sin fecha: se dice cuántas se incluyeron y cuántas no.
   const carried = result.carriedSessions ?? 0;
   const skipped = result.skippedSessions ?? 0;
   if (skipped === 0) return `Se creó una cita nueva para el ${when}`;
   const withWhat = carried > 0 ? ` con ${plural(carried, 'sesión', 'sesiones')}` : '';
-  const left = skipped === 1 ? '1 sesión no pasó porque ya tenía otra cita' : `${skipped} sesiones no pasaron porque ya tenían otra cita`;
+  const left = skipped === 1 ? '1 sesión no se incluyó porque ya tenía otra cita' : `${skipped} sesiones no se incluyeron porque ya tenían otra cita`;
   return `Se creó una cita nueva para el ${when}${withWhat}. ${left}`;
 }
 
-/** Los avisos «Para resolver hoy», en el orden en que se muestran. */
+/** Los avisos «Por resolver», en el orden en que se muestran. */
 export const ATTENTION_ORDER: DebtAttention[] = ['comingSoon', 'unmarked', 'missed', 'attendedUnpaid', 'noNextAppointment'];
 
 export const ATTENTION_LABELS: Record<DebtAttention, string> = {
   comingSoon: 'Vienen hoy o mañana',
-  unmarked: 'Citas sin marcar',
+  unmarked: 'Falta registrar si asistieron',
   missed: 'No asistieron y no tienen nueva fecha',
-  attendedUnpaid: 'Atendido sin pagar',
+  attendedUnpaid: 'Sesiones hechas sin pagar',
   noNextAppointment: 'Sin próxima cita',
 };
 
@@ -303,13 +303,13 @@ export function attentionChips(summary: DebtSummary): AttentionChip[] {
     value,
     count: summary.attention[value].patients,
     label: value === 'attendedUnpaid' && summary.attention.attendedUnpaid.amount > 0
-      ? `${ATTENTION_LABELS[value]} ${money(summary.attention.attendedUnpaid.amount)}`
+      ? `${ATTENTION_LABELS[value]} · ${money(summary.attention.attendedUnpaid.amount)}`
       : ATTENTION_LABELS[value],
   }));
   return [...chips, { value: '', label: 'Todos', count: summary.patients }];
 }
 
-/** ¿No queda nada por resolver hoy en ningún aviso? */
+/** ¿No queda nada por resolver en ningún aviso? */
 export const nothingToResolve = (summary: DebtSummary) =>
   ATTENTION_ORDER.every((value) => summary.attention[value].patients === 0);
 
@@ -342,7 +342,7 @@ export function emptyState(
     case 'unmarked': {
       const missed = summary.attention.missed.patients;
       return {
-        message: 'No hay citas pasadas sin marcar. Todo al día.',
+        message: 'Todas las citas pasadas ya tienen registrado si asistieron. Todo al día.',
         action: missed > 0
           ? { kind: 'attention', value: 'missed', label: `Ver los que no asistieron y no tienen nueva fecha (${missed})` }
           : null,
@@ -353,26 +353,26 @@ export function emptyState(
     case 'missed':
       return { message: 'Todos los que no asistieron ya tienen nueva fecha.', action: null };
     case 'attendedUnpaid':
-      return { message: 'Nadie tiene sesiones atendidas sin pagar.', action: null };
+      return { message: 'Nadie tiene sesiones hechas sin pagar.', action: null };
     default:
       return { message: 'Todos los que deben tienen una próxima cita.', action: null };
   }
 }
 
-/** «La sesión 2 queda libre…»: qué pasa con los números de sesión de una cita que se marca como falta. */
+/** «A la sesión 2 se le podrá dar nueva fecha.»: qué pasa con las sesiones de una cita en la que se registra que no asistió. */
 export function freedSessionsText(lines: AppointmentTreatmentLine[]): string {
-  if (lines.length > 1) return 'Las sesiones de esta cita quedan libres para darles otra fecha.';
+  if (lines.length > 1) return 'A las sesiones de esta cita se les podrá dar nueva fecha.';
   const number = lines[0]?.sessionNumber;
-  return number ? `La sesión ${number} queda libre para darle otra fecha.` : 'La sesión queda libre para darle otra fecha.';
+  return number ? `A la sesión ${number} se le podrá dar nueva fecha.` : 'A la sesión se le podrá dar nueva fecha.';
 }
 
 /**
- * De qué es la cita nueva al reagendar una falta: «para la sesión 2», «para la
+ * De qué es la cita nueva al reagendar un «No asistió»: «para la sesión 2», «para la
  * misma sesión» o, si la cita tenía varias, sólo para las que siguen sin fecha
  * (las que ya tienen otra cita no se repiten).
  */
 export function sessionsRef(lines: AppointmentTreatmentLine[]): string {
-  if (lines.length > 1) return 'sólo para las sesiones que siguen sin fecha; las que ya tienen otra cita no se repiten';
+  if (lines.length > 1) return 'solo para las sesiones que todavía no tienen nueva fecha';
   const number = lines[0]?.sessionNumber;
   return number ? `para la sesión ${number}` : 'para la misma sesión';
 }
