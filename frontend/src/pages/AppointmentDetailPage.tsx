@@ -12,6 +12,7 @@ import { StateTransitionSelector } from '../components/StateTransitionSelector';
 import { PackageGroupView } from '../components/PackageGroupView';
 import { ChangePackageModal } from '../components/ChangePackageModal';
 import { GoldenOfferModal } from '../components/GoldenOfferModal';
+import { RevertConclusionModal } from '../components/RevertConclusionModal';
 import { canSellGoldenOffer } from '../utils/goldenOffer';
 import '../styles/golden-offer.css';
 import { soles } from '../utils/conclusionSummary';
@@ -69,6 +70,8 @@ export const AppointmentDetailPage: React.FC = () => {
   const [changingPackageId, setChangingPackageId] = useState<string | null>(null);
   // «Golden offer»: la vende el personal de cabina con el paciente en atención.
   const [sellingGoldenOffer, setSellingGoldenOffer] = useState(false);
+  // Tratamiento concluido cuya conclusión se está deshaciendo (sólo administración).
+  const [revertingConclusionId, setRevertingConclusionId] = useState<string | null>(null);
   const [packageNotice, setPackageNotice] = useState<string | null>(null);
   // Sube tras un cambio de paquete: el resumen financiero del paciente vuelve a pedirse.
   const [financialsVersion, setFinancialsVersion] = useState(0);
@@ -414,6 +417,15 @@ export const AppointmentDetailPage: React.FC = () => {
   const roleName = typeof userRole === 'string' ? userRole : userRole?.name;
   const seesCommissions = roleName === Role.admin || roleName === Role.sales;
   // Si la cita ya tiene una golden offer, no se ofrece venderle otra encima.
+  // Tratamientos de la cita ya concluidos: mientras lo estén, la cita no se reabre.
+  const concludedTreatments = Array.from(new Map(
+    (appointment.appointmentServices ?? [])
+      .filter((svc) => svc.serviceInstance?.concludedAt)
+      .map((svc) => [svc.serviceInstanceId, {
+        serviceInstanceId: svc.serviceInstanceId,
+        name: [svc.serviceInstance!.service?.name, svc.serviceInstance!.servicePackage?.label].filter(Boolean).join(' · '),
+      }]),
+  ).values());
   const sellsGoldenOffer = canSellGoldenOffer(roleName, appointment.status)
     && !(appointment.appointmentServices ?? []).some((svc) => svc.serviceInstance?.goldenOfferSaleId);
   // Lo que la golden offer puede reemplazar: los tratamientos de hoy que no son ya de una oferta.
@@ -1887,6 +1899,9 @@ export const AppointmentDetailPage: React.FC = () => {
       currentStatus={appointment.status}
       appointmentId={appointment.id}
       appointment={appointment}
+      concludedTreatments={concludedTreatments}
+      canRevertConclusion={roleName === Role.admin}
+      onRevertConclusion={setRevertingConclusionId}
       onTransition={async (newStatus) => {
         if (newStatus === 'attended') {
           if (!appointment.attendees || appointment.attendees.length === 0) {
@@ -1911,6 +1926,22 @@ export const AppointmentDetailPage: React.FC = () => {
       disabled={false}
       fixedBottom={true}
     />
+
+    {revertingConclusionId && (
+      <RevertConclusionModal
+        serviceInstanceId={revertingConclusionId}
+        onClose={() => setRevertingConclusionId(null)}
+        onReverted={async (result) => {
+          setRevertingConclusionId(null);
+          setPackageNotice(result.balanceDelta < 0
+            ? `Conclusión deshecha. Se descontaron ${soles(-result.balanceDelta)} de su saldo a favor. Ya puede reabrir la cita.`
+            : 'Conclusión deshecha. Ya puede reabrir la cita.');
+          // El tratamiento, su precio y el saldo a favor cambiaron: se vuelve a pedir todo.
+          setFinancialsVersion(version => version + 1);
+          await Promise.all([loadAppointment(appointment.id, true), loadPatientData(appointment.patientId)]);
+        }}
+      />
+    )}
 
     {leftWithoutAppointment && (
       <PackagesWithoutAppointmentPrompt

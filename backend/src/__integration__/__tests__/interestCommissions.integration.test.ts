@@ -16,6 +16,7 @@ import {
 import { createManualCommission } from '../../services/manualCommission.service';
 import { ensureCommissionsAfterReservation } from '../../services/lateReservationCommission.service';
 import { voidPaymentInTx } from '../../services/payments.service';
+import { rescheduleAppointment } from '../../services/appointmentReschedule.service';
 import { getCommissionReleases } from '../../services/commissionRelease.service';
 
 /**
@@ -700,6 +701,42 @@ describe('separación: quién la comparte y qué pasa si se anula', () => {
     const { interest: paid } = await attend(db, appointmentId, [done]);
     expect(paid).toHaveLength(1);
     expect(paid[0]).toMatchObject({ salesPersonId: cabinId, scheme: 'cabin_sale' });
+  });
+});
+
+describe('cambio en cabina, el paciente se va sin atenderse y la cita se reagenda', () => {
+  dbIt('la cita nueva conserva el servicio de interés: la vendedora cobra el suyo y cabina «por cambio»', async (db) => {
+    const { appointmentId, bio } = await changedInCabin(db, { what: 'bioX2' });
+    await db.appointment.update({ where: { id: appointmentId }, data: { status: 'no_show' } });
+
+    const { appointment } = await db.$transaction((tx) => rescheduleAppointment(tx, {
+      appointmentId, scheduledDate: new Date(Date.now() + 7 * 86_400_000), reason: null, userId: adminId,
+    }));
+    appointmentIds.push(appointment.id);
+    await db.appointment.update({ where: { id: appointment.id }, data: { status: 'attended' } });
+
+    const { automatic, interest } = await attend(db, appointment.id, [bio]);
+
+    expect(automatic[0]).toMatchObject({ salesPersonId: cabinId, scheme: 'cabin_change' });
+    expect(Number(automatic[0]!.commissionAmount)).toBe(30);
+    expect(interest).toHaveLength(1);
+    expect(interest[0]).toMatchObject({ salesPersonId: sellerId, serviceId: hifuId, scheme: 'sales' });
+  });
+
+  dbIt('sin cambio en cabina, reagendar sigue como siempre: el motivo es lo que se reagenda', async (db) => {
+    const patientId = await newPatient(db);
+    const hifu = await sell(db, patientId, 'hifu');
+    const missed = await book(db, patientId, [hifu.id]);
+    await db.$transaction((tx) => addAppointmentInterests(tx, missed, [hifu.id]));
+    await db.appointment.update({ where: { id: missed }, data: { status: 'no_show' } });
+
+    const { appointment } = await db.$transaction((tx) => rescheduleAppointment(tx, {
+      appointmentId: missed, scheduledDate: new Date(Date.now() + 7 * 86_400_000), reason: null, userId: adminId,
+    }));
+    appointmentIds.push(appointment.id);
+
+    const interests = await db.appointmentInterest.findMany({ where: { appointmentId: appointment.id } });
+    expect(interests.map((i) => [i.serviceInstanceId, i.sellerId])).toEqual([[hifu.id, sellerId]]);
   });
 });
 

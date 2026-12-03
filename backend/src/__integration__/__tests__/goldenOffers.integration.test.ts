@@ -2,7 +2,8 @@ import { randomUUID } from 'crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { AppError } from '../../middlewares/errorHandler';
-import { ensurePackageCommission, lockPackageCommissions } from '../../services/commission.service';
+import { ensurePackageCommission, lockPackageCommissions, releasePackageCommissions } from '../../services/commission.service';
+import { rescheduleAppointment } from '../../services/appointmentReschedule.service';
 import { addAppointmentInterests } from '../../services/appointmentInterest.service';
 import {
   cabinChangeAssignments,
@@ -460,6 +461,47 @@ describe('comisión: S/ 50 en total, repartidos', () => {
     // La de la vendedora no depende de la separación.
     expect(commissions.find((c) => c.salesPersonId === sellerId)).toMatchObject({ status: 'pending' });
     expect(Number((await db.patient.findUniqueOrThrow({ where: { id: booked.patientId } })).accountBalance)).toBe(0);
+  });
+
+  dbIt('deshacer la atención y volver a atender no duplica el reparto', async (db) => {
+    const booked = await bookedBySeller(db);
+    await sellOffer(db, booked, { replace: true });
+    await attend(db, booked.appointmentId);
+
+    // Reabrir la atención cancela lo pendiente que nació en la cita…
+    await db.$transaction((tx) => releasePackageCommissions(tx, booked.appointmentId));
+    await db.appointment.update({ where: { id: booked.appointmentId }, data: { status: 'in_progress' } });
+    // …y al atender de nuevo nace otra vez, igual.
+    const again = (await attend(db, booked.appointmentId)).filter((c) => c.status === 'pending');
+
+    expect(again.map((c) => [c.salesPersonId, Number(c.commissionAmount), c.scheme])).toEqual([
+      [sellerId, 20, 'sales'],
+      [cabinId, 30, 'cabin_change'],
+    ]);
+  });
+
+  dbIt('vendida como cambio, el paciente se va sin atenderse y se reagenda: el reparto es el mismo en la cita nueva', async (db) => {
+    const booked = await bookedBySeller(db);
+    await sellOffer(db, booked, { replace: true });
+    await db.appointment.update({ where: { id: booked.appointmentId }, data: { status: 'no_show' } });
+
+    const { appointment } = await db.$transaction((tx) => rescheduleAppointment(tx, {
+      appointmentId: booked.appointmentId,
+      scheduledDate: new Date(Date.now() + 7 * 86_400_000),
+      reason: null,
+      userId: adminId,
+    }));
+    appointmentIds.push(appointment.id);
+
+    // La cita nueva sigue siendo «vino por HIFU»: la oferta es lo que se cambió en cabina.
+    const interests = await db.appointmentInterest.findMany({ where: { appointmentId: appointment.id } });
+    expect(interests.map((i) => [i.serviceId, i.sellerId, i.serviceInstanceId])).toEqual([[hifuId, sellerId, null]]);
+
+    const commissions = await attend(db, appointment.id);
+    expect(commissions.map((c) => [c.salesPersonId, Number(c.commissionAmount), c.scheme])).toEqual([
+      [sellerId, 20, 'sales'],
+      [cabinId, 30, 'cabin_change'],
+    ]);
   });
 
   dbIt('el regalo no comisiona', async (db) => {
