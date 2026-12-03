@@ -83,6 +83,65 @@ export async function addAppointmentInterests(
 }
 
 /**
+ * Una cita a la que el paciente faltó se reagenda en otra: la nueva nace con el
+ * mismo motivo que la original, no con lo que hoy tiene agendado.
+ *
+ * Importa cuando en cabina ya se había cambiado el servicio (o vendido una
+ * golden offer como cambio) y el paciente se fue sin atenderse: lo que se
+ * reagenda es la venta de cabina, pero el paciente vino por lo que separó quien
+ * agendó. Sin esto, la cita nueva tomaba la venta de cabina como su motivo: al
+ * atenderla, quien separó la cita perdía su comisión y cabina cobraba una venta
+ * donde hubo un cambio.
+ *
+ * Pasan a la cita nueva:
+ *  - los motivos de la original cuyo paquete ya no existe (se cambió en cabina),
+ *  - los de paquetes que sí se reagendan,
+ *  - y, de lo reagendado que no tenía motivo anotado, sólo lo que se vendió al
+ *    separar (`booking`): una venta de cabina nunca es el motivo de la cita.
+ * Una cita anterior a esta tabla (sin motivos) se queda como antes: su motivo
+ * es lo que se reagenda.
+ */
+export async function carryAppointmentInterests(
+  tx: Tx,
+  fromAppointmentId: string,
+  toAppointmentId: string,
+  carriedServiceInstanceIds: readonly string[],
+): Promise<void> {
+  const carried = new Set(carriedServiceInstanceIds);
+  const original = await tx.appointmentInterest.findMany({
+    where: { appointmentId: fromAppointmentId },
+    orderBy: { createdAt: 'asc' },
+  });
+  if (original.length === 0) {
+    await addAppointmentInterests(tx, toAppointmentId, [...carried]);
+    return;
+  }
+
+  const kept = original.filter((row) => row.serviceInstanceId === null || carried.has(row.serviceInstanceId));
+  if (kept.length > 0) {
+    await tx.appointmentInterest.createMany({
+      data: kept.map((row) => ({
+        appointmentId: toAppointmentId,
+        serviceId: row.serviceId,
+        servicePackageId: row.servicePackageId,
+        serviceInstanceId: row.serviceInstanceId,
+        price: row.price,
+        sellerId: row.sellerId,
+      })),
+    });
+  }
+
+  const noted = new Set(kept.map((row) => row.serviceInstanceId));
+  const unnoted = [...carried].filter((id) => !noted.has(id));
+  if (unnoted.length === 0) return;
+  const soldAtBooking = await tx.serviceInstance.findMany({
+    where: { id: { in: unnoted }, saleOrigin: SALE_ORIGIN.BOOKING },
+    select: { id: true },
+  });
+  await addAppointmentInterests(tx, toAppointmentId, soldAtBooking.map((pkg) => pkg.id));
+}
+
+/**
  * Quien separó la cita corrige lo que separó: esos tratamientos dejan de ser el
  * servicio de interés. Hay que llamarlo ANTES de eliminar el paquete: después
  * la fila ya no apunta a él.

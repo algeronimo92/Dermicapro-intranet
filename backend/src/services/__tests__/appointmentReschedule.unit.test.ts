@@ -22,7 +22,7 @@ jest.mock('../commission.service', () => ({
   lockPackageCommissions: jest.fn(),
 }));
 jest.mock('../appointmentInterest.service', () => ({
-  addAppointmentInterests: jest.fn(),
+  carryAppointmentInterests: jest.fn(),
 }));
 
 const NOW = new Date('2026-12-01T15:00:00Z');

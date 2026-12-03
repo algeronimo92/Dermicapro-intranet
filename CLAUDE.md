@@ -368,6 +368,11 @@ App.tsx (routing) → Pages → Components
   `no_show`/`cancelled` → `reserved`/`in_progress` is rejected if one of its
   session numbers was already rescheduled in another appointment, and a
   `no_show` appointment without treatments cannot be reactivated.
+  The appointment detail does not offer those transitions while a treatment of
+  the appointment is concluded (`concludedTreatments` in
+  `StateTransitionSelector`): it shows why and, to an admin, «Deshacer
+  conclusión» (`RevertConclusionModal`) right there; the confirmation dialog
+  closes when a transition fails, so the error is not hidden behind it.
   Reactivating a `cancelled` appointment first gives back the sessions its
   cancellation removed (`restoreCancelledSessions`: only `deleteReason` «Cita
   cancelada» of its latest cancellation, one per package + number), so those
@@ -403,6 +408,10 @@ App.tsx (routing) → Pages → Components
   scheduled: a session whose number is already occupied or whose package is concluded is left out (it needs no date);
   409 only when none is left (same messages as `assertCanSchedule`). The old one stays `no_show` (the miss keeps
   counting). Packages locked with `lockPackagesForScheduling`. No package is sold, no payment order or commission is touched.
+  The new appointment keeps the original's interests, not what it had scheduled when missed (`carryAppointmentInterests`):
+  an interest whose package was replaced in the cabin is copied, and a carried `upsell` package never becomes an interest,
+  so a cabin change (or a golden offer sold as change) followed by a no-show still pays the booker's interest and the
+  cabin «change» when the new appointment is attended.
 - Any other status → 409; so do a `no_show` appointment left without treatments or with a session without number.
   A `reserved` appointment sent its own date is 400. Response `{ appointment: { id, scheduledDate, status }, created,
   carriedSessions, skippedSessions }` (200 moved, 201 created; a moved appointment carries all its sessions, skipped 0). No `clientRequestId`: a retry of a `no_show` reschedule answers 409 (number already
