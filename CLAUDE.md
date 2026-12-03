@@ -415,7 +415,7 @@ App.tsx (routing) → Pages → Components
 - Any other status → 409; so do a `no_show` appointment left without treatments or with a session without number.
   A `reserved` appointment sent its own date is 400. Response `{ appointment: { id, scheduledDate, status }, created,
   carriedSessions, skippedSessions }` (200 moved, 201 created; a moved appointment carries all its sessions, skipped 0). No `clientRequestId`: a retry of a `no_show` reschedule answers 409 (number already
-  taken), never a duplicate. The time slot is not checked (see Known Issues, double-booking).
+  taken), never a duplicate. The time slot is not checked: several appointments at the same hour are normal (many cabins).
 - Every change leaves an `appointment_changes` row (`recordReschedule`/`recordStatusChange`, nothing is written when
   the value did not change). The optional reason is `reason` here and `changeReason` in `PUT /appointments/:id` and in
   the body of `DELETE /appointments/:id` (`parseChangeReason`: text, max 500, 400 otherwise).
@@ -754,7 +754,8 @@ The system uses ISO 8601 strings for all date/time values. Key utilities in `fro
 - Backend list (`GET /appointments`, `services/appointmentListing.ts`): `dateFrom`/`dateTo` are clinic days, both included (`clinicDayRange` in `utils/dateUtils.ts`; an evening appointment belongs to its Lima day; unreadable date = 400). `limit` is capped at `MAX_APPOINTMENTS_PER_PAGE` (1000). Each appointment carries patient `phone`, `attendees`, `rescheduleCount` (rows `rescheduled` of `appointment_changes`) and its sessions through `visibleSessions`: the live ones, or for a `cancelled` appointment the ones its latest «Cita cancelada» removed (so it still says what it was for).
 - `PUT /appointments/:id` validates `scheduledDate` and `durationMinutes` (integer 15–720) with `parseAppointmentSchedule`: 400 instead of saving an invalid date or a 0-minute appointment.
 - Frontend: `components/calendar/` (`Calendar`, `TimeGrid` shared by day and week, `MonthView`, `AgendaView` for the week on a phone, `AppointmentPopover`, `CalendarMoveModal`) + `utils/calendarGrid.ts` (days, ranges, `packColumns`), `utils/calendarAppointments.ts` (filters, permissions, overlaps), `utils/calendarTexts.ts`, `hooks/useCalendarAppointments.ts` (loads exactly the days on screen, refreshes every 90 s and on focus) and `styles/calendar.css` (`cal-` prefix).
-- Moving or stretching a block never saves by itself: `CalendarMoveModal` shows before/after, warns about overlaps (informative; double-booking is still allowed) and sends `expectedStatus`/`expectedScheduledDate`; «Deshacer» stays 10 s. Who can drag = `canMoveAppointment` (same rule as editing; never to a past day; touch never drags). The calendar keeps its day in the URL as `date` (+ `calendarView`); `dateFrom`/`dateTo` belong to Lista and Tablero only (an old link with `dateFrom` opens that week).
+- Moving or stretching a block never saves by itself: `CalendarMoveModal` shows before/after, says nothing about other appointments at that hour and sends `expectedStatus`/`expectedScheduledDate`; «Deshacer» stays 10 s. Who can drag = `canMoveAppointment` (same rule as editing; never to a past day; touch never drags). The calendar keeps its day in the URL as `date` (+ `calendarView`); `dateFrom`/`dateTo` belong to Lista and Tablero only (an old link with `dateFrom` opens that week).
+- **Several appointments at the same hour are intended** (the clinic has many cabins): nothing blocks or warns about it, on the server or on screen. The only mark is `staffConflicts`: the same person listed as attending two appointments at once.
 - The grid places appointments in the browser's time zone, like the rest of the frontend (a device outside Peru sees shifted hours).
 
 ### Pagination
@@ -802,9 +803,8 @@ make migrate-reset
 
 ## Known Issues & Incomplete Features
 
-1. **Appointment Conflicts:** No validation to prevent double-booking the same time slot
-2. **Session Validation:** `sessionNumber <= ServiceInstance.totalSessions` and "no repeated occupied number" are enforced by the API when a session is created (see "Appointment sessions"), not by the database: a Postgres CHECK cannot express them (they span two tables). Sessions saved before that validation may still break them; the `dermicapro_sessions_over_package` metric detects those.
-3. **Service Permissions:** Some service endpoints should be admin-only but currently allow all authenticated users
+1. **Session Validation:** `sessionNumber <= ServiceInstance.totalSessions` and "no repeated occupied number" are enforced by the API when a session is created (see "Appointment sessions"), not by the database: a Postgres CHECK cannot express them (they span two tables). Sessions saved before that validation may still break them; the `dermicapro_sessions_over_package` metric detects those.
+2. **Service Permissions:** Some service endpoints should be admin-only but currently allow all authenticated users
 
 ## Code Conventions
 

@@ -666,7 +666,6 @@ export const AppointmentsPage: React.FC = () => {
       {pendingChange && (
         <CalendarMoveModal
           change={pendingChange}
-          appointments={calendar.appointments}
           onClose={() => setPendingChange(null)}
           onSaved={handleChangeSaved}
           onStale={() => {

@@ -248,26 +248,6 @@ const OCCUPYING: AppointmentStatus[] = [
 const overlaps = (aStart: number, aEnd: number, bStart: number, bEnd: number): boolean => aStart < bEnd && aEnd > bStart;
 
 /**
- * Citas vigentes que ocupan (aunque sea en parte) ese tramo. El sistema no
- * impide agendar dos citas a la misma hora: la agenda sólo lo avisa.
- */
-export function overlappingAppointments(
-  appointments: Appointment[],
-  start: Date,
-  durationMinutes: number,
-  excludeId?: string,
-): Appointment[] {
-  const from = start.getTime();
-  const to = from + durationMinutes * 60_000;
-  return appointments.filter(
-    (appointment) =>
-      appointment.id !== excludeId &&
-      OCCUPYING.includes(appointment.status) &&
-      overlaps(from, to, appointmentStart(appointment).getTime(), appointmentEnd(appointment).getTime()),
-  );
-}
-
-/**
  * Citas en las que la misma persona figura atendiendo dos a la vez. Devuelve,
  * por cita, los nombres de quienes están en ese cruce.
  */

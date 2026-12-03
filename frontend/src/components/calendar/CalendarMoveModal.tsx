@@ -1,5 +1,5 @@
 import React, { useId, useState } from 'react';
-import { AlertTriangle, ArrowRight } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { Appointment } from '../../types';
 import { Modal } from '../Modal';
 import { Button } from '../Button';
@@ -9,11 +9,10 @@ import { appointmentActionError, type AppointmentActionError } from '../../utils
 import {
   appointmentDuration,
   appointmentStart,
-  overlappingAppointments,
   patientName,
   treatmentSummary,
 } from '../../utils/calendarAppointments';
-import { clockRange, countText, minutesText, shortDate } from '../../utils/calendarTexts';
+import { clockRange, minutesText, shortDate } from '../../utils/calendarTexts';
 import type { ScheduleChange } from './TimeGrid';
 import '../../styles/appointment-action-modal.css';
 
@@ -29,8 +28,6 @@ export interface AppliedChange {
 
 interface Props {
   change: ScheduleChange;
-  /** Las citas que hay en pantalla: para avisar si el nuevo horario ya está ocupado. */
-  appointments: Appointment[];
   onClose: () => void;
   onSaved: (applied: AppliedChange) => void;
   /** La cita ya no está como se veía: cerrar y volver a cargar la agenda. */
@@ -42,7 +39,7 @@ interface Props {
  * Antes se guardaba al soltar: un arrastre sin querer movía la cita, sin motivo
  * y aunque otra persona la acabara de cambiar.
  */
-export const CalendarMoveModal: React.FC<Props> = ({ change, appointments, onClose, onSaved, onStale }) => {
+export const CalendarMoveModal: React.FC<Props> = ({ change, onClose, onSaved, onStale }) => {
   const { appointment, start, durationMinutes } = change;
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
@@ -53,7 +50,6 @@ export const CalendarMoveModal: React.FC<Props> = ({ change, appointments, onClo
   const previousDuration = appointmentDuration(appointment);
   const dateChanges = previousStart.getTime() !== start.getTime();
   const durationChanges = previousDuration !== durationMinutes;
-  const busy = overlappingAppointments(appointments, start, durationMinutes, appointment.id);
 
   const submit = async () => {
     try {
@@ -111,17 +107,6 @@ export const CalendarMoveModal: React.FC<Props> = ({ change, appointments, onClo
             </div>
           </div>
         </div>
-
-        {busy.length > 0 && (
-          <p className="aptact-warning">
-            <AlertTriangle size={16} strokeWidth={2} aria-hidden="true" />
-            <span>
-              En ese horario ya hay {countText(busy.length, 'otra cita', 'otras citas')}:{' '}
-              {busy.slice(0, 3).map(patientName).join(', ')}
-              {busy.length > 3 ? ` y ${busy.length - 3} más` : ''}. El sistema no lo impide: revisa que haya cabina y personal.
-            </span>
-          </p>
-        )}
 
         {dateChanges && (
           <ul className="aptact-text">
