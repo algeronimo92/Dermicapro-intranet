@@ -10,7 +10,8 @@ export const USAGE_AVERAGE_WEEKS = 4;
 const AVERAGE_DAYS = USAGE_AVERAGE_WEEKS * 7;
 
 /** Motivos de salida que son consumo. Compras y devoluciones al proveedor no lo son. */
-const LEGACY_USAGE_REASONS = ['adjustment', 'sale', 'internal_use', 'loss'] as const;
+// Una venta anulada devuelve unidades: resta lo que su venta había sumado.
+const LEGACY_USAGE_REASONS = ['adjustment', 'sale', 'sale_void', 'internal_use', 'loss'] as const;
 
 export interface ProductUsage {
   /**
@@ -107,8 +108,10 @@ export function computeUsage(data: UsageData, now: Date): Record<string, Product
     for (let d = Math.max(first, monthFrom); d <= last; d++) days.set(d, (days.get(d) ?? 0) + perDay);
   }
 
-  // Salidas antiguas (antes de que el inventario dejara de registrarlas): cada
-  // una cuenta el día en que ocurrió, y los días sin salida de ese tiempo
+  // Salidas registradas una a una (las ventas del módulo Ventas, menos las
+  // anuladas, y las salidas antiguas sin conteo): cada una cuenta el día en
+  // que ocurrió. El faltante de un conteo no las incluye (el stock ya había
+  // bajado al vender), así que no se cuentan dos veces. Los días sin salida de ese tiempo
   // también cuentan como cubiertos (en cero). Si no, un día con salida se
   // llevaba a una semana entera y el ritmo salía inflado.
   let legacyEnd = -Infinity;

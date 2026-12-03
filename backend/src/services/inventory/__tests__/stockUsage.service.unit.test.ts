@@ -122,7 +122,7 @@ describe('getUsageReport', () => {
     db.$queryRaw.mockResolvedValue([]);
     await getUsageReport(NOW);
     const where = db.inventoryMovement.findMany.mock.calls[0][0].where;
-    expect(where.reason.in).toEqual(['adjustment', 'sale', 'internal_use', 'loss']);
+    expect(where.reason.in).toEqual(['adjustment', 'sale', 'sale_void', 'internal_use', 'loss']);
     expect(where.stockCountItemId).toBeNull();
     // Ventana de 28 días de la clínica: desde las 00:00 en Lima de hace 27 días.
     expect(where.createdAt.gte).toEqual(new Date('2026-11-02T05:00:00.000Z'));

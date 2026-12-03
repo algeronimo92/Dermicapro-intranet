@@ -112,6 +112,8 @@ describe('caja de hoy', () => {
     collected: Array<{ paymentMethod: string; amount: number }>,
     withdrawals: Array<Record<string, unknown>>,
     voided: Array<Record<string, unknown>> = [],
+    products: { byMethod: Array<{ method: string; amount: number }>; total: number; count: number; units: number; voided?: Array<Record<string, unknown>> } =
+      { byMethod: [], total: 0, count: 0, units: 0 },
   ) => {
     const prisma = {
       payment: {
@@ -119,6 +121,14 @@ describe('caja de hoy', () => {
         findMany: jest.fn().mockResolvedValue(voided),
       },
       balanceWithdrawal: { findMany: jest.fn().mockResolvedValue(withdrawals) },
+      productSalePayment: {
+        groupBy: jest.fn().mockResolvedValue(products.byMethod.map((m) => ({ method: m.method, _sum: { amount: m.amount } }))),
+      },
+      productSale: {
+        aggregate: jest.fn().mockResolvedValue({ _sum: { total: products.total || null }, _count: products.count }),
+        findMany: jest.fn().mockResolvedValue(products.voided ?? []),
+      },
+      productSaleItem: { aggregate: jest.fn().mockResolvedValue({ _sum: { quantity: products.units || null } }) },
     };
     return { prisma, service: new CashBoxMetricsService(prisma as unknown as PrismaClient) };
   };
@@ -141,6 +151,30 @@ describe('caja de hoy', () => {
     expect(cash.withdrawals).toEqual([expect.objectContaining({
       id: 'w1', amount: 150, method: 'cash', voided: false, patientName: 'María Pérez', createdByName: 'Diego Aguilar',
     })]);
+  });
+
+  it('las ventas de productos van aparte y se suman al total de la caja', async () => {
+    const YESTERDAY = new Date('2026-08-09T20:00:00.000Z');
+    const { service } = build(
+      [{ paymentMethod: 'cash', amount: 100 }],
+      [out('w1', 30, 'cash')],
+      [],
+      {
+        byMethod: [{ method: 'yape', amount: 45 }, { method: 'cash', amount: 60 }],
+        total: 105, count: 2, units: 3,
+        voided: [{ id: 's9', saleNumber: 9, total: 20, createdAt: YESTERDAY, voidedAt: NOW, voidReason: 'Error', voidedBy: person }],
+      },
+    );
+    const cash = await service.getToday();
+    // Lo de tratamientos no cambia por las ventas.
+    expect(cash).toMatchObject({ collected: 100, withdrawn: 30, net: 70, totalNet: 175 });
+    expect(cash.productSales).toEqual({
+      collected: 105,
+      sales: 2,
+      units: 3,
+      byMethod: [{ method: 'cash', collected: 60 }, { method: 'yape', collected: 45 }],
+      voided: [expect.objectContaining({ id: 's9', number: 'V-000009', total: 20, fromEarlierDay: true, voidedByName: 'Diego Aguilar' })],
+    });
   });
 
   it('un retiro anulado se lista pero no cuenta como salida', async () => {

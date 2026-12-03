@@ -3,6 +3,7 @@ import { settingsService, SystemSettings } from '../services/settings.service';
 
 const DEFAULTS: SystemSettings = {
   session_timeout_minutes: '5',
+  product_sale_commission_per_unit: '5',
 };
 
 interface SystemSettingsContextType {
@@ -28,7 +29,7 @@ export const SystemSettingsProvider: React.FC<{ children: React.ReactNode; isAut
       return;
     }
     settingsService.getAll()
-      .then(s => setSettings(s))
+      .then(s => setSettings({ ...DEFAULTS, ...s }))
       .catch(() => setSettings(DEFAULTS))
       .finally(() => setIsLoading(false));
   }, [isAuthenticated]);

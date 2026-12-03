@@ -36,6 +36,7 @@ import {
 } from '../utils/commissionRules';
 import { formatDate, parseLocalDate } from '../utils/dateUtils';
 import { formatSoles } from '../utils/money';
+import { ProductCommissionsPanel } from '../components/productSales/ProductCommissionsPanel';
 
 const STATUS_BADGE: Record<string, string> = {
   pending: 'badge-warning',
@@ -64,7 +65,7 @@ const amountBasis = (commission: Commission): string => {
   return rate > 0 ? `${(rate * 100).toFixed(1)}% de ${base}` : `Monto fijo · precio ${base}`;
 };
 
-const CommissionsPage = () => {
+const TreatmentCommissions = () => {
   const toast = useToast();
   const { user } = useAuth();
   const roleName = typeof user?.role === 'string' ? user.role : user?.role?.name;
@@ -850,6 +851,55 @@ const CommissionsPage = () => {
         )}
       </Modal>
     </div>
+  );
+};
+
+type CommissionTab = 'treatments' | 'products';
+
+const COMMISSION_TABS: { id: CommissionTab; label: string }[] = [
+  { id: 'treatments', label: 'Tratamientos' },
+  { id: 'products', label: 'Productos' },
+];
+
+/**
+ * Comisiones de tratamientos y, para quien ve Ventas de productos, las de
+ * productos en su propia pestaña: son otra regla (S/ por unidad) y otra tabla,
+ * así que no se mezclan en la misma lista ni en los mismos totales.
+ */
+const CommissionsPage = () => {
+  const { user, modules } = useAuth();
+  const roleName = typeof user?.role === 'string' ? user.role : user?.role?.name;
+  const isAdmin = roleName === Role.admin;
+  const [tab, setTab] = useState<CommissionTab>('treatments');
+
+  if (!modules.productSales.view) return <TreatmentCommissions />;
+
+  return (
+    <>
+      <div className="commission-tabs" role="tablist" aria-label="Qué comisiones ver">
+        {COMMISSION_TABS.map(t => (
+          <button
+            key={t.id} type="button" role="tab" id={`commission-tab-${t.id}`} aria-selected={tab === t.id}
+            aria-controls="commission-tabpanel" className={`commission-tab${tab === t.id ? ' is-active' : ''}`}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div id="commission-tabpanel" role="tabpanel" aria-labelledby={`commission-tab-${tab}`}>
+        {tab === 'treatments' ? <TreatmentCommissions /> : (
+          <div className="commissions-page">
+            <div className="page-header">
+              <div>
+                <h1>{isAdmin ? 'Comisiones por productos' : 'Mis comisiones por productos'}</h1>
+              </div>
+            </div>
+            <ProductCommissionsPanel isAdmin={isAdmin} />
+          </div>
+        )}
+      </div>
+    </>
   );
 };
 

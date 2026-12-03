@@ -110,6 +110,29 @@ export interface CashBoxDay {
     voidedByName: string | null;
     fromEarlierDay: boolean;
   }>;
+  /**
+   * Ventas de productos de hoy, aparte de lo de tratamientos (collected, net y
+   * byMethod de arriba no las incluyen). Las anuladas no suman; las anuladas
+   * hoy se listan, sean de hoy o de otro día.
+   */
+  productSales: {
+    collected: number;
+    sales: number;
+    units: number;
+    byMethod: Array<{ method: string; collected: number }>;
+    voided: Array<{
+      id: string;
+      number: string;
+      total: number;
+      createdAt: Date;
+      voidedAt: Date;
+      reason: string | null;
+      voidedByName: string | null;
+      fromEarlierDay: boolean;
+    }>;
+  };
+  /** Todo lo que entró a la caja hoy: neto de tratamientos + ventas de productos. */
+  totalNet: number;
 }
 
 // ============================================

@@ -488,6 +488,8 @@ export interface ModuleAccess {
     returns: boolean; return: boolean;
     counts: boolean; count: boolean;
   };
+  /** Venta de productos: ver las ventas, vender y anular. */
+  productSales: { view: boolean; sell: boolean; void: boolean };
 }
 
 export const NO_MODULE_ACCESS: ModuleAccess = {
@@ -498,4 +500,5 @@ export const NO_MODULE_ACCESS: ModuleAccess = {
     returns: false, return: false,
     counts: false, count: false,
   },
+  productSales: { view: false, sell: false, void: false },
 };

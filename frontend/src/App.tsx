@@ -42,6 +42,9 @@ import { StockCountFormPage } from './pages/inventory/StockCountFormPage';
 import { StockCountDetailPage } from './pages/inventory/StockCountDetailPage';
 import { StockFlowPage } from './pages/inventory/StockFlowPage';
 import { ProductDetailPage } from './pages/ProductDetailPage';
+import { ProductSalesPage } from './pages/productSales/ProductSalesPage';
+import { ProductSaleFormPage } from './pages/productSales/ProductSaleFormPage';
+import { ProductSaleDetailPage } from './pages/productSales/ProductSaleDetailPage';
 import { DbPrivilegesPage } from './pages/DbPrivilegesPage';
 import SettingsPage from './pages/SettingsPage';
 import { StyleGuidePage } from './pages/StyleGuidePage';
@@ -61,6 +64,7 @@ import './styles/sidebar.css';
 import './styles/controls.css';
 import './styles/settings.css';
 import './styles/commissions-page.css';
+import './styles/product-sales.css';
 
 // Wrapper interno para SystemSettingsProvider (necesita acceso a useAuth)
 function SystemSettingsWrapper({ children }: { children: React.ReactNode }) {
@@ -220,6 +224,9 @@ function DashboardLayout() {
                 <Route path="counts/:id" element={modules.inventory.counts ? <StockCountDetailPage /> : <Navigate to="/inventory" replace />} />
                 <Route path=":id" element={<ProductDetailPage />} />
               </Route>
+              <Route path="/product-sales" element={modules.productSales.view ? <ProductSalesPage /> : <Navigate to="/" replace />} />
+              <Route path="/product-sales/new" element={modules.productSales.sell ? <ProductSaleFormPage /> : <Navigate to={modules.productSales.view ? '/product-sales' : '/'} replace />} />
+              <Route path="/product-sales/:id" element={modules.productSales.view ? <ProductSaleDetailPage /> : <Navigate to="/" replace />} />
               {isLimitedRole ? (
                 <Route
                   path="*"

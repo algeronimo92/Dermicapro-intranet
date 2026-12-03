@@ -3,6 +3,7 @@ import { CashBoxDay } from '../../types/dashboard.types';
 import { clinicDayStartUtc, clinicTodayKey, shiftDateKey } from '../../utils/dateUtils';
 import { COLLECTED_PAYMENTS } from '../collectedPayments';
 import { CORRECTION_REASON_PREFIX } from '../payments.service';
+import { formatSaleNumber } from '../productSales/productSales.service';
 
 type Decimal = Prisma.Decimal;
 
@@ -35,7 +36,7 @@ export class CashBoxMetricsService {
     const todayKey = clinicTodayKey();
     const range = { gte: clinicDayStartUtc(todayKey), lt: clinicDayStartUtc(shiftDateKey(todayKey, 1)) };
 
-    const [collectedByMethod, withdrawals, voidedPayments] = await Promise.all([
+    const [collectedByMethod, withdrawals, voidedPayments, productSales] = await Promise.all([
       this.prisma.payment.groupBy({
         by: ['paymentMethod'],
         where: { ...COLLECTED_PAYMENTS, paymentDate: range },
@@ -63,6 +64,7 @@ export class CashBoxMetricsService {
           voidedBy: { select: { firstName: true, lastName: true } },
         },
       }),
+      this.getProductSales(range),
     ]);
 
     const byMethod = new Map<string, { collected: number; withdrawn: number }>();
@@ -84,6 +86,8 @@ export class CashBoxMetricsService {
 
     return {
       date: todayKey,
+      productSales,
+      totalNet: round2(collected - withdrawn + productSales.collected),
       collected: round2(collected),
       withdrawn: round2(withdrawn),
       net: round2(collected - withdrawn),
@@ -114,6 +118,46 @@ export class CashBoxMetricsService {
         patientName: `${p.patient.firstName} ${p.patient.lastName}`,
         voidedByName: p.voidedBy ? `${p.voidedBy.firstName} ${p.voidedBy.lastName}` : null,
         fromEarlierDay: p.paymentDate < range.gte,
+      })),
+    };
+  }
+
+  /**
+   * Ventas de productos del día, aparte de los tratamientos: van en su propia
+   * tabla (product_sales), no en payments. Una venta anulada no suma.
+   */
+  private async getProductSales(range: { gte: Date; lt: Date }): Promise<CashBoxDay['productSales']> {
+    const active = { createdAt: range, voidedAt: null };
+    const [byMethod, totals, units, voided] = await Promise.all([
+      this.prisma.productSalePayment.groupBy({ by: ['method'], where: { sale: active }, _sum: { amount: true } }),
+      this.prisma.productSale.aggregate({ where: active, _sum: { total: true }, _count: true }),
+      this.prisma.productSaleItem.aggregate({ where: { sale: active }, _sum: { quantity: true } }),
+      this.prisma.productSale.findMany({
+        where: { voidedAt: range },
+        orderBy: { voidedAt: 'desc' },
+        select: {
+          id: true, saleNumber: true, total: true, createdAt: true, voidedAt: true, voidReason: true,
+          voidedBy: { select: { firstName: true, lastName: true } },
+        },
+      }),
+    ]);
+    const rank = (method: string) => (METHOD_ORDER.includes(method) ? METHOD_ORDER.indexOf(method) : METHOD_ORDER.length);
+    return {
+      collected: round2(toNumber(totals._sum.total)),
+      sales: totals._count,
+      units: units._sum.quantity ?? 0,
+      byMethod: byMethod
+        .map((row) => ({ method: row.method as string, collected: round2(toNumber(row._sum.amount)) }))
+        .sort((a, b) => rank(a.method) - rank(b.method)),
+      voided: voided.map((sale) => ({
+        id: sale.id,
+        number: formatSaleNumber(sale.saleNumber),
+        total: round2(toNumber(sale.total)),
+        createdAt: sale.createdAt,
+        voidedAt: sale.voidedAt!,
+        reason: sale.voidReason,
+        voidedByName: sale.voidedBy ? `${sale.voidedBy.firstName} ${sale.voidedBy.lastName}` : null,
+        fromEarlierDay: sale.createdAt < range.gte,
       })),
     };
   }

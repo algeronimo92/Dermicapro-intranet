@@ -2,6 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CashBoxDay } from '../../../types/dashboard.types';
 import { paymentMethodLabel } from '../../../utils/paymentMethods';
+import { CashBoxProducts } from './CashBoxProducts';
 
 interface Props {
   cash: CashBoxDay;
@@ -42,6 +43,7 @@ export const CashBoxToday: React.FC<Props> = ({ cash }) => {
         borderRadius: 'var(--radius-xl)', boxShadow: 'var(--shadow-sm)', padding: 'var(--spacing-lg)',
       }}
     >
+      {cash.productSales && <p className="cash-products__title cash-products__title--section">Tratamientos</p>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 'var(--spacing-md)', marginBottom: 'var(--spacing-md)' }}>
         {[
           { label: 'Cobrado', value: cash.collected, color: 'var(--color-success-dark)' },
@@ -163,6 +165,9 @@ export const CashBoxToday: React.FC<Props> = ({ cash }) => {
           </div>
         </>
       )}
+
+      {/* Ventas de productos: aparte de los tratamientos; se suman solo en el total de la caja. */}
+      {cash.productSales && <CashBoxProducts products={cash.productSales} totalNet={cash.totalNet} />}
     </div>
   );
 };
