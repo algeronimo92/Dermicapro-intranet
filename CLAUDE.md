@@ -68,22 +68,19 @@ make clean-all  # Remove everything including images
 
 ### Production Deployment
 
-```bash
-# Build for production
-make prod-build
+Production is deployed by CI on every push to `main`: it runs
+`scripts/deploy-prod.sh` on the VPS (blue/green, no downtime). Files:
+- `docker-compose.prod-app.yml` - backend + frontend of one color
+  (`COLOR=blue|green`, project `dermicapro-<color>`, containers
+  `dermicapro-backend-<color>` / `dermicapro-frontend-<color>`)
+- `docker-compose.prod-db.yml` - the permanent database (`dermicapro-db-prod`)
+- `traefik/` - the reverse proxy with Let's Encrypt; the route for the domain is
+  written by `deploy-prod.sh` to `traefik/dynamic/production.yml` (not in git,
+  `priority: 1000`). No container may claim the domain with Traefik labels
+- `docker-compose.observability.yml` - monitoring stack (see OBSERVABILIDAD.md)
 
-# Start production services
-make prod-up
-
-# Stop production services
-make prod-down
-```
-
-The production configuration (`docker-compose.prod.yml`) includes:
-- Nginx with SSL/HTTPS support (Let's Encrypt certificates)
-- Optimized builds (no hot-reload, minified assets)
-- Production-grade healthchecks
-- Persistent volumes for database and uploads
+Never start or delete projects from Hostinger's Docker Manager: deleting one
+removes `/docker/dermicapro-intranet` (the repo, `.env` and Traefik route).
 
 ### Local Development (Without Docker)
 
