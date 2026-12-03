@@ -382,6 +382,17 @@ comprueba `backend/src/__integration__/__tests__/composeEnv.unit.test.ts`): el
 contenedor sólo ve lo que se declara en su bloque `environment`, aunque esté en
 el `.env` del servidor.
 
+**Una sola ruta para el dominio.** `dermicapro.app` lo sirve únicamente la ruta
+que escribe `deploy-prod.sh` en `traefik/dynamic/production.yml`, con
+`priority: 1000`. Ningún contenedor debe tener labels de Traefik con ese
+dominio: si dos rutas empatan, Traefik reparte las visitas y a veces se ve otro
+build (pasó con el stack viejo de `docker-compose.prod.yml`, que mostraba el ERP
+verde/neón de antes del 20-11-2026). Por eso `docker-compose.prod.yml` ya no
+publica nada en Traefik y cada deploy elimina `dermicapro-frontend-prod` y
+`dermicapro-backend-prod` si los encuentra (nunca `dermicapro-db-prod`), y avisa
+de cualquier otro contenedor que reclame el dominio. No levantar
+`docker-compose.prod.yml` en el VPS, ni desde el Docker Manager de Hostinger.
+
 `JWT_SECRET` es obligatorio en blue/green: si falta en el `.env` del servidor el
 despliegue se detiene al construir, antes de tocar el tráfico. Si el servidor
 nunca lo tuvo (se venía usando el valor por defecto del compose), hay que poner
