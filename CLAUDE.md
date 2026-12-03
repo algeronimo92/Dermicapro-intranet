@@ -750,6 +750,13 @@ The system uses ISO 8601 strings for all date/time values. Key utilities in `fro
 - Formats: JPEG, PNG, WebP
 - Routes: `/api/appointments/upload-photos`, `/api/appointments/:id/upload-receipt`
 
+### Appointment calendar (Citas → Calendario)
+- Backend list (`GET /appointments`, `services/appointmentListing.ts`): `dateFrom`/`dateTo` are clinic days, both included (`clinicDayRange` in `utils/dateUtils.ts`; an evening appointment belongs to its Lima day; unreadable date = 400). `limit` is capped at `MAX_APPOINTMENTS_PER_PAGE` (1000). Each appointment carries patient `phone`, `attendees`, `rescheduleCount` (rows `rescheduled` of `appointment_changes`) and its sessions through `visibleSessions`: the live ones, or for a `cancelled` appointment the ones its latest «Cita cancelada» removed (so it still says what it was for).
+- `PUT /appointments/:id` validates `scheduledDate` and `durationMinutes` (integer 15–720) with `parseAppointmentSchedule`: 400 instead of saving an invalid date or a 0-minute appointment.
+- Frontend: `components/calendar/` (`Calendar`, `TimeGrid` shared by day and week, `MonthView`, `AgendaView` for the week on a phone, `AppointmentPopover`, `CalendarMoveModal`) + `utils/calendarGrid.ts` (days, ranges, `packColumns`), `utils/calendarAppointments.ts` (filters, permissions, overlaps), `utils/calendarTexts.ts`, `hooks/useCalendarAppointments.ts` (loads exactly the days on screen, refreshes every 90 s and on focus) and `styles/calendar.css` (`cal-` prefix).
+- Moving or stretching a block never saves by itself: `CalendarMoveModal` shows before/after, warns about overlaps (informative; double-booking is still allowed) and sends `expectedStatus`/`expectedScheduledDate`; «Deshacer» stays 10 s. Who can drag = `canMoveAppointment` (same rule as editing; never to a past day; touch never drags). The calendar keeps its day in the URL as `date` (+ `calendarView`); `dateFrom`/`dateTo` belong to Lista and Tablero only (an old link with `dateFrom` opens that week).
+- The grid places appointments in the browser's time zone, like the rest of the frontend (a device outside Peru sees shifted hours).
+
 ### Pagination
 Default pagination for list endpoints:
 - `page=1` (default)
