@@ -368,6 +368,11 @@ App.tsx (routing) → Pages → Components
   `no_show`/`cancelled` → `reserved`/`in_progress` is rejected if one of its
   session numbers was already rescheduled in another appointment, and a
   `no_show` appointment without treatments cannot be reactivated.
+  The appointment detail does not offer those transitions while a treatment of
+  the appointment is concluded (`concludedTreatments` in
+  `StateTransitionSelector`): it shows why and, to an admin, «Deshacer
+  conclusión» (`RevertConclusionModal`) right there; the confirmation dialog
+  closes when a transition fails, so the error is not hidden behind it.
   Reactivating a `cancelled` appointment first gives back the sessions its
   cancellation removed (`restoreCancelledSessions`: only `deleteReason` «Cita
   cancelada» of its latest cancellation, one per package + number), so those

@@ -165,6 +165,26 @@
   line-height: 1.5;
 }
 
+/* Aviso: la cita tiene un tratamiento concluido y no se puede reabrir */
+.sts-concluded {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: var(--color-warning-alpha-10, rgba(217, 164, 65, 0.12));
+  border: 1.5px solid var(--color-warning, #d9a441);
+  border-radius: var(--radius-lg);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+.sts-concluded > svg { flex-shrink: 0; margin-top: 3px; color: var(--color-warning-dark, var(--color-warning, #d9a441)); }
+.sts-concluded__body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sts-concluded__text { margin: 0; font-weight: var(--font-weight-semibold); }
+.sts-concluded__names { margin: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.sts-concluded__hint { margin: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.sts-concluded__actions { display: flex; flex-wrap: wrap; gap: var(--spacing-sm); margin-top: 4px; }
+
 .sts-error svg {
   flex-shrink: 0;
   margin-top: 1px;
