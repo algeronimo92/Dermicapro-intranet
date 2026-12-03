@@ -193,7 +193,7 @@ export const GoldenOfferModal: React.FC<Props> = ({ appointmentId, treatments, o
                 <fieldset className="gof__field">
                   <legend>Separación que paga ahora</legend>
                   <div className="gof__pay">
-                    <div>
+                    <div className="gof__amount">
                       <label htmlFor="gof-amount" className="field-label">Monto (S/)</label>
                       <input
                         id="gof-amount" type="number" inputMode="decimal" min={offer.minReservation} max={offer.price} step="0.01"

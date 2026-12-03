@@ -25,6 +25,7 @@ import {
   interestCommissionFor,
 } from '../services/interestCommission.service';
 import { assertCanSellGoldenOffer, parseGoldenOfferSale, sellGoldenOffer } from '../services/goldenOffer.service';
+import { ensureCommissionsAfterReservation } from '../services/lateReservationCommission.service';
 import { setNegotiatedPrice } from '../services/serviceInstancePricing.service';
 import { lockPaymentOrder, recalculatePaymentOrder } from '../services/paymentOrderBalance.service';
 import { parseChangeReason, recordReschedule, recordStatusChange } from '../services/appointmentChanges.service';
@@ -1370,6 +1371,10 @@ export const uploadReceipt = async (req: Request, res: Response): Promise<void> 
               createdById: req.user!.id,
             },
           });
+
+          // Si el paciente ya se atendió, la comisión de cabina que esperaba
+          // esta separación nace ahora (antes del saldo: el paciente va al final).
+          await ensureCommissionsAfterReservation(tx, id);
 
           await tx.patient.update({
             where: { id: apt.patientId },

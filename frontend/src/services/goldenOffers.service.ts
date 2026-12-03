@@ -44,10 +44,36 @@ export interface GoldenOfferSaleInput {
   replacedSessionId?: string;
 }
 
+/** Lo que administración escribe al crear o editar una oferta. */
+export interface GoldenOfferFormData {
+  name: string;
+  minReservation: number;
+  commissionTotal: number;
+  isActive: boolean;
+  /** El regalo no lleva precio: va en 0. */
+  items: { servicePackageId: string; price?: number; isGift: boolean }[];
+}
+
 export const goldenOffersService = {
-  async getGoldenOffers(): Promise<GoldenOffer[]> {
-    const response = await api.get<GoldenOffer[]>('/golden-offers');
+  /** Las ofertas que se pueden vender. `includeInactive` (sólo administración) trae también las pausadas. */
+  async getGoldenOffers(includeInactive = false): Promise<GoldenOffer[]> {
+    const response = await api.get<GoldenOffer[]>('/golden-offers', { params: includeInactive ? { includeInactive: true } : undefined });
     return response.data;
+  },
+
+  async create(data: GoldenOfferFormData): Promise<GoldenOffer> {
+    const response = await api.post<GoldenOffer>('/golden-offers', data);
+    return response.data;
+  },
+
+  /** Las ventas ya hechas conservan su precio, su separación y su comisión: editar sólo cambia las siguientes. */
+  async update(id: string, data: GoldenOfferFormData): Promise<GoldenOffer> {
+    const response = await api.put<GoldenOffer>(`/golden-offers/${id}`, data);
+    return response.data;
+  },
+
+  async remove(id: string): Promise<void> {
+    await api.delete(`/golden-offers/${id}`);
   },
 
   /**

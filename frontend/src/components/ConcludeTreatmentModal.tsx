@@ -18,6 +18,7 @@ import {
   confirmLabel,
   isCancellation,
   needsSecondConfirmation,
+  removedSessionLine,
   soles,
 } from '../utils/conclusionSummary';
 
@@ -154,7 +155,27 @@ export const ConcludeTreatmentModal: React.FC<Props> = ({
               </div>
             )}
 
-            <PackageAdjustmentSummary summary={summary} showCommissionNote={showCommissionNote} />
+            {isGift && summary.attendedSessions === 0 ? (
+              // Un regalo sin hacer no tiene cuentas que mostrar: sólo qué se quita.
+              <div data-testid="gift-conclusion-summary" style={{
+                padding: 'var(--spacing-sm) var(--spacing-md)', background: 'var(--color-bg-secondary)',
+                border: '1px solid var(--color-border-secondary)', borderRadius: 'var(--radius-lg)', marginBottom: 'var(--spacing-md)',
+                fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)',
+              }}>
+                <div style={{ fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                  {summary.packageLabel ? `${summary.serviceName} ${summary.packageLabel}` : summary.serviceName}
+                </div>
+                {summary.removedSessions.length > 0 && (
+                  <ul style={{ margin: '6px 0 0', paddingLeft: 18, lineHeight: 1.6 }}>
+                    {summary.removedSessions.map((session) => (
+                      <li key={`${session.appointmentId}-${session.sessionNumber}`}>{removedSessionLine(session)}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : (
+              <PackageAdjustmentSummary summary={summary} showCommissionNote={showCommissionNote} />
+            )}
 
             <div style={{ marginBottom: 'var(--spacing-md)' }}>
               <label style={label} htmlFor="conclude-reason">Motivo</label>
@@ -194,7 +215,7 @@ export const ConcludeTreatmentModal: React.FC<Props> = ({
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
               <Button variant="secondary" onClick={onClose} disabled={saving}>Volver</Button>
               <Button variant="danger" onClick={onConfirmClick} disabled={!formReady || saving}>
-                {saving ? 'Procesando…' : confirmLabel(summary)}
+                {saving ? 'Procesando…' : isGift ? 'Quitar el regalo' : confirmLabel(summary)}
               </Button>
             </div>
           </>
