@@ -214,6 +214,7 @@ export async function setRolePrivileges(appRole: string, desiredInput: unknown) 
 export const MODULE_LABELS: { [M in ModuleKey]: string } = {
   invoices: 'Facturas',
   inventory: 'Inventario',
+  productSales: 'Ventas de productos',
 };
 
 export const ACTION_LABELS: { [M in ModuleKey]: Record<ModuleAction<M>, string> } = {
@@ -235,6 +236,11 @@ export const ACTION_LABELS: { [M in ModuleKey]: Record<ModuleAction<M>, string> 
     return: 'Registrar devolución',
     counts: 'Ver conteos',
     count: 'Registrar conteo',
+  },
+  productSales: {
+    view: 'Ver ventas y comisiones propias',
+    sell: 'Vender productos',
+    void: 'Anular venta',
   },
 };
 

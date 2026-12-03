@@ -1,5 +1,5 @@
 import api from './api';
-import { AuthResponse, ModuleAccess, User } from '../types';
+import { AuthResponse, ModuleAccess, NO_MODULE_ACCESS, User } from '../types';
 
 export const authService = {
   async login(email: string, password: string): Promise<AuthResponse> {
@@ -30,8 +30,9 @@ export const authService = {
 
   /** Qué módulos (Facturas, Inventario) ve y qué puede hacer según los privilegios de su rol. */
   async getMyModules(): Promise<ModuleAccess> {
-    const response = await api.get<ModuleAccess>('/auth/me/modules');
-    return response.data;
+    const response = await api.get<Partial<ModuleAccess>>('/auth/me/modules');
+    // Un módulo que el servidor no envía (backend anterior) queda sin acceso, no rompe la pantalla.
+    return { ...NO_MODULE_ACCESS, ...response.data };
   },
 
   async updateMe(data: { firstName?: string; lastName?: string; email?: string; sex?: string; themeMode?: 'light' | 'dark' | 'auto' }): Promise<User> {

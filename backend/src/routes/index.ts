@@ -23,6 +23,7 @@ import integrationsRoutes from './integrations.routes';
 import integrationSettingsRoutes from './integrationSettings.routes';
 import publicRoutes from './public.routes';
 import inventoryRoutes from './inventory.routes';
+import productSalesRoutes from './productSales.routes';
 import dbPrivilegesRoutes from './dbPrivileges.routes';
 const router = Router();
 
@@ -58,6 +59,7 @@ router.use('/settings/integrations', integrationSettingsRoutes);
 router.use('/settings', settingsRoutes);
 router.use('/integrations', integrationsRoutes);
 router.use('/inventory', inventoryRoutes);
+router.use('/product-sales', productSalesRoutes);
 router.use('/db-privileges', dbPrivilegesRoutes);
 
 router.get('/health', (_req, res) => {

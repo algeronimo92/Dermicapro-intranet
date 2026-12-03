@@ -109,6 +109,31 @@ export interface CashBoxDay {
     /** El pago se cobró un día anterior al de hoy. */
     fromEarlierDay: boolean;
   }>;
+  /**
+   * Ventas de productos de hoy, aparte de los tratamientos (collected, net y
+   * byMethod de arriba no las incluyen). Las anuladas no suman; las anuladas
+   * hoy se listan, sean de hoy o de otro día. Un backend anterior no lo envía.
+   */
+  productSales?: CashBoxProductSales;
+  /** Todo lo que entró a la caja hoy: neto de tratamientos + ventas de productos. */
+  totalNet?: number;
+}
+
+export interface CashBoxProductSales {
+  collected: number;
+  sales: number;
+  units: number;
+  byMethod: Array<{ method: string; collected: number }>;
+  voided: Array<{
+    id: string;
+    number: string;
+    total: number;
+    createdAt: string;
+    voidedAt: string;
+    reason: string | null;
+    voidedByName: string | null;
+    fromEarlierDay: boolean;
+  }>;
 }
 
 // ============================================

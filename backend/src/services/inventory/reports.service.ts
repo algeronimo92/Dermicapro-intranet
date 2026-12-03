@@ -274,7 +274,9 @@ export async function getRotationReport(
       SELECT product_id AS "productId",
         COALESCE(SUM(quantity) FILTER (WHERE reason = 'adjustment' AND type = 'out'), 0)::int AS "adjOut",
         COALESCE(SUM(quantity) FILTER (WHERE reason = 'adjustment' AND type = 'in'), 0)::int AS "adjIn",
-        COALESCE(SUM(quantity) FILTER (WHERE reason IN ('sale', 'internal_use', 'loss') AND type = 'out'), 0)::int AS "legacyOut",
+        -- Una venta anulada devuelve lo que su venta había sacado.
+        (COALESCE(SUM(quantity) FILTER (WHERE reason IN ('sale', 'internal_use', 'loss') AND type = 'out'), 0)
+          - COALESCE(SUM(quantity) FILTER (WHERE reason = 'sale_void' AND type = 'in'), 0))::int AS "legacyOut",
         COALESCE(SUM(quantity) FILTER (WHERE reason = 'purchase' AND type = 'in'), 0)::int AS "purchased",
         COALESCE(SUM(quantity) FILTER (WHERE reason = 'supplier_return' AND type = 'out'), 0)::int AS "returned",
         (COUNT(*) FILTER (WHERE type = 'out' AND stock_after = 0))::int AS "stockouts"
@@ -450,11 +452,12 @@ export async function listAllMovements(q: MovementQuery, access: MovementAccess,
 export const REASON_LABELS: Record<InventoryMovementReason, string> = {
   initial: 'Inventario inicial',
   purchase: 'Compra',
-  sale: 'Venta (anterior)',
+  sale: 'Venta',
   internal_use: 'Uso interno (anterior)',
   loss: 'Merma (anterior)',
   adjustment: 'Ajuste por conteo',
   supplier_return: 'Devolución al proveedor',
+  sale_void: 'Venta anulada',
 };
 
 export const LOSS_REASON_LABELS: Record<StockLossReason, string> = {
