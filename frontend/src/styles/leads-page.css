@@ -251,7 +251,8 @@
   .leads-row .leads-cell { padding: 0; border: none; width: auto; }
   .leads-cell--patient { grid-column: 1; grid-row: 1; }
   .leads-cell--visit { grid-column: 2; grid-row: 1; text-align: right; }
-  .leads-cell--contact { grid-column: 1 / -1; grid-row: 2; }
+  .leads-cell--contact { grid-column: 1; grid-row: 2; }
+  .leads-cell--spent { grid-column: 2; grid-row: 2; text-align: right; align-items: flex-end; }
   .leads-cell--treatments { grid-column: 1 / -1; grid-row: 3; }
 }
 
@@ -296,4 +297,60 @@
 @container (max-width: 760px) {
   .leads-row .leads-cell--index { display: none; }
   .leads-row .leads-cell--index + .leads-cell--patient { padding-left: 0; }
+}
+
+/* ── Gasto y categorías ── */
+.leads-chip__range {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-normal);
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+
+.leads-tier {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+  background: var(--leads-tier-color);
+}
+
+.leads-tier--vip, .leads-badge--vip { --leads-tier-color: var(--color-warning); }
+.leads-tier--high, .leads-badge--high { --leads-tier-color: var(--color-success); }
+.leads-tier--medium, .leads-badge--medium { --leads-tier-color: var(--color-info, var(--color-primary)); }
+.leads-tier--low, .leads-badge--low { --leads-tier-color: var(--color-text-tertiary); }
+.leads-tier--none, .leads-badge--none { --leads-tier-color: var(--color-border-primary); }
+
+.leads-table th.leads-table__spent { white-space: nowrap; }
+
+.leads-cell--spent { white-space: nowrap; }
+.leads-cell--spent .leads-main,
+.leads-cell--spent .leads-sub { display: block; }
+
+.leads-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+.leads-badge::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--leads-tier-color);
+}
+.leads-badge--vip { color: var(--color-text-primary); }
+
+.leads-money { font-variant-numeric: tabular-nums; font-weight: var(--font-weight-semibold); }
+
+@container (max-width: 760px) {
+  .leads-cell--spent { white-space: normal; }
+}
+
+@media (max-width: 640px) {
+  .leads-chip__range { display: none; }
 }

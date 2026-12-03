@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, Contact, FileDown, FileSpreadsheet, Search } from 'lucide-react';
-import { leadsService, type LeadListResponse, type LeadRecency, type LeadSort } from '../services/leads.service';
+import { leadsService, type LeadListResponse, type LeadRecency, type LeadSort, type SpendTier } from '../services/leads.service';
 import { Pagination } from '../components/Pagination';
 import { Select } from '../components/Select';
 import { TableSkeleton } from '../components/ui/Skeleton';
 import { formatDate } from '../utils/dateUtils';
 import { plural } from '../utils/debtTexts';
-import { agoPhrase, RECENCY_LABELS, RECENCY_ORDER, timeAgoText, treatmentLabel } from '../utils/leadTexts';
+import { formatSoles } from '../utils/money';
+import {
+  agoPhrase, RECENCY_LABELS, RECENCY_ORDER, TIER_LABELS, TIER_ORDER, tierRangeText, timeAgoText, treatmentLabel,
+} from '../utils/leadTexts';
 import '../styles/leads-page.css';
 
 const SORT_OPTIONS = [
@@ -15,6 +18,7 @@ const SORT_OPTIONS = [
   { value: 'oldest', label: 'Más tiempo sin venir primero' },
   { value: 'name', label: 'Por nombre' },
   { value: 'registered', label: 'Registrados más recientes primero' },
+  { value: 'spent', label: 'Más gastado primero' },
 ];
 
 const RECENCY_OPTIONS = [
@@ -22,7 +26,12 @@ const RECENCY_OPTIONS = [
   ...RECENCY_ORDER.map((value) => ({ value, label: RECENCY_LABELS[value] })),
 ];
 
-const SORTS: LeadSort[] = ['recent', 'oldest', 'name', 'registered'];
+const TIER_OPTIONS = [
+  { value: '', label: 'Cualquier gasto' },
+  ...TIER_ORDER.map((value) => ({ value, label: `Gasto: ${TIER_LABELS[value]}` })),
+];
+
+const SORTS: LeadSort[] = ['recent', 'oldest', 'name', 'registered', 'spent'];
 const PAGE_SIZES = [25, 50, 100];
 const SEARCH_DELAY_MS = 350;
 const SHORT_DAY: Intl.DateTimeFormatOptions = { day: '2-digit', month: '2-digit', year: 'numeric' };
@@ -40,6 +49,8 @@ export function LeadsPage() {
   const serviceId = params.get('serviceId') ?? '';
   const recencyParam = params.get('recency') ?? '';
   const recency: LeadRecency | '' = (RECENCY_ORDER as string[]).includes(recencyParam) ? (recencyParam as LeadRecency) : '';
+  const tierParam = params.get('tier') ?? '';
+  const tier: SpendTier | '' = (TIER_ORDER as string[]).includes(tierParam) ? (tierParam as SpendTier) : '';
   const sortParam = params.get('sort') ?? '';
   const sort: LeadSort = (SORTS as string[]).includes(sortParam) ? (sortParam as LeadSort) : 'recent';
   const page = Math.max(1, Number(params.get('page')) || 1);
@@ -74,7 +85,7 @@ export function LeadsPage() {
     return () => clearTimeout(timer);
   }, [searchText, search, setView]);
 
-  const filters = useMemo(() => ({ search, serviceId, recency, sort }), [search, serviceId, recency, sort]);
+  const filters = useMemo(() => ({ search, serviceId, recency, tier, sort }), [search, serviceId, recency, tier, sort]);
 
   const requestKey = JSON.stringify({ filters, page, limit, reloadKey });
   useEffect(() => {
@@ -106,10 +117,10 @@ export function LeadsPage() {
     ...(result?.services ?? []).map((s) => ({ value: s.id, label: `Se hizo ${s.name}` })),
   ], [result?.services]);
 
-  const hasFilters = Boolean(search || serviceId || recency);
+  const hasFilters = Boolean(search || serviceId || recency || tier);
   const clearFilters = () => {
     setSearchText('');
-    setView({ search: '', serviceId: '', recency: '' });
+    setView({ search: '', serviceId: '', recency: '', tier: '' });
   };
   const summary = result?.summary;
   const rows = result?.data ?? [];
@@ -184,6 +195,28 @@ export function LeadsPage() {
         })}
       </div>
 
+      <div className="leads-chips leads-chips--tiers" role="group" aria-label="Categoría por lo gastado">
+        {TIER_ORDER.map((value) => {
+          const active = tier === value;
+          const count = summary?.byTier[value];
+          return (
+            <button
+              key={value}
+              type="button"
+              className={`leads-chip leads-chip--tier${active ? ' leads-chip--active' : ''}`}
+              aria-pressed={active}
+              title={result ? tierRangeText(value, result.tiers) : undefined}
+              onClick={() => setView({ tier: active ? '' : value })}
+            >
+              <span className={`leads-tier leads-tier--${value}`} aria-hidden="true" />
+              {TIER_LABELS[value]}
+              {result && <span className="leads-chip__range">{tierRangeText(value, result.tiers)}</span>}
+              <span className="leads-chip__count">{count ?? '—'}</span>
+            </button>
+          );
+        })}
+      </div>
+
       <div className="leads-filters">
         <label className="leads-search">
           <span className="sr-only">Buscar paciente</span>
@@ -206,6 +239,12 @@ export function LeadsPage() {
           options={RECENCY_OPTIONS}
           value={recency}
           onChange={(e) => setView({ recency: e.target.value })}
+        />
+        <Select
+          aria-label="Categoría por lo gastado"
+          options={TIER_OPTIONS}
+          value={tier}
+          onChange={(e) => setView({ tier: e.target.value })}
         />
         <Select
           aria-label="Orden"
@@ -235,6 +274,7 @@ export function LeadsPage() {
                 {' · '}{plural(result.filtered.requestedTreatments, 'tratamiento pedido', 'tratamientos pedidos')}
                 {' · '}{plural(result.filtered.completedTreatments, 'concluido', 'concluidos')}
                 {' · '}{plural(result.filtered.requestedTreatments - result.filtered.completedTreatments, 'pendiente', 'pendientes')}
+                {' · gastado '}<strong>{formatSoles(result.filtered.spent)}</strong>
               </>
             )}
           </span>
@@ -264,6 +304,7 @@ export function LeadsPage() {
                   <th scope="col">Paciente</th>
                   <th scope="col">Contacto</th>
                   <th scope="col">Última visita</th>
+                  <th scope="col" className="leads-table__spent">Gastado</th>
                   <th scope="col">Tratamientos realizados</th>
                 </tr>
               </thead>
@@ -301,6 +342,23 @@ export function LeadsPage() {
                           <>
                             <span className="leads-main leads-main--muted">Nunca asistió</span>
                             <span className="leads-sub">Registrado {formatDate(lead.registeredAt, SHORT_DAY)}</span>
+                          </>
+                        )}
+                      </td>
+                      <td className="leads-cell leads-cell--spent">
+                        <span className={`leads-badge leads-badge--${lead.tier}`}>{TIER_LABELS[lead.tier]}</span>
+                        {lead.spent.total > 0 && (
+                          <>
+                            <span className="leads-main leads-money">{formatSoles(lead.spent.total)}</span>
+                            <span className="leads-sub">
+                              {lead.spent.products > 0
+                                ? `Trat. ${formatSoles(lead.spent.treatments)} · Prod. ${formatSoles(lead.spent.products)}`
+                                : 'En tratamientos'}
+                            </span>
+                            <span className="leads-sub">Últimos 12 meses: {formatSoles(lead.spent.last12Months)}</span>
+                            {lead.averageTicket !== null && (
+                              <span className="leads-sub">Por visita: {formatSoles(lead.averageTicket)}</span>
+                            )}
                           </>
                         )}
                       </td>

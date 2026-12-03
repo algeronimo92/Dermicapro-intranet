@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { exportLeadsExcel, exportLeadsPdf, getLeads } from '../controllers/leads.controller';
+import { exportLeadsExcel, exportLeadsPdf, getLeads, getSpendTiers, updateSpendTiers } from '../controllers/leads.controller';
 import { authenticate, authorize } from '../middlewares/auth';
 import { ROLES } from '../constants/roles';
 
@@ -15,5 +15,7 @@ router.use(authorize(ROLES.ADMIN));
 router.get('/', getLeads);
 router.get('/export', exportLeadsExcel);
 router.get('/export/pdf', exportLeadsPdf);
+router.get('/tiers', getSpendTiers);
+router.put('/tiers', updateSpendTiers);
 
 export default router;

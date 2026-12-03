@@ -144,7 +144,7 @@ const adminActions = [
   // Deudas pendientes de toda la clínica: sólo administración.
   ['GET', '/debts'], ['GET', '/debts/export'],
   // Leads (datos de contacto de toda la clínica): sólo administración.
-  ['GET', '/leads'], ['GET', '/leads/export'], ['GET', '/leads/export/pdf'],
+  ['GET', '/leads'], ['GET', '/leads/export'], ['GET', '/leads/export/pdf'], ['GET', '/leads/tiers'], ['PUT', '/leads/tiers'],
 ];
 describe.each(['sales', 'medical_staff', 'assistant', 'accountant'])('peticiones directas como %s', role => {
   it.each(adminActions)('deniega %s %s', async (method, path) => {
