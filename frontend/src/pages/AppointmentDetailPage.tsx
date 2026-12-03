@@ -413,7 +413,9 @@ export const AppointmentDetailPage: React.FC = () => {
   const canChangePackage = hasPermission(appointment.status, 'canChangePackage', userRole);
   const roleName = typeof userRole === 'string' ? userRole : userRole?.name;
   const seesCommissions = roleName === Role.admin || roleName === Role.sales;
-  const sellsGoldenOffer = canSellGoldenOffer(roleName, appointment.status);
+  // Si la cita ya tiene una golden offer, no se ofrece venderle otra encima.
+  const sellsGoldenOffer = canSellGoldenOffer(roleName, appointment.status)
+    && !(appointment.appointmentServices ?? []).some((svc) => svc.serviceInstance?.goldenOfferSaleId);
   // Lo que la golden offer puede reemplazar: los tratamientos de hoy que no son ya de una oferta.
   const replaceableTreatments = (appointment.appointmentServices ?? [])
     .filter((svc) => svc.serviceInstance && !svc.serviceInstance.goldenOfferSaleId)
@@ -818,7 +820,11 @@ export const AppointmentDetailPage: React.FC = () => {
                 {
                   id: appSvc.serviceInstance.servicePackageId!,
                   name: appSvc.serviceInstance.service?.name || 'Servicio',
-                  price: Number(appSvc.serviceInstance.servicePackage?.price ?? appSvc.serviceInstance.finalPrice ?? 0),
+                  // Lo que salió de una golden offer lleva el precio de la oferta, no el
+                  // del catálogo: compararlos mostraría un «+5%» que no es un recargo.
+                  price: Number(appSvc.serviceInstance.goldenOfferSaleId && !appSvc.serviceInstance.isGift
+                    ? appSvc.serviceInstance.finalPrice
+                    : appSvc.serviceInstance.servicePackage?.price ?? appSvc.serviceInstance.finalPrice ?? 0),
                   sessions: appSvc.serviceInstance.servicePackage?.sessions || 1,
                 }
               ])

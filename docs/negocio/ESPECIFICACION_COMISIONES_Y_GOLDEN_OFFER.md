@@ -212,7 +212,7 @@ No cambian ninguna regla del dueño: llenan lo que las reglas no decían.
    regalo queda en «Sesiones pendientes» para agendarlo. **Como venta
    adicional**, los dos quedan pendientes de agendar.
 4. **La separación se cobra en el momento de vender** y queda como saldo a favor
-   del paciente (igual que cualquier reserva). No puede pasar del precio de la
+   del paciente (un abono a saldo). No puede pasar del precio de la
    oferta. Se paga con efectivo, Yape, Plin, tarjeta o transferencia.
 5. **La orden de pago de la oferta se crea a mano**, como todas (regla del dueño:
    crear una cita no crea la orden).
@@ -230,15 +230,27 @@ No cambian ninguna regla del dueño: llenan lo que las reglas no decían.
 11. **Seguridad:** las respuestas del sistema ya no incluyen los hashes de
     contraseñas ni de PIN (antes viajaba el del portal del paciente).
 
-## 6.2 Lo que queda fuera
+## 6.2 Agregado después (3 de diciembre)
 
-- **Pantalla para crear y editar golden offers.** La oferta actual se cargó
-  directamente; una oferta nueva hoy la carga soporte. Falta la pantalla de
-  administración.
-- Si el adelanto de una cita se registra **después** de atender la primera
-  sesión, la comisión de cabina no nace sola: se registra con «Agregar comisión».
+- **Pantalla para crear y editar golden offers:** en Servicios, sección «Golden
+  offers» (sólo administración crea, edita y elimina; el resto las ve). Editar
+  una oferta no cambia las ventas ya hechas.
+- **Adelanto registrado después de atender:** si la separación de una cita se
+  registra cuando el paciente ya se hizo la primera sesión, la comisión de
+  cabina que la esperaba nace en ese momento.
+- **La separación de la golden offer es un abono a saldo**, no la «reserva» de
+  la cita: una cita admite una sola reserva y la de hoy suele tenerla ya pagada.
+- **Revisión en navegador** de la venta (como asistente), sesiones pendientes y
+  «Quitar el regalo» en teléfono, y el panel y formulario de administración.
+  Tras la revisión: una cita que ya tiene una golden offer no ofrece venderle
+  otra, y el bioestimulador de la oferta ya no muestra «+5%» junto a su precio.
+
+## 6.3 Lo que queda fuera
+
 - Si la segunda cita de un paquete ya está «en atención», no se puede concluir
   el tratamiento hasta regresarla a «reservada».
+- El aviso de separación para cabina en «Nueva cita» está cubierto por pruebas
+  automáticas, pero no se revisó en navegador.
 
 ---
 

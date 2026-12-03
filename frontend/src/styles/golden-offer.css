@@ -32,9 +32,9 @@
   color: var(--color-text-primary);
 }
 .gof__offer--on { background: var(--color-primary-alpha-10); border-color: var(--color-primary); }
-.gof__offer-head { display: flex; justify-content: space-between; gap: 12px; font-weight: 700; }
+.gof__offer-head { display: flex; justify-content: space-between; gap: 12px; font-weight: 700; width: 100%; }
 .gof__offer-price { white-space: nowrap; }
-.gof__items { display: flex; flex-direction: column; gap: 4px; }
+.gof__items { display: flex; flex-direction: column; gap: 4px; width: 100%; }
 .gof__item {
   display: flex;
   justify-content: space-between;
@@ -75,7 +75,8 @@
 .gof__hint { margin: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); line-height: 1.5; font-weight: 400; }
 .gof__hint--error { color: var(--color-error); font-weight: 600; }
 
-.gof__pay { display: grid; grid-template-columns: minmax(110px, 150px) 1fr; gap: var(--spacing-md); align-items: end; }
+.gof__pay { display: flex; flex-direction: column; gap: var(--spacing-sm); }
+.gof__amount { max-width: 180px; }
 .gof__pay input { width: 100%; }
 .gof__methods { display: flex; flex-wrap: wrap; gap: 6px; }
 .gof__method {
@@ -99,7 +100,7 @@
   border-radius: var(--radius-lg);
 }
 .gof__summary-title { margin: 0 0 4px; font-size: var(--font-size-sm); font-weight: 700; color: var(--color-text-primary); }
-.gof__summary ul { margin: 0 0 6px; padding-left: 18px; font-size: var(--font-size-sm); color: var(--color-text-primary); line-height: 1.6; }
+.gof__summary ul { margin: 0 0 6px; padding-left: 18px; font-size: var(--font-size-xs); color: var(--color-text-primary); line-height: 1.5; }
 
 .gof__actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
 
@@ -123,10 +124,95 @@
 }
 
 @media (max-width: 520px) {
-  .gof__pay { grid-template-columns: 1fr; }
+  .gof__amount { max-width: none; }
   .gof__actions > * { flex: 1 1 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .gof__offer, .gof__method, .gof__choice { transition: none; }
+}
+
+/* ── Golden offers en Servicios (catálogo) ─────────────────────────────── */
+
+.gof-panel {
+  margin-bottom: var(--spacing-lg);
+  padding: var(--spacing-md);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+.gof-panel__head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--spacing-md); flex-wrap: wrap; }
+.gof-panel__title {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 2px;
+  font-size: var(--font-size-base, 1rem); font-weight: 700; color: var(--color-text-primary);
+}
+.gof-panel__list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--spacing-sm); grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
+
+.gof-card {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-primary);
+}
+.gof-card--off { opacity: 0.7; }
+.gof-card__head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.gof-card__name { font-weight: 700; color: var(--color-text-primary); }
+.gof-card__items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.gof-card__items li {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  font-size: var(--font-size-sm); color: var(--color-text-secondary);
+}
+.gof-card__facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; }
+.gof-card__facts dt { font-size: 11px; color: var(--color-text-tertiary); }
+.gof-card__facts dd { margin: 0; font-size: var(--font-size-sm); font-weight: 700; color: var(--color-text-primary); }
+.gof-card__actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* Formulario */
+.gof-form__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(150px, 180px) auto;
+  gap: var(--spacing-sm);
+  align-items: end;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border-secondary);
+}
+.gof-form__service select, .gof-form__price input { width: 100%; }
+.gof-form__gift {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 40px; padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--color-border-primary);
+  font-size: var(--font-size-sm); font-weight: 600; color: var(--color-text-secondary);
+  cursor: pointer; white-space: nowrap;
+}
+.gof-form__gift--on { border-color: var(--color-success-dark); color: var(--color-success-dark); background: var(--color-success-alpha-10); }
+.gof-form__gift input { accent-color: var(--color-success-dark); }
+.gof-form__price .gof-form__free { margin: 0; min-height: 44px; display: flex; align-items: center; font-size: var(--font-size-sm); font-weight: 600; color: var(--color-success-dark); }
+.gof-form__remove {
+  width: 40px; height: 40px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-md);
+  background: transparent;
+  border: 1.5px solid var(--color-border-primary);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.gof-form__remove:disabled { opacity: 0.4; cursor: not-allowed; }
+.gof-form__remove:focus-visible, .gof-form__gift:focus-within { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.gof-form__total { margin: 0; text-align: right; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+.gof-form__total strong { color: var(--color-text-primary); font-size: var(--font-size-base, 1rem); }
+.gof-form__money { display: grid; grid-template-columns: 1fr 1fr; gap: var(--spacing-md); }
+
+@media (max-width: 640px) {
+  .gof-form__row { grid-template-columns: 1fr auto; }
+  .gof-form__service { grid-column: 1 / -1; }
+  .gof-form__price { grid-column: 1 / -1; }
+  .gof-form__money { grid-template-columns: 1fr; }
+  .gof-card__facts { grid-template-columns: 1fr; }
 }
