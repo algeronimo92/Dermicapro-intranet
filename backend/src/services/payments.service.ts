@@ -1,6 +1,7 @@
 import { PaymentMethod, PaymentType, Prisma } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { adjustPatientBalance } from './patientBalance.service';
+import { cancelCommissionsOfVoidedReservation } from './lateReservationCommission.service';
 import { getOrderDebt, getRefundedNet, lockPaymentOrder, recalculatePaymentOrder } from './paymentOrderBalance.service';
 
 /**
@@ -188,6 +189,7 @@ interface VoidablePayment {
   id: string;
   patient_id: string;
   payment_order_id: string | null;
+  appointment_id: string | null;
   payment_type: PaymentType;
   payment_method: PaymentMethod;
   amount_paid: Prisma.Decimal;
@@ -230,7 +232,7 @@ export async function voidPaymentInTx(
   reason: string,
 ): Promise<{ paymentOrderId: string | null }> {
   const rows = await tx.$queryRaw<VoidablePayment[]>`
-    SELECT id, patient_id, payment_order_id, payment_type::text AS payment_type,
+    SELECT id, patient_id, payment_order_id, appointment_id, payment_type::text AS payment_type,
            payment_method::text AS payment_method, amount_paid, voided_at
     FROM payments WHERE id = ${paymentId} FOR UPDATE`;
   if (rows.length === 0) throw new AppError('Pago no encontrado', 404);
@@ -255,6 +257,11 @@ export async function voidPaymentInTx(
     if (error instanceof AppError && error.statusCode === 409 && spent) throw new AppError(spent, 409);
     throw error;
   }
+  // Las comisiones de cabina que dependían de esta separación dejan de valer.
+  await cancelCommissionsOfVoidedReservation(tx, {
+    id: payment.id, appointmentId: payment.appointment_id, paymentType: payment.payment_type,
+  });
+
   console.log(JSON.stringify({
     event: 'payment_voided',
     payment_id: payment.id,

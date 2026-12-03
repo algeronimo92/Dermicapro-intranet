@@ -245,6 +245,39 @@ No cambian ninguna regla del dueño: llenan lo que las reglas no decían.
   Tras la revisión: una cita que ya tiene una golden offer no ofrece venderle
   otra, y el bioestimulador de la oferta ya no muestra «+5%» junto a su precio.
 
+## 6.3 Correcciones tras la revisión completa (3 de diciembre)
+
+Una revisión independiente del código encontró casos que las reglas no
+permiten y que el sistema dejaba pasar. Quedaron así:
+
+1. **La comisión de cabina se decide una sola vez, en la primera sesión
+   atendida del paquete.** Un cambio que no paga ya no termina cobrando «por
+   venta» en la segunda sesión de un x3, ni al registrar después un adelanto.
+2. **El regalo no queda gratis sin su tratamiento pagado.** Con el regalo sin
+   hacer no se puede dejar lo pagado: primero se quita el regalo («No quiere el
+   regalo»). Lo que salió de una golden offer tampoco se borra al quitarlo de
+   una cita: queda pendiente hasta cerrarlo.
+3. **Una golden offer lleva un solo servicio que se cobra**; los demás van de
+   regalo. Con dos cobrados se habría pagado la comisión dos veces.
+4. **Una asistente sólo puede quitar un tratamiento si la oferta ocupa su
+   lugar**, y la venta no se combina con otros cambios de la cita.
+5. **Anular una separación cancela la comisión de cabina pendiente que dependía
+   de ella** (la de la oferta, o la de lo que cabina agendó). Si ya estaba
+   aprobada o pagada no se toca: la revisa administración. Con un adelanto
+   nuevo, vuelve a nacer.
+6. **El servicio de interés que separó alguien de cabina también exige la
+   separación de S/ 30** cuando se cambia en cabina.
+7. **No se puede vender dos golden offers en la misma cita** (un doble clic ya
+   no cobra dos separaciones).
+8. **La separación de S/ 30 sólo se reparte entre tratamientos que le
+   comisionan a cabina** y que se agendaron por primera vez en esa cita: un
+   «Control» o un paquete reagendado de otra cita no piden la suya.
+9. **En el reparto de los S/ 50, la golden offer es siempre la que reemplaza al
+   servicio de interés**, aunque cabina haya agregado antes otra venta; y si
+   quedaron dos servicios de interés sin hacer, se descuentan los dos.
+10. **Deshacer una conclusión no devuelve a regalo un HIFU ya cobrado y pagado
+    en otra orden**: primero se corrige ese pago.
+
 ## 6.3 Lo que queda fuera
 
 - Si la segunda cita de un paquete ya está «en atención», no se puede concluir

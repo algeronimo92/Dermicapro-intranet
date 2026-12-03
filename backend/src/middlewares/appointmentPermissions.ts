@@ -66,10 +66,15 @@ export const authorizeAppointment = (action: Action) => async (
         const onlySellsGoldenOffer = role === ROLES.ASSISTANT
           && appointment.status === 'in_progress'
           && req.body?.scheduledDate === undefined && req.body?.durationMinutes === undefined
-          && operations !== null && typeof operations === 'object' && operations.goldenOffer !== undefined
+          && operations !== null && typeof operations === 'object'
+          // Una venta de verdad: `goldenOffer: null` no vende nada y dejaría pasar sólo el borrado.
+          && operations.goldenOffer !== null && typeof operations.goldenOffer === 'object'
+          && typeof operations.goldenOffer.goldenOfferId === 'string'
           && Object.keys(operations).every((key) => key === 'goldenOffer' || key === 'toDelete')
           && (operations.toDelete === undefined
-            || (Array.isArray(operations.toDelete) && operations.toDelete.length <= 1));
+            || (Array.isArray(operations.toDelete) && operations.toDelete.length <= 1
+              // Quitar un tratamiento sólo si la oferta ocupa su lugar en la cita.
+              && (operations.toDelete.length === 0 || operations.goldenOffer.scheduleToday === true)));
         allowed = isStaff
           && (!editsDetails || isAdmin || (editable && (isSales || isMedical)) || onlySellsGoldenOffer);
         const targetStatus = req.body?.status;

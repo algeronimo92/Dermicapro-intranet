@@ -35,6 +35,8 @@ describe('formulario de golden offer', () => {
     expect(offerDraftError({ ...draft, items: [draft.items[0], { ...draft.items[1], servicePackageId: '' }] }))
       .toBe('Elija el servicio de cada fila, o quite la fila que sobra');
     expect(offerDraftError({ ...draft, items: [draft.items[1]] })).toBe('La oferta necesita al menos un servicio que se cobre');
+    expect(offerDraftError({ ...draft, items: [draft.items[0], { key: 'c', servicePackageId: 'otro', price: '300', isGift: false }] }))
+      .toBe('La oferta lleva un solo servicio que se cobra; marque los demás como regalo');
     expect(offerDraftError({ ...draft, items: [draft.items[0], { ...draft.items[1], servicePackageId: 'bio' }] }))
       .toBe('El mismo servicio está dos veces en la oferta');
     expect(offerDraftError({ ...draft, items: [{ ...draft.items[0], price: '' }, draft.items[1]] }))

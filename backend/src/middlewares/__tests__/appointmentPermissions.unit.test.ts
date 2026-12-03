@@ -80,3 +80,36 @@ it('con el estado esperado correcto decide igual que siempre', async () => {
   await authorizeAppointment('edit')({ params: { id: 'appointment' }, user: { id: 'self', roleName: 'admin' }, body } as unknown as Request, res, next);
   expect(next).toHaveBeenCalledTimes(1);
 });
+
+describe('asistente y golden offer: puede venderla, y nada más', () => {
+  const sale = { goldenOfferId: 'offer', reservationAmount: 500, reservationPaymentMethod: 'cash' };
+  const allowed = async (body: unknown, status = 'in_progress', role = 'assistant') => {
+    find.mockResolvedValue({ status });
+    const req = { params: { id: 'appointment' }, user: { id: 'self', roleName: role }, body } as unknown as Request;
+    const next = jest.fn();
+    await authorizeAppointment('edit')(req, response(), next);
+    return next.mock.calls.length === 1;
+  };
+
+  it('vende la oferta además de lo que vino a hacerse', async () => {
+    expect(await allowed({ sessionOperations: { goldenOffer: { ...sale, scheduleToday: false } } })).toBe(true);
+  });
+
+  it('la vende como cambio: quita un tratamiento sólo si la oferta ocupa su lugar', async () => {
+    expect(await allowed({ sessionOperations: { toDelete: ['s1'], goldenOffer: { ...sale, scheduleToday: true } } })).toBe(true);
+    expect(await allowed({ sessionOperations: { toDelete: ['s1'], goldenOffer: { ...sale, scheduleToday: false } } })).toBe(false);
+    expect(await allowed({ sessionOperations: { toDelete: ['s1', 's2'], goldenOffer: { ...sale, scheduleToday: true } } })).toBe(false);
+  });
+
+  it('sin una venta de verdad no puede quitar tratamientos', async () => {
+    expect(await allowed({ sessionOperations: { goldenOffer: null, toDelete: ['s1'] } })).toBe(false);
+    expect(await allowed({ sessionOperations: { goldenOffer: {}, toDelete: ['s1'] } })).toBe(false);
+    expect(await allowed({ sessionOperations: { toDelete: ['s1'] } })).toBe(false);
+  });
+
+  it('no puede colar otros cambios junto con la venta, ni vender fuera de la atención', async () => {
+    expect(await allowed({ sessionOperations: { goldenOffer: { ...sale, scheduleToday: false }, toCreate: [{}] } })).toBe(false);
+    expect(await allowed({ scheduledDate: '2026-12-10', sessionOperations: { goldenOffer: { ...sale, scheduleToday: false } } })).toBe(false);
+    expect(await allowed({ sessionOperations: { goldenOffer: { ...sale, scheduleToday: false } } }, 'reserved')).toBe(false);
+  });
+});

@@ -100,7 +100,7 @@ export const GoldenOfferFormModal: React.FC<Props> = ({ isOpen, offer, services,
 
         <fieldset className="gof__field">
           <legend>¿Qué incluye?</legend>
-          <p className="gof__hint">Escriba el precio que cada servicio tiene dentro de la oferta. El regalo va gratis y se muestra como «Regalo».</p>
+          <p className="gof__hint">Un servicio se cobra, con el precio de toda la oferta; los demás van de regalo y se muestran como «Regalo».</p>
           {draft.items.map((item, index) => {
             const reference = item.servicePackageId ? listPrice(item.servicePackageId) : null;
             return (
@@ -155,8 +155,8 @@ export const GoldenOfferFormModal: React.FC<Props> = ({ isOpen, offer, services,
             );
           })}
           <div>
-            <button type="button" className="pkg-action-btn" disabled={saving} onClick={() => patch({ items: [...draft.items, newItemDraft(false)] })}>
-              <Plus size={14} aria-hidden="true" /> Agregar otro servicio
+            <button type="button" className="pkg-action-btn" disabled={saving} onClick={() => patch({ items: [...draft.items, newItemDraft(true)] })}>
+              <Plus size={14} aria-hidden="true" /> Agregar otro regalo
             </button>
           </div>
           <p className="gof-form__total" data-testid="golden-offer-form-total">
