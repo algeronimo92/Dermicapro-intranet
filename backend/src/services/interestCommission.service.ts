@@ -8,6 +8,7 @@ import {
   sellerRoleName,
 } from './commission.service';
 import { SALE_ORIGIN } from './appointmentInterest.service';
+import { appointmentHasCabinReservation } from './cabinReservation.service';
 
 type Tx = Prisma.TransactionClient;
 
@@ -18,6 +19,8 @@ export interface AttendedPackage {
   createdAt?: Date;
   /** El regalo de una golden offer. */
   isGift?: boolean | null;
+  /** Salió de una venta de golden offer. */
+  goldenOfferSaleId?: string | null;
   service: { name: string };
 }
 
@@ -85,7 +88,10 @@ export function cabinChangeAssignments<T>(
   const soldInCabin = attendedPackages
     .filter((pkg) => pkg.saleOrigin === SALE_ORIGIN.UPSELL && !pkg.isGift)
     .sort((a, b) =>
-      (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0) || a.id.localeCompare(b.id));
+      // Una golden offer que está en la cita se vendió como cambio: ocupa el
+      // lugar del servicio de interés antes que cualquier otra venta de cabina.
+      Number(!!b.goldenOfferSaleId) - Number(!!a.goldenOfferSaleId)
+      || (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0) || a.id.localeCompare(b.id));
   return new Map(
     soldInCabin.slice(0, unperformedInterests.length).map((pkg, index) => [pkg.id, unperformedInterests[index]]),
   );
@@ -99,11 +105,39 @@ export function cabinChangePackageIds(
   return new Set(cabinChangeAssignments(attendedPackages, Array.from({ length: unperformedInterests })).keys());
 }
 
-/** La comisión de un servicio de interés que no se hizo, con el cuadro que le toca a quien lo separó. */
+/**
+ * La comisión de un servicio de interés que no se hizo, con el cuadro que le
+ * toca a quien lo separó. Si lo separó alguien de cabina, sólo paga cuando la
+ * cita se separó con el adelanto mínimo (lo mismo que se le exige por el camino
+ * normal): sin él, el monto es 0.
+ */
 export async function interestCommissionFor(tx: Tx, interest: UnperformedInterest) {
   const scheme = commissionSchemeFor(await sellerRoleName(tx, interest.sellerId), false);
   const effective = resolveEffectiveCommission(commissionSettingsOf(interest.servicePackage, scheme));
-  return { scheme, ...calculateCommissionAmount(interest.price, effective) };
+  const calculated = calculateCommissionAmount(interest.price, effective);
+  if (scheme !== 'sales' && calculated.commissionAmount > 0
+    && !(await appointmentHasCabinReservation(tx, interest.appointmentId))) {
+    return { scheme, commissionRate: calculated.commissionRate, commissionAmount: 0 };
+  }
+  return { scheme, ...calculated };
+}
+
+/**
+ * Lo que cobra quien separó la cita por los servicios de interés que una
+ * golden offer reemplazó: el suyo (`replaced`) y los que ninguna otra venta de
+ * cabina ocupó. Es lo que se descuenta de la comisión total de la oferta.
+ */
+export async function sellerShareOfGoldenOffer(
+  tx: Tx,
+  replaced: UnperformedInterest,
+  unperformed: readonly UnperformedInterest[],
+  assignments: ReadonlyMap<string, UnperformedInterest>,
+): Promise<number> {
+  const taken = new Set([...assignments.values()].map((interest) => interest.id));
+  const mine = [replaced, ...unperformed.filter((interest) => !taken.has(interest.id))];
+  let total = 0;
+  for (const interest of mine) total += (await interestCommissionFor(tx, interest)).commissionAmount;
+  return total;
 }
 
 /**

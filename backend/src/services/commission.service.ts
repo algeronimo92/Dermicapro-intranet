@@ -14,7 +14,15 @@ export const SYSTEM_CANCEL_REASON = {
   DUPLICATE_PER_SESSION: 'duplicate_per_session',
   /** Se deshizo la atención de la cita que la generó; puede nacer otra. */
   APPOINTMENT_REVERTED: 'appointment_reverted',
+  /** Se anuló la separación (adelanto) de la que dependía; puede nacer otra con un adelanto válido. */
+  RESERVATION_VOIDED: 'reservation_voided',
 } as const;
+
+/** Cancelaciones del sistema que no cuentan: dejan nacer otra comisión del mismo paquete. */
+const REBORN_CANCEL_REASONS: string[] = [
+  SYSTEM_CANCEL_REASON.APPOINTMENT_REVERTED,
+  SYSTEM_CANCEL_REASON.RESERVATION_VOIDED,
+];
 
 /**
  * Las comisiones que atan a su paquete: todas, salvo la que el sistema canceló
@@ -23,7 +31,7 @@ export const SYSTEM_CANCEL_REASON = {
 export const BINDING_COMMISSIONS = {
   OR: [
     { systemCancelReason: null },
-    { systemCancelReason: { not: SYSTEM_CANCEL_REASON.APPOINTMENT_REVERTED } },
+    { systemCancelReason: { notIn: REBORN_CANCEL_REASONS } },
   ],
 } satisfies Prisma.CommissionWhereInput;
 
@@ -305,7 +313,7 @@ export async function ensurePackageCommission(
       // Con NULL, "distinto de" no se cumple en SQL: hay que pedirlo aparte.
       OR: [
         { systemCancelReason: null },
-        { systemCancelReason: { not: SYSTEM_CANCEL_REASON.APPOINTMENT_REVERTED } },
+        { systemCancelReason: { notIn: REBORN_CANCEL_REASONS } },
       ],
     },
     select: { id: true },
@@ -324,6 +332,7 @@ export async function ensurePackageCommission(
   if (paidAsInterest) return null;
 
   if (serviceInstance.goldenOfferSaleId) {
+    if (!(await isFirstAttendedAppointment(tx, serviceInstance.id, appointmentId))) return null;
     return createGoldenOfferCommission(tx, serviceInstance, appointmentId, options);
   }
 
@@ -331,6 +340,14 @@ export async function ensurePackageCommission(
     await sellerRoleName(tx, serviceInstance.createdById),
     options.replacedInterest === true,
   );
+  // La comisión de cabina se decide una sola vez, en la primera sesión atendida
+  // del paquete: ahí se sabe si fue un cambio (no paga) o una venta. Si entonces
+  // no pagó, una sesión posterior no la crea: en esa otra cita ya no hay un
+  // servicio de interés que comparar y el cambio pasaría por venta. Tampoco se
+  // crea para lo vendido en cabina antes de que existieran estos cuadros.
+  if (scheme !== 'sales' && !(await isFirstAttendedAppointment(tx, serviceInstance.id, appointmentId))) {
+    return null;
+  }
   const baseAmount = serviceInstance.finalPrice;
   const effectiveCommission = resolveEffectiveCommission(commissionSettingsOf(serviceInstance.servicePackage, scheme));
   const { commissionRate, commissionAmount } = calculateCommissionAmount(baseAmount, effectiveCommission);
@@ -399,6 +416,21 @@ async function createGoldenOfferCommission(
         : `Golden offer: venta de ${serviceInstance.service.name}`,
     },
   });
+}
+
+/** ¿`appointmentId` es la cita en que el paquete tuvo su primera sesión atendida? */
+async function isFirstAttendedAppointment(
+  tx: Prisma.TransactionClient,
+  serviceInstanceId: string,
+  appointmentId: string,
+): Promise<boolean> {
+  const first = await tx.session.findFirst({
+    where: { serviceInstanceId, deletedAt: null, appointment: { status: 'attended' } },
+    orderBy: [{ appointment: { attendedAt: 'asc' } }, { appointment: { scheduledDate: 'asc' } }, { appointmentId: 'asc' }],
+    select: { appointmentId: true },
+  });
+  // Sin ninguna sesión atendida a la vista (el llamador aún no la marcó): es la primera.
+  return first === null || first.appointmentId === appointmentId;
 }
 
 const COMMISSION_NOTE: Record<CommissionScheme, (serviceName: string) => string> = {

@@ -15,6 +15,7 @@ import {
 } from '../../services/interestCommission.service';
 import { createManualCommission } from '../../services/manualCommission.service';
 import { ensureCommissionsAfterReservation } from '../../services/lateReservationCommission.service';
+import { voidPaymentInTx } from '../../services/payments.service';
 import { getCommissionReleases } from '../../services/commissionRelease.service';
 
 /**
@@ -177,6 +178,8 @@ const manual = (db: PrismaClient, appointmentId: string, serviceInstanceId: stri
 /** La separación (adelanto) de una cita: lo que se exige al personal de cabina para comisionar lo que agenda. */
 async function reserve(db: PrismaClient, appointmentId: string, amount: number, extra: { voided?: boolean } = {}) {
   const { patientId } = await db.appointment.findUniqueOrThrow({ where: { id: appointmentId }, select: { patientId: true } });
+  // Como en la aplicación: una reserva viva queda como saldo a favor del paciente.
+  if (!extra.voided) await db.patient.update({ where: { id: patientId }, data: { accountBalance: { increment: amount } } });
   return db.payment.create({
     data: {
       patientId, appointmentId, amountPaid: amount, paymentMethod: 'cash', paymentType: 'reservation',
@@ -570,6 +573,133 @@ describe('separación mínima: lo que cabina agenda sólo comisiona con el adela
 
     expect(automatic[0]).toMatchObject({ salesPersonId: sellerId, scheme: 'sales' });
     expect(automatic[1]).toMatchObject({ salesPersonId: cabinId, scheme: 'cabin_sale' });
+  });
+});
+
+describe('la comisión de cabina se decide una sola vez, en la primera sesión atendida', () => {
+  dbIt('un cambio en cabina que no paga (cuadro «por cambio» en 0) no cobra «por venta» en la segunda sesión', async (db) => {
+    // bioX2NoChange: cambio S/ 0, venta S/ 50.
+    await db.servicePackage.update({ where: { id: bioX2 }, data: { cabinChangeCommissionFixedAmount: 0 } });
+    try {
+      const { patientId, appointmentId, bio } = await changedInCabin(db, { what: 'bioX2' });
+      expect((await attend(db, appointmentId, [bio])).automatic).toEqual([null]);
+
+      const second = await book(db, patientId, [], 'attended');
+      await db.session.create({ data: { appointmentId: second, serviceInstanceId: bio.id, sessionNumber: 2 } });
+
+      expect((await attend(db, second, [bio])).automatic).toEqual([null]);
+      expect(await db.commission.count({ where: { serviceInstanceId: bio.id } })).toBe(0);
+    } finally {
+      await db.servicePackage.update({ where: { id: bioX2 }, data: { cabinChangeCommissionFixedAmount: 30 } });
+    }
+  });
+
+  dbIt('ese mismo cambio tampoco cobra si después se registra un adelanto en la cita', async (db) => {
+    await db.servicePackage.update({ where: { id: bioX2 }, data: { cabinChangeCommissionFixedAmount: 0 } });
+    try {
+      const { appointmentId, bio } = await changedInCabin(db, { what: 'bioX2' });
+      await attend(db, appointmentId, [bio]);
+      await reserve(db, appointmentId, 30);
+
+      const created = await db.$transaction((tx) => ensureCommissionsAfterReservation(tx, appointmentId));
+
+      expect(created.filter((c) => c.serviceInstanceId === bio.id)).toEqual([]);
+    } finally {
+      await db.servicePackage.update({ where: { id: bioX2 }, data: { cabinChangeCommissionFixedAmount: 30 } });
+    }
+  });
+
+  dbIt('a la vendedora no le cambia: si su comisión no nació en la primera sesión, nace en la siguiente', async (db) => {
+    const patientId = await newPatient(db);
+    const bio = await sell(db, patientId, 'bioX2');
+    const first = await book(db, patientId, [bio.id], 'attended'); // atendida antes, sin comisión
+    const second = await book(db, patientId, [], 'attended');
+    await db.session.create({ data: { appointmentId: second, serviceInstanceId: bio.id, sessionNumber: 2 } });
+    await db.appointment.update({ where: { id: first }, data: { attendedAt: new Date(Date.now() - 86_400_000) } });
+
+    expect((await attend(db, second, [bio])).automatic[0]).toMatchObject({ salesPersonId: sellerId, scheme: 'sales' });
+  });
+});
+
+describe('separación: quién la comparte y qué pasa si se anula', () => {
+  dbIt('un tratamiento que no paga comisión a cabina no pide su propia separación', async (db) => {
+    const patientId = await newPatient(db);
+    const bio = await sell(db, patientId, 'bioX2', { createdById: cabinId });
+    const hifu = await sell(db, patientId, 'hifu', { createdById: cabinId }); // HIFU sin cuadros de cabina
+    const appointmentId = await book(db, patientId, [bio.id, hifu.id], 'attended');
+    await reserve(db, appointmentId, 30);
+
+    const { automatic } = await attend(db, appointmentId, [bio, hifu]);
+
+    expect(automatic[0]).toMatchObject({ salesPersonId: cabinId, scheme: 'cabin_sale' });
+    expect(automatic[1]).toBeNull();
+  });
+
+  dbIt('un paquete reagendado trae su separación de la cita original: no le quita la suya al nuevo', async (db) => {
+    const patientId = await newPatient(db);
+    const old = await sell(db, patientId, 'bioX2', { createdById: cabinId });
+    const missed = await book(db, patientId, [old.id], 'reserved');
+    await reserve(db, missed, 30);
+    await db.appointment.update({ where: { id: missed }, data: { status: 'no_show', createdAt: new Date(Date.now() - 86_400_000) } });
+    const fresh = await sell(db, patientId, 'bioX2', { createdById: cabinId });
+    const again = await book(db, patientId, [old.id, fresh.id], 'attended');
+    await reserve(db, again, 30);
+
+    const { automatic } = await attend(db, again, [old, fresh]);
+
+    expect(automatic.map((c) => Number(c!.commissionAmount))).toEqual([50, 50]);
+  });
+
+  dbIt('anular el adelanto cancela la comisión pendiente de cabina; con un adelanto nuevo vuelve a nacer', async (db) => {
+    const patientId = await newPatient(db);
+    const bio = await sell(db, patientId, 'bioX2', { createdById: cabinId });
+    const appointmentId = await book(db, patientId, [bio.id], 'attended');
+    const payment = await reserve(db, appointmentId, 30);
+    const born = (await attend(db, appointmentId, [bio])).automatic[0]!;
+
+    await db.$transaction((tx) => voidPaymentInTx(tx, payment.id, adminId, 'Se registró por error'));
+
+    expect(await db.commission.findUniqueOrThrow({ where: { id: born.id } }))
+      .toMatchObject({ status: 'cancelled', systemCancelReason: 'reservation_voided' });
+
+    await reserve(db, appointmentId, 30);
+    const again = await db.$transaction((tx) => ensureCommissionsAfterReservation(tx, appointmentId));
+    expect(again).toHaveLength(1);
+    expect(again[0]).toMatchObject({ salesPersonId: cabinId, status: 'pending' });
+  });
+
+  dbIt('anular el adelanto no toca la comisión de la vendedora', async (db) => {
+    const patientId = await newPatient(db);
+    const bio = await sell(db, patientId, 'bioX2');
+    const appointmentId = await book(db, patientId, [bio.id], 'attended');
+    const payment = await reserve(db, appointmentId, 30);
+    const born = (await attend(db, appointmentId, [bio])).automatic[0]!;
+
+    await db.$transaction((tx) => voidPaymentInTx(tx, payment.id, adminId, 'Se registró por error'));
+
+    expect(await db.commission.findUniqueOrThrow({ where: { id: born.id } })).toMatchObject({ status: 'pending' });
+  });
+
+  dbIt('el servicio de interés que separó alguien de cabina sin adelanto no le comisiona al cambiarse', async (db) => {
+    const patientId = await newPatient(db);
+    const interest = await sell(db, patientId, 'bioX2', { createdById: cabinId });
+    const appointmentId = await book(db, patientId, [interest.id]);
+    await db.appointment.update({ where: { id: appointmentId }, data: { createdById: cabinId } });
+    await db.$transaction((tx) => addAppointmentInterests(tx, appointmentId, [interest.id]));
+    await db.session.deleteMany({ where: { serviceInstanceId: interest.id } });
+    await db.serviceInstance.delete({ where: { id: interest.id } });
+    const done = await sell(db, patientId, 'hifu', { createdById: adminId, saleOrigin: 'upsell' });
+    await db.session.create({ data: { appointmentId, serviceInstanceId: done.id, sessionNumber: 1 } });
+    await db.appointment.update({ where: { id: appointmentId }, data: { status: 'attended' } });
+
+    expect((await attend(db, appointmentId, [done])).interest).toEqual([]);
+
+    // Con el adelanto mínimo sí: S/ 50 de su cuadro «por venta».
+    await db.commission.deleteMany({ where: { appointmentId } });
+    await reserve(db, appointmentId, 30);
+    const { interest: paid } = await attend(db, appointmentId, [done]);
+    expect(paid).toHaveLength(1);
+    expect(paid[0]).toMatchObject({ salesPersonId: cabinId, scheme: 'cabin_sale' });
   });
 });
 

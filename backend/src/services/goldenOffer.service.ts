@@ -3,6 +3,7 @@ import { AppError } from '../middlewares/errorHandler';
 import { ROLES } from '../constants/roles';
 import { soldPackageSnapshot } from './servicePackagePricing';
 import { SALE_ORIGIN } from './appointmentInterest.service';
+import { adjustPatientBalance } from './patientBalance.service';
 
 type Tx = Prisma.TransactionClient;
 type Decimal = Prisma.Decimal;
@@ -117,8 +118,14 @@ export function parseGoldenOfferInput(body: unknown): GoldenOfferInput {
     const price = isGift ? 0 : amount(item.price, 'El precio de cada servicio de la golden offer');
     return { servicePackageId: item.servicePackageId, price, isGift };
   });
-  if (!items.some((item) => !item.isGift)) {
+  const charged = items.filter((item) => !item.isGift).length;
+  if (charged === 0) {
     throw new AppError('La golden offer debe incluir al menos un servicio que se cobre', 400);
+  }
+  // La comisión de la oferta y el cobro del regalo cuelgan de lo que se cobra:
+  // con dos servicios cobrados se pagaría la comisión dos veces.
+  if (charged > 1) {
+    throw new AppError('La golden offer lleva un solo servicio que se cobra; los demás van de regalo', 400);
   }
   if (new Set(items.map((item) => item.servicePackageId)).size !== items.length) {
     throw new AppError('Un mismo paquete no puede ir dos veces en la golden offer', 400);
@@ -261,6 +268,9 @@ export async function sellGoldenOffer(
     include: { items: { orderBy: { position: 'asc' }, include: { servicePackage: true } } },
   });
   if (!offer) throw new AppError('Esa golden offer ya no está disponible', 404);
+  // Un doble envío del formulario no vende dos veces (el llamador tiene la cita bloqueada).
+  const alreadySold = await tx.goldenOfferSale.findFirst({ where: { appointmentId }, select: { id: true } });
+  if (alreadySold) throw new AppError('En esta cita ya se vendió una golden offer', 409);
   if (offer.items.some((item) => !item.servicePackage.isActive || item.servicePackage.deletedAt)) {
     throw new AppError('La golden offer incluye un servicio que ya no se vende. Avise a administración', 409);
   }
@@ -289,11 +299,6 @@ export async function sellGoldenOffer(
     },
     select: { id: true },
   });
-  await tx.patient.update({
-    where: { id: patientId },
-    data: { accountBalance: { increment: request.reservationAmount } },
-  });
-
   const sale = await tx.goldenOfferSale.create({
     data: {
       goldenOfferId: offer.id,
@@ -335,6 +340,9 @@ export async function sellGoldenOffer(
     }
     packages.push({ id: created.id, isGift: item.isGift, scheduledToday });
   }
+
+  // El saldo del paciente va al final (orden de bloqueos de todo el sistema).
+  await adjustPatientBalance(tx, patientId, new Prisma.Decimal(request.reservationAmount));
 
   console.log(JSON.stringify({
     event: 'golden_offer_sold',
