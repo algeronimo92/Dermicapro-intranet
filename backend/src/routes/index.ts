@@ -11,6 +11,7 @@ import paymentOrdersRoutes from './paymentOrders.routes';
 import paymentsRoutes from './payments.routes';
 import balanceWithdrawalsRoutes from './balanceWithdrawals.routes';
 import debtsRoutes from './debts.routes';
+import leadsRoutes from './leads.routes';
 import invoicesRoutes from './invoices.routes';
 import commissionsRoutes from './commissions.routes';
 import dashboardRoutes from './dashboard.routes';
@@ -22,6 +23,7 @@ import integrationsRoutes from './integrations.routes';
 import integrationSettingsRoutes from './integrationSettings.routes';
 import publicRoutes from './public.routes';
 import inventoryRoutes from './inventory.routes';
+import productSalesRoutes from './productSales.routes';
 import dbPrivilegesRoutes from './dbPrivileges.routes';
 const router = Router();
 
@@ -45,6 +47,7 @@ router.use('/payment-orders', paymentOrdersRoutes);
 router.use('/payments', paymentsRoutes);
 router.use('/balance-withdrawals', balanceWithdrawalsRoutes);
 router.use('/debts', debtsRoutes);
+router.use('/leads', leadsRoutes);
 router.use('/invoices', invoicesRoutes);
 router.use('/commissions', commissionsRoutes);
 router.use('/dashboard', dashboardRoutes);
@@ -56,6 +59,7 @@ router.use('/settings/integrations', integrationSettingsRoutes);
 router.use('/settings', settingsRoutes);
 router.use('/integrations', integrationsRoutes);
 router.use('/inventory', inventoryRoutes);
+router.use('/product-sales', productSalesRoutes);
 router.use('/db-privileges', dbPrivilegesRoutes);
 
 router.get('/health', (_req, res) => {

@@ -46,10 +46,20 @@ server {
         add_header Cache-Control "public, immutable";
     }
 
-    # SPA routing - serve index.html for all routes
+    # SPA routing - serve index.html for all routes (y /version.json).
+    # no-store y no no-cache: con no-cache el navegador guarda index.html y lo
+    # reutiliza al restaurar pestañas o ir atrás/adelante sin preguntar al
+    # servidor; ese index viejo pide los JS/CSS viejos (immutable, 1 año) y se
+    # veía el ERP de antes del rediseño. Así el HTML nunca queda guardado.
+    # Las cabeceras de seguridad se repiten aquí porque un add_header dentro de
+    # una location hace que nginx ignore las del bloque server.
     location / {
         try_files $uri $uri/ /index.html;
-        add_header Cache-Control "no-cache";
+        add_header Cache-Control "no-store, max-age=0" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-XSS-Protection "1; mode=block" always;
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     }
 
     # Health check endpoint

@@ -301,6 +301,27 @@ export function clinicDayStartUtc(dateKey: string): Date {
 }
 
 /**
+ * Rango de consulta para días de la clínica: `dateFrom` y `dateTo` (YYYY-MM-DD)
+ * son días del calendario de la clínica, los dos incluidos.
+ *
+ * `prepareDateRange` los toma como días UTC: con «hasta el 31» dejaba fuera las
+ * citas del 31 desde las 7:00 p. m. (ya son día 1 en UTC) y con «desde el 1»
+ * traía las de la noche del día anterior. Una fecha ilegible devuelve `null`.
+ */
+export function clinicDayRange(dateFrom?: string, dateTo?: string): { gte?: Date; lt?: Date } | null {
+  const range: { gte?: Date; lt?: Date } = {};
+  if (dateFrom) {
+    if (!isValidDateString(dateFrom)) return null;
+    range.gte = clinicDayStartUtc(dateFrom);
+  }
+  if (dateTo) {
+    if (!isValidDateString(dateTo)) return null;
+    range.lt = clinicDayStartUtc(shiftDateKey(dateTo, 1));
+  }
+  return range;
+}
+
+/**
  * Clave del día actual en hora de la clínica
  */
 export function clinicTodayKey(now: Date = new Date()): string {

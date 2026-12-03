@@ -68,22 +68,19 @@ make clean-all  # Remove everything including images
 
 ### Production Deployment
 
-```bash
-# Build for production
-make prod-build
+Production is deployed by CI on every push to `main`: it runs
+`scripts/deploy-prod.sh` on the VPS (blue/green, no downtime). Files:
+- `docker-compose.prod-app.yml` - backend + frontend of one color
+  (`COLOR=blue|green`, project `dermicapro-<color>`, containers
+  `dermicapro-backend-<color>` / `dermicapro-frontend-<color>`)
+- `docker-compose.prod-db.yml` - the permanent database (`dermicapro-db-prod`)
+- `traefik/` - the reverse proxy with Let's Encrypt; the route for the domain is
+  written by `deploy-prod.sh` to `traefik/dynamic/production.yml` (not in git,
+  `priority: 1000`). No container may claim the domain with Traefik labels
+- `docker-compose.observability.yml` - monitoring stack (see OBSERVABILIDAD.md)
 
-# Start production services
-make prod-up
-
-# Stop production services
-make prod-down
-```
-
-The production configuration (`docker-compose.prod.yml`) includes:
-- Nginx with SSL/HTTPS support (Let's Encrypt certificates)
-- Optimized builds (no hot-reload, minified assets)
-- Production-grade healthchecks
-- Persistent volumes for database and uploads
+Never start or delete projects from Hostinger's Docker Manager: deleting one
+removes `/docker/dermicapro-intranet` (the repo, `.env` and Traefik route).
 
 ### Local Development (Without Docker)
 
@@ -185,8 +182,9 @@ App.tsx (routing) → Pages → Components
 - `Payment` - Payment records with various types
 - `Commission` - Sales commissions
 - `SystemSetting` - Key/value configuration
-- `Product` - What the clinic keeps in stock: `kind` is `retail` (dermocosmetics for sale) or `supply` (clinic supplies: gloves, syringes...), each kind with its own categories (`categoryFitsKind`). Has photo, optional sale price (inventory only tracks stock for now; no sales), `stock`, `minStock` (stock alert: `stock <= minStock`) and optional `targetStock` (reference of how far to restock; nothing computes a suggested quantity from it). A product is created only from Registrar compra ("Producto nuevo", same `POST /inventory/products`), always with stock 0 (the API rejects `initialStock`/`stock`/`invoiceId`); the purchase adds its units. Productos only lists and edits
-- `InventoryMovement` - Immutable stock history (in/out + reason); `Product.stock` only changes together with a movement. Inventory is only inventory: no sales and no manual in/out; stock changes only through purchases, supplier returns and stock counts
+- `Product` - What the clinic keeps in stock: `kind` is `retail` (dermocosmetics for sale) or `supply` (clinic supplies: gloves, syringes...), each kind with its own categories (`categoryFitsKind`). Has photo, optional sale price (what «Ventas de productos» charges; a `retail` product without it cannot be sold), `stock`, `minStock` (stock alert: `stock <= minStock`) and optional `targetStock` (reference of how far to restock; nothing computes a suggested quantity from it). A product is created only from Registrar compra ("Producto nuevo", same `POST /inventory/products`), always with stock 0 (the API rejects `initialStock`/`stock`/`invoiceId`); the purchase adds its units. Productos only lists and edits
+- `InventoryMovement` - Immutable stock history (in/out + reason); `Product.stock` only changes together with a movement. No manual in/out: stock changes only through purchases, supplier returns, stock counts and product sales (`sale` out / `sale_void` in, linked through `productSaleItemId`)
+- `ProductSale` / `ProductSaleItem` / `ProductSalePayment` / `ProductSaleCommission` - Product sales, a module apart from services (never `Payment`, `PaymentOrder`, balance or `Commission`; owner's rules 2026-12-03, `docs/negocio/REGLAS_DE_NEGOCIO.md` «Venta de productos»). `services/productSales/productSales.service.ts` `sellProducts`: only active `retail` products with `salePrice`, always at the catalog price (no discounts: a price/discount in the request is 400), products locked `FOR UPDATE` in id order (409 `shortages` if stock is short), paid in full at once with one or more methods (cash, card, transfer, yape, plin; never `account_credit`; payments must add up exactly to the total), no receipt. Each line leaves a `sale` movement and a commission of `quantity × product_sale_commission_per_unit` (system setting, default S/ 5, copied on the row; 0 = no row) for the seller (who registers; admin may pick another active cabin user). Correlative `saleNumber` (`V-000123`), `clientRequestId` replay like purchases. Never edited or deleted (triggers): `voidProductSale` (`POST /product-sales/:id/void`, reason required) returns the stock with `sale_void` movements and cancels pending commissions (`system_cancel_reason = 'sale_voided'`); an approved/paid commission blocks it (409). Commissions pending → approved → paid / rejected, admin only (`/product-sales/commissions/approve|pay|:id/reject`); non-admins only see their own. Privilege-driven module `productSales` (view/sell/void): by default `app_medical_staff` and `app_assistant` view and sell, `sales` has no access, only admin voids. Cash box: `cashToday.productSales` apart from treatments, `totalNet` adds both
 - `Purchase` / `PurchaseItem` - A purchase from a supplier: adds stock (a `purchase` movement linked to each line through `purchaseItemId`) and may link its invoice (`invoiceId`, unique; only Factura or Boleta of category `products`, never a credit/debit note). A product arriving for the first time is created from the purchase form itself. Never edited or deleted: the trigger `purchases_only_link_invoice` only lets `invoice_id` be filled once later (`PUT /inventory/purchases/:id/invoice`, action `purchaseInvoice`). Registering shows a review step first; the form keeps a per-user draft in localStorage. An invoice registered from Registrar compra is only prepared in the modal (`InvoiceEntryForm` `onPrepared`, `components/inventory/pendingInvoice.ts`) and saved (`POST /invoices`) right before the purchase, so leaving without registering leaves no stray invoice; a prepared invoice is not kept in the draft (it carries files)
 - `ProductInvoiceAlias` - How a supplier (issuer RUC) writes a product in its invoices (`description_key`, see `utils/textKey.ts` = frontend `utils/productSearch.ts`) → catalog product. Learned when a purchase is registered from AI-read lines; proposed first next time
 - `ProductChange` - Insert-only history of a product's card (min, target, price, active, name, photo...), written in the same transaction as the edit; `GET /inventory/products/:id/changes` (action `changes`)
@@ -246,17 +244,17 @@ App.tsx (routing) → Pages → Components
 - **Notifications (bell in the sidebar):** `services/notifications.service.ts`. The low-stock notice goes only to admin and inventory (`LOW_STOCK_ROLES`), and only if they can view Inventario. `GET /api/auth/me/notifications` returns the products with `stock <= minStock`; the bell links to Lista de compras. Whoever can register counts also gets `dailyCount` (is today's count done, in clinic time).
 - **Retries never duplicate (compras, devoluciones, conteos):** the form sends a `clientRequestId` (unique per user). A retry with the same id returns the saved record (200 `replayed`) if it carries the same stock-relevant content (`utils/requestReplay.ts`); if products, quantities, reasons or write-offs changed, it answers 409 `replayMismatch` with `existingId` and the screen starts a new id. For purchases, a different invoice alone still counts as the same purchase.
 - **Resumen (`/inventory/reports/*`, `services/inventory/reports.service.ts`):** besides the daily stock chart: rotation per product (más salida, parados, se agotan seguido, bajas con motivo), days with/without a count, movements of the whole inventory with filters, and Excel downloads (products, movements, rotation, one count).
-- **Usage rate (Lista de compras):** `services/inventory/stockUsage.service.ts`. Inventory records no sales or consumption, so what was used is what the counts found missing (minus write-offs), spread evenly over the days since that product's previous count; the rate is scaled to a week over the days the counts cover (last 7 days, and the weekly average of the last 4 weeks). `GET /inventory/shopping-list` returns the products in alert with `usageLast7Days`, `usageWeeklyAverage` and `daysLeft`. Without counts in the week there is no rate to show.
+- **Usage rate (Lista de compras):** `services/inventory/stockUsage.service.ts`. What was used is what the counts found missing (minus write-offs), spread evenly over the days since that product's previous count, plus product sales (net of voided ones) on the day they happened (counts never include them: the stock already dropped when selling); the rate is scaled to a week over the days the counts cover (last 7 days, and the weekly average of the last 4 weeks). `GET /inventory/shopping-list` returns the products in alert with `usageLast7Days`, `usageWeeklyAverage` and `daysLeft`. Without counts in the week there is no rate to show.
 - **Reading invoices with AI (Inventario):** up to 5 files per read (pages of one invoice, images reduced in the browser), series and number saved on the invoice (duplicates answer 409), `unitsPerPackage` per line (the purchase screen asks whether stock is kept by unit or by box), own rate limit (60/h), `POST /settings/integrations/invoice-ai/test` lets the admin try a real invoice, and the last success/failure shows in Integraciones (event `invoice_ai_failed` in the logs, see docs/operacion/OBSERVABILIDAD.md). Details: `services/integrations/`. If the admin saved a Gemini key (`/api/settings/integrations/invoice-ai`, admin only; the key is validated against Gemini before saving, stored encrypted and never returned, only its last 4 characters), `GET /invoices/defaults` returns `aiAvailable` and the invoice form puts the attachment first with «Leer datos de la factura». `POST /invoices/extract` (needs `invoices.create`; up to 5 files of 5 MB: JPG, PNG, WebP, HEIC/HEIF or PDF, list in `constants/invoiceFiles.ts`; the browser converts any other photo it can open to JPEG, and sends HEIC/WebP as-is when it cannot) sends the file to Gemini and returns `fields`, `documentNumber`, `items` and `warnings`; it saves nothing. The model's answer is never trusted as-is: `normalizeExtraction` keeps only valid values (11-digit RUC, real non-future date, amounts) and warns about what is missing, amounts that do not add up or an invoice issued to another RUC. In Registrar compra the lines read are proposed against the catalog (`frontend/src/utils/productMatch.ts`); the person picks the product and adds each one, nothing adds stock by itself. The integration table is read as DB owner even in a non-admin request (`asOwner` in `invoiceAi.service.ts`: Prisma queries are lazy, so they must be awaited inside `dbRoleContext.run`). `gemini.client.ts` calls the REST API directly (key in the `x-goog-api-key` header); `GEMINI_API_BASE_URL` is honoured only outside production (local simulator).
 - **Invoices by category (row-level security):** `registered_invoices` and its attachments have RLS. Members of `app_inventory` only see and insert `products` invoices; every other role sees both. Admin and background jobs run as the table owner and are not subject to it.
 - **New tables are invisible to every app role** until granted: add the GRANTs in the same migration that creates the table, and add the table to `constants/dbPrivileges.ts`.
-- **Privilege-driven modules (Facturas, Inventario):** who sees the module and each action is decided by the DB privileges, not by the role. `constants/modules.ts` maps each action (view/create/edit/delete, and for inventory purchases/purchase, returns/return and counts/count) to the (table, privilege) pairs it needs; `requireModule(module, action)` guards the routes, and `GET /api/auth/me/modules` tells the frontend which menu items, routes and buttons to show (`AuthContext.modules`). Admin always has everything.
+- **Privilege-driven modules (Facturas, Inventario, Ventas de productos):** who sees the module and each action is decided by the DB privileges, not by the role. `constants/modules.ts` maps each action (view/create/edit/delete, and for inventory purchases/purchase, returns/return and counts/count) to the (table, privilege) pairs it needs; `requireModule(module, action)` guards the routes, and `GET /api/auth/me/modules` tells the frontend which menu items, routes and buttons to show (`AuthContext.modules`). Admin always has everything.
 
 **Critical Authorization Rules:**
 - Sales users see and edit every appointment, not only their own (the old `createdById` filter was removed on purpose); what they may do in each state is `authorizeAppointment` (`middlewares/appointmentPermissions.ts`)
 - Only admins can manage users, services, and view all appointments
 - Only assistant/admins can mark appointments as attended and create medical records
-- Facturas and Inventario: decided by Empleados → Privilegios (see Privilege-driven modules above); the default grants keep accountant read-only on invoices, inventory managing stock, and sales/assistant consulting stock
+- Facturas, Inventario and Ventas de productos: decided by Empleados → Privilegios (see Privilege-driven modules above); the default grants keep accountant read-only on invoices, inventory managing stock, sales/assistant consulting stock, and medical_staff/assistant selling products
 
 ### Business Logic Patterns
 
@@ -415,7 +413,7 @@ App.tsx (routing) → Pages → Components
 - Any other status → 409; so do a `no_show` appointment left without treatments or with a session without number.
   A `reserved` appointment sent its own date is 400. Response `{ appointment: { id, scheduledDate, status }, created,
   carriedSessions, skippedSessions }` (200 moved, 201 created; a moved appointment carries all its sessions, skipped 0). No `clientRequestId`: a retry of a `no_show` reschedule answers 409 (number already
-  taken), never a duplicate. The time slot is not checked (see Known Issues, double-booking).
+  taken), never a duplicate. The time slot is not checked: several appointments at the same hour are normal (many cabins).
 - Every change leaves an `appointment_changes` row (`recordReschedule`/`recordStatusChange`, nothing is written when
   the value did not change). The optional reason is `reason` here and `changeReason` in `PUT /appointments/:id` and in
   the body of `DELETE /appointments/:id` (`parseChangeReason`: text, max 500, 400 otherwise).
@@ -661,6 +659,36 @@ single instance, a consolidated order, creation from a list of
   order (`PENDING_BILLING`) at `finalPrice`: same amount, `kind: 'unbilled'`, `since` = sale date. Otherwise the order
   and its debt stay as they were. Payments, the reservation (stays as balance) and the commission are not touched.
 
+**Leads (`services/leads.service.ts`, menu «Leads», `/leads`):**
+- `GET /leads`, `GET /leads/export` (Excel) and `GET /leads/export/pdf` (PDF, `pdfkit`, A4 landscape), admin only,
+  read-only. Every registered patient (also those who never came) with contact data, age, attended appointments,
+  last visit (date of the latest `attended` appointment, `daysSinceLastVisit` in clinic days) and each sold package
+  with its sessions done (non-deleted sessions in `attended` appointments, same as `countAttendedSessions`), first/last
+  session date and days since. A package with no session done shows as «Comprado sin sesiones hechas».
+- Filters `search` (name, DNI, phone, email), `serviceId` (patients with at least one session done of that service),
+  `recency` (`0-30`, `31-90`, `91-180`, `181-365`, `365+`, `never`), `sort` (`recent`, `oldest`, `name`,
+  `registered`), pagination in memory. `summary.byRecency` ignores the recency filter (the screen chips).
+- Each patient has `requestedTreatments` (packages sold) and `completedTreatments` (`completed`: every session done or
+  concluded early); `leadTotals` sums them. `GET /leads` returns `total`/`filtered` (what matches the filters = exactly
+  what the downloads bring) and `allPatients`; the screen shows on the buttons and under them how many will be
+  downloaded.
+- Excel: sheet «Leads» (one row per patient, numbered, with pedidos/concluidos/pendientes) and «Tratamientos» (one
+  row per package). Both files start with the totals line and the filters used (or «Sin filtros»). «Hace» texts come
+  from `timeAgoText` (backend) = `frontend/src/utils/leadTexts.ts`. PDF: the page-number footer is written with
+  `margins.bottom = 0`, otherwise pdfkit adds a blank page per page.
+- Spending (`spent`, owner's request 2026-12-03): per patient `treatments` = non-voided `payment_order_payment` payments
+  of its orders (also those paid with balance) minus `balanceDelta` of its adjustments with an order (money refunded to
+  balance; a reverted conclusion adds back), `products` = non-voided product sales with that `patientId`, `total`, and
+  `last12Months` (same, only movements of the last 365 days); none goes below 0. Reservations and top-ups count only
+  when the balance pays an order. `averageTicket` = total / attended appointments (null without visits).
+- Tiers by fixed amounts (`tier`: `vip`, `high`, `medium`, `low` = spent something below medium, `none`), «from» amount
+  included. Thresholds in `system_settings` `lead_tier_vip_min` / `lead_tier_high_min` / `lead_tier_medium_min`
+  (defaults 3000 / 1000 / 300; unreadable or out of order → defaults, `loadSpendTiers`). `GET /leads/tiers` returns
+  them plus every patient's total spent (Configuración → «Categorías de gasto», `LeadTierSetting`, previews how many
+  fall in each before saving); `PUT /leads/tiers` saves the three together (`parseSpendTiers`: > 0, 2 decimals,
+  medium < high < vip). Filter `tier`, sort `spent`; `summary.byTier` ignores the tier filter and `byRecency` the
+  recency one (each chip says how many would remain). Excel/PDF carry the tier and spent columns and the ranges used.
+
 **Analytics System:**
 Complex analytics architecture in `services/analytics/`:
 - `sales.analytics.service.ts` - Revenue, conversion metrics
@@ -682,7 +710,7 @@ Complex analytics architecture in `services/analytics/`:
 3. System creates the Session rows
 4. No commission yet: it is born when the first session of the package is attended, from the package's own commission
 5. Input checks (`services/appointmentInput.ts`, 400 with the reason, never a 500): the patient must exist (404), a
-   valid date, duration an integer 1–1440, the reservation (here and in `upload-receipt`) > 0 and paid with
+   valid date and duration (`parseAppointmentSchedule` in `services/appointmentListing.ts`, 15–720 min, same as `PUT`), the reservation (here and in `upload-receipt`) > 0 and paid with
    cash/card/transfer/yape/plin only (`RESERVATION_METHODS`, also used by the golden offer: paying it with
    `account_credit` would create balance out of nothing), and `customPrice` from 0 up to the list price (same cap in
    `setNegotiatedPrice`: a negotiated price is a discount, never a surcharge). `upload-receipt` locks the appointment,
@@ -757,6 +785,14 @@ The system uses ISO 8601 strings for all date/time values. Key utilities in `fro
 - Formats: JPEG, PNG, WebP
 - Routes: `/api/appointments/upload-photos`, `/api/appointments/:id/upload-receipt`
 
+### Appointment calendar (Citas → Calendario)
+- Backend list (`GET /appointments`, `services/appointmentListing.ts`): `dateFrom`/`dateTo` are clinic days, both included (`clinicDayRange` in `utils/dateUtils.ts`; an evening appointment belongs to its Lima day; unreadable date = 400). `limit` is capped at `MAX_APPOINTMENTS_PER_PAGE` (1000). Each appointment carries patient `phone`, `attendees`, `rescheduleCount` (rows `rescheduled` of `appointment_changes`) and its sessions through `visibleSessions`: the live ones, or for a `cancelled` appointment the ones its latest «Cita cancelada» removed (so it still says what it was for).
+- `PUT /appointments/:id` validates `scheduledDate` and `durationMinutes` (integer 15–720) with `parseAppointmentSchedule`: 400 instead of saving an invalid date or a 0-minute appointment.
+- Frontend: `components/calendar/` (`Calendar`, `TimeGrid` shared by day and week, `MonthView`, `AgendaView` for the week on a phone, `AppointmentPopover`, `CalendarMoveModal`) + `utils/calendarGrid.ts` (days, ranges, `packColumns`), `utils/calendarAppointments.ts` (filters, permissions, overlaps), `utils/calendarTexts.ts`, `hooks/useCalendarAppointments.ts` (loads exactly the days on screen, refreshes every 90 s and on focus) and `styles/calendar.css` (`cal-` prefix).
+- Moving or stretching a block never saves by itself: `CalendarMoveModal` shows before/after, says nothing about other appointments at that hour and sends `expectedStatus`/`expectedScheduledDate`; «Deshacer» stays 10 s. Who can drag = `canMoveAppointment` (same rule as editing; never to a past day; touch never drags). The calendar keeps its day in the URL as `date` (+ `calendarView`); `dateFrom`/`dateTo` belong to Lista and Tablero only (an old link with `dateFrom` opens that week).
+- **Several appointments at the same hour are intended** (the clinic has many cabins): nothing blocks or warns about it, on the server or on screen. The only mark is `staffConflicts`: the same person listed as attending two appointments at once.
+- The grid places appointments in the browser's time zone, like the rest of the frontend (a device outside Peru sees shifted hours).
+
 ### Pagination
 Default pagination for list endpoints:
 - `page=1` (default)
@@ -802,9 +838,8 @@ make migrate-reset
 
 ## Known Issues & Incomplete Features
 
-1. **Appointment Conflicts:** No validation to prevent double-booking the same time slot
-2. **Session Validation:** `sessionNumber <= ServiceInstance.totalSessions` and "no repeated occupied number" are enforced by the API when a session is created (see "Appointment sessions"), not by the database: a Postgres CHECK cannot express them (they span two tables). Sessions saved before that validation may still break them; the `dermicapro_sessions_over_package` metric detects those.
-3. **Service Permissions:** Some service endpoints should be admin-only but currently allow all authenticated users
+1. **Session Validation:** `sessionNumber <= ServiceInstance.totalSessions` and "no repeated occupied number" are enforced by the API when a session is created (see "Appointment sessions"), not by the database: a Postgres CHECK cannot express them (they span two tables). Sessions saved before that validation may still break them; the `dermicapro_sessions_over_package` metric detects those.
+2. **Service Permissions:** Some service endpoints should be admin-only but currently allow all authenticated users
 
 ## Code Conventions
 

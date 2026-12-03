@@ -26,6 +26,7 @@ import { ServicesPage } from './pages/ServicesPage';
 import CommissionsPage from './pages/CommissionsPage';
 import { PaymentsAdminPage } from './pages/PaymentsAdminPage';
 import { DebtsPage } from './pages/DebtsPage';
+import { LeadsPage } from './pages/LeadsPage';
 import { InvoicesPage } from './pages/InvoicesPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { InventoryLayout } from './components/inventory/InventoryLayout';
@@ -42,6 +43,9 @@ import { StockCountFormPage } from './pages/inventory/StockCountFormPage';
 import { StockCountDetailPage } from './pages/inventory/StockCountDetailPage';
 import { StockFlowPage } from './pages/inventory/StockFlowPage';
 import { ProductDetailPage } from './pages/ProductDetailPage';
+import { ProductSalesPage } from './pages/productSales/ProductSalesPage';
+import { ProductSaleFormPage } from './pages/productSales/ProductSaleFormPage';
+import { ProductSaleDetailPage } from './pages/productSales/ProductSaleDetailPage';
 import { DbPrivilegesPage } from './pages/DbPrivilegesPage';
 import SettingsPage from './pages/SettingsPage';
 import { StyleGuidePage } from './pages/StyleGuidePage';
@@ -52,6 +56,7 @@ import { LoginPage } from './pages/LoginPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { FirstLoginModal } from './components/FirstLoginModal';
+import { VersionReloadOnNavigation } from './components/VersionReloadOnNavigation';
 // Portal de Pacientes
 import { PatientLoginPage, PatientDashboardPage, PatientChangePasswordPage } from './pages/patient';
 import './styles/design-tokens.css';
@@ -61,6 +66,7 @@ import './styles/sidebar.css';
 import './styles/controls.css';
 import './styles/settings.css';
 import './styles/commissions-page.css';
+import './styles/product-sales.css';
 
 // Wrapper interno para SystemSettingsProvider (necesita acceso a useAuth)
 function SystemSettingsWrapper({ children }: { children: React.ReactNode }) {
@@ -80,6 +86,7 @@ function App() {
           <PatientAuthProvider>
             <SystemSettingsWrapper>
               <Router>
+                <VersionReloadOnNavigation />
                 <Routes>
                   {/* Rutas del Portal de Pacientes */}
                   <Route path="/patient/login" element={<PatientLoginPage />} />
@@ -220,6 +227,9 @@ function DashboardLayout() {
                 <Route path="counts/:id" element={modules.inventory.counts ? <StockCountDetailPage /> : <Navigate to="/inventory" replace />} />
                 <Route path=":id" element={<ProductDetailPage />} />
               </Route>
+              <Route path="/product-sales" element={modules.productSales.view ? <ProductSalesPage /> : <Navigate to="/" replace />} />
+              <Route path="/product-sales/new" element={modules.productSales.sell ? <ProductSaleFormPage /> : <Navigate to={modules.productSales.view ? '/product-sales' : '/'} replace />} />
+              <Route path="/product-sales/:id" element={modules.productSales.view ? <ProductSaleDetailPage /> : <Navigate to="/" replace />} />
               {isLimitedRole ? (
                 <Route
                   path="*"
@@ -250,6 +260,7 @@ function DashboardLayout() {
                   <Route path="/commissions" element={<CommissionsPage />} />
                   <Route path="/payments" element={<PaymentsAdminPage />} />
                   <Route path="/debts" element={isAdmin ? <DebtsPage /> : <Navigate to="/" replace />} />
+                  <Route path="/leads" element={isAdmin ? <LeadsPage /> : <Navigate to="/" replace />} />
                   <Route path="/profile" element={<ProfilePage />} />
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="/analytics" element={<AnalyticsPage />} />

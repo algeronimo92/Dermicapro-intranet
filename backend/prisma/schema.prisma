@@ -128,6 +128,13 @@ model User {
 
   goldenOfferSales GoldenOfferSale[] @relation("GoldenOfferSoldBy")
 
+  productSalesCreated            ProductSale[]           @relation("ProductSaleCreatedBy")
+  productSalesSold               ProductSale[]           @relation("ProductSaleSeller")
+  productSalesVoided             ProductSale[]           @relation("ProductSaleVoidedBy")
+  productSaleCommissions         ProductSaleCommission[] @relation("ProductSaleCommissionSeller")
+  productSaleCommissionsApproved ProductSaleCommission[] @relation("ProductSaleCommissionApprovedBy")
+  productSaleCommissionsPaid     ProductSaleCommission[] @relation("ProductSaleCommissionPaidBy")
+
   @@index([roleId], map: "users_role_id_idx")
   @@map("users")
 }
@@ -185,6 +192,7 @@ model Patient {
   balanceWithdrawals BalanceWithdrawal[]
 
   goldenOfferSales GoldenOfferSale[]
+  productSales     ProductSale[]
 
   @@index([createdById], map: "patients_created_by_id_idx")
   @@index([passwordSetByStaffId], map: "patients_password_set_by_staff_id_idx")
@@ -911,6 +919,7 @@ enum InventoryMovementReason {
   loss // Merma (dañado / vencido)
   adjustment // Ajuste por conteo físico
   supplier_return // Devolución al proveedor
+  sale_void // Venta anulada: vuelve al stock
 }
 
 // Por qué una parte del faltante de un conteo fue una baja y no uso normal.
@@ -967,6 +976,7 @@ model Product {
   stockCountItems     StockCountItem[]
   changes             ProductChange[]
   invoiceAliases      ProductInvoiceAlias[]
+  saleItems           ProductSaleItem[]
 
   @@index([isActive, name], map: "products_active_name_idx")
   @@index([createdById], map: "products_created_by_id_idx")
@@ -990,12 +1000,15 @@ model InventoryMovement {
   supplierReturnItemId String? @map("supplier_return_item_id")
   // Ajuste generado por un conteo de inventario (reason = adjustment).
   stockCountItemId     String? @map("stock_count_item_id")
+  // Salida de una venta (reason = sale) o su vuelta al anularla (reason = sale_void).
+  productSaleItemId    String? @map("product_sale_item_id")
 
   product            Product             @relation(fields: [productId], references: [id])
   createdBy          User                @relation("InventoryMovementCreatedBy", fields: [createdById], references: [id])
   purchaseItem       PurchaseItem?       @relation(fields: [purchaseItemId], references: [id])
   supplierReturnItem SupplierReturnItem? @relation(fields: [supplierReturnItemId], references: [id])
   stockCountItem     StockCountItem?     @relation(fields: [stockCountItemId], references: [id])
+  productSaleItem    ProductSaleItem?    @relation(fields: [productSaleItemId], references: [id])
 
   @@index([productId, createdAt(sort: Desc)], map: "inventory_movements_product_created_at_idx")
   @@index([createdAt(sort: Desc), id(sort: Desc)], map: "inventory_movements_created_at_idx")
@@ -1003,6 +1016,7 @@ model InventoryMovement {
   @@index([purchaseItemId])
   @@index([supplierReturnItemId])
   @@index([stockCountItemId])
+  @@index([productSaleItemId])
   @@map("inventory_movements")
 }
 
@@ -1268,4 +1282,110 @@ model GoldenOfferSale {
   @@index([patientId])
   @@index([appointmentId])
   @@map("golden_offer_sales")
+}
+
+// ==========================================
+// VENTA DE PRODUCTOS
+// ==========================================
+// Separada de los servicios: no usa payments, órdenes de pago ni commissions.
+// La venta se cobra completa en el momento (sin fiado), al precio del
+// catálogo (sin descuentos) y sin comprobante. No se edita ni se borra: un
+// error se corrige anulándola (vuelve el stock y se cancela la comisión).
+
+/// Una venta de productos. Insert-only salvo la anulación (trigger
+/// product_sales_only_void en la migración).
+model ProductSale {
+  id              String    @id @default(uuid())
+  /// Correlativo para encontrarla (V-000123).
+  saleNumber      Int       @unique @default(autoincrement()) @map("sale_number")
+  /// Opcional: también se vende a quien no es paciente.
+  patientId       String?   @map("patient_id")
+  customerName    String?   @map("customer_name")
+  /// Quien gana la comisión (personal de cabina). Normalmente quien la registra.
+  sellerId        String    @map("seller_id")
+  createdById     String    @map("created_by_id")
+  total           Decimal   @db.Decimal(10, 2)
+  note            String?
+  clientRequestId String?   @map("client_request_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  voidedAt        DateTime? @map("voided_at")
+  voidedById      String?   @map("voided_by_id")
+  voidReason      String?   @map("void_reason")
+
+  patient   Patient?             @relation(fields: [patientId], references: [id])
+  seller    User                 @relation("ProductSaleSeller", fields: [sellerId], references: [id])
+  createdBy User                 @relation("ProductSaleCreatedBy", fields: [createdById], references: [id])
+  voidedBy  User?                @relation("ProductSaleVoidedBy", fields: [voidedById], references: [id])
+  items     ProductSaleItem[]
+  payments  ProductSalePayment[]
+
+  @@unique([createdById, clientRequestId])
+  @@index([createdAt(sort: Desc)])
+  @@index([patientId])
+  @@index([sellerId, createdAt(sort: Desc)])
+  @@index([voidedAt])
+  @@map("product_sales")
+}
+
+/// Un producto de la venta, con el precio del catálogo de ese momento.
+model ProductSaleItem {
+  id        String  @id @default(uuid())
+  saleId    String  @map("sale_id")
+  productId String  @map("product_id")
+  quantity  Int
+  unitPrice Decimal @map("unit_price") @db.Decimal(10, 2)
+  lineTotal Decimal @map("line_total") @db.Decimal(10, 2)
+
+  sale       ProductSale            @relation(fields: [saleId], references: [id])
+  product    Product                @relation(fields: [productId], references: [id])
+  movements  InventoryMovement[]
+  commission ProductSaleCommission?
+
+  @@unique([saleId, productId])
+  @@index([productId])
+  @@map("product_sale_items")
+}
+
+/// Cómo se pagó (puede ser con varios métodos). Suman exactamente el total.
+model ProductSalePayment {
+  id     String        @id @default(uuid())
+  saleId String        @map("sale_id")
+  method PaymentMethod
+  amount Decimal       @db.Decimal(10, 2)
+
+  sale ProductSale @relation(fields: [saleId], references: [id])
+
+  @@index([saleId])
+  @@index([method])
+  @@map("product_sale_payments")
+}
+
+/// Comisión del vendedor por una línea: unidades × monto por unidad (copia de
+/// la configuración del día). Nace con la venta; pendiente → aprobada → pagada.
+model ProductSaleCommission {
+  id                 String           @id @default(uuid())
+  saleItemId         String           @unique @map("sale_item_id")
+  sellerId           String           @map("seller_id")
+  quantity           Int
+  amountPerUnit      Decimal          @map("amount_per_unit") @db.Decimal(10, 2)
+  amount             Decimal          @db.Decimal(10, 2)
+  status             CommissionStatus @default(pending)
+  approvedAt         DateTime?        @map("approved_at")
+  approvedById       String?          @map("approved_by_id")
+  paidAt             DateTime?        @map("paid_at")
+  paidById           String?          @map("paid_by_id")
+  rejectionReason    String?          @map("rejection_reason")
+  /// 'sale_voided' cuando la canceló la anulación de la venta.
+  systemCancelReason String?          @map("system_cancel_reason")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+
+  saleItem   ProductSaleItem @relation(fields: [saleItemId], references: [id])
+  seller     User            @relation("ProductSaleCommissionSeller", fields: [sellerId], references: [id])
+  approvedBy User?           @relation("ProductSaleCommissionApprovedBy", fields: [approvedById], references: [id])
+  paidBy     User?           @relation("ProductSaleCommissionPaidBy", fields: [paidById], references: [id])
+
+  @@index([sellerId, status])
+  @@index([status, createdAt(sort: Desc)])
+  @@map("product_sale_commissions")
 }

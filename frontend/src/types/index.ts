@@ -276,7 +276,7 @@ export interface AppointmentService {
   serviceInstanceId: string;
   sessionNumber?: number | null;
   createdAt: string;
-  /** Sesión quitada de la cita. La lista de citas también las trae; el detalle no. */
+  /** Sesión quitada de la cita. Ni la lista de citas ni el detalle las traen. */
   deletedAt?: string | null;
   serviceInstance: Partial<Order> & { service?: Service; servicePackage?: ServicePackage };
   appointment?: Partial<Appointment>;
@@ -322,7 +322,10 @@ export interface Appointment {
   patient?: Patient;
   createdBy?: Partial<User>;
   attendedBy?: Partial<User>;
+  /** En la lista de citas de cada persona sólo llega `user` (id y nombre). */
   attendees?: AppointmentAttendee[];
+  /** Veces que se le cambió la fecha. Sólo en la lista de citas. */
+  rescheduleCount?: number;
   appointmentServices?: AppointmentService[]; // TODAS las sesiones de esta cita
   /** Con qué se separó la cita («vino por»). Sólo en el detalle de la cita. */
   interests?: AppointmentInterest[];
@@ -488,6 +491,8 @@ export interface ModuleAccess {
     returns: boolean; return: boolean;
     counts: boolean; count: boolean;
   };
+  /** Venta de productos: ver las ventas, vender y anular. */
+  productSales: { view: boolean; sell: boolean; void: boolean };
 }
 
 export const NO_MODULE_ACCESS: ModuleAccess = {
@@ -498,4 +503,5 @@ export const NO_MODULE_ACCESS: ModuleAccess = {
     returns: false, return: false,
     counts: false, count: false,
   },
+  productSales: { view: false, sell: false, void: false },
 };

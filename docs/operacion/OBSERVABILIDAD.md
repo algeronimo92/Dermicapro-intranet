@@ -32,7 +32,7 @@ en el mismo grupo de WhatsApp, nunca hay duda de cuál se rompió.
 
 La aplicación del ERP se sirve en el dominio apex (`dermicapro.app` y
 `www.dermicapro.app`), de ahí que su Grafana sea `grafana.dermicapro.app`, con
-el mismo patrón que el `splunk.dermicapro.app` que ya existía.
+el mismo patrón que tenía el antiguo `splunk.dermicapro.app` (ya retirado).
 
 ## Qué hay montado
 
@@ -617,9 +617,10 @@ primeros candidatos a recortar son cAdvisor (384 MB) y Prometheus (1 GB).
 arranque de un contenedor se bloqueaba si Splunk no respondía. Ahora Alloy lee
 por la API de Docker, que necesita `json-file`.
 
-El routing de `splunk.dermicapro.app` en `traefik/dynamic/splunk.yml` sigue en
-pie por si se quiere conservar la instancia para consultar el histórico. Cuando
-ya no haga falta, borrar ese fichero y las variables `SPLUNK_*` de `.env`.
+Splunk se desinstaló del VPS el 2026-12-03 (ocupaba ~16 GB de disco). Con él
+se quitaron el routing de `splunk.dermicapro.app` (`traefik/dynamic/splunk.yml`)
+y las variables `SPLUNK_*` de `.env.example`. El histórico que guardaba no se
+conservó: los logs viven ahora sólo en Loki.
 
 **Traefik pasó de `--log.level=DEBUG` a `INFO`** y expone métricas en el puerto
 interno 8082. Con DEBUG y los logs yendo a Loki, el disco del VPS se llenaría en

@@ -50,25 +50,7 @@ export function parseReservation(
   return { amount, method: methodValue };
 }
 
-/** Fecha y hora de la cita (ISO). `label` dice qué fecha en el mensaje. */
-export function parseAppointmentDate(value: unknown, label = 'La fecha de la cita'): Date {
-  if (typeof value !== 'string' || value.trim() === '') {
-    throw new AppError(`${label} es obligatoria`, 400);
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) throw new AppError(`${label} no es válida`, 400);
-  return date;
-}
-
-/** Duración en minutos: entero entre 1 y 24 h; undefined si no se envía. */
-export function parseDurationMinutes(value: unknown): number | undefined {
-  if (isBlank(value)) return undefined;
-  const minutes = typeof value === 'number' ? value : typeof value === 'string' ? Number(value.trim()) : NaN;
-  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 24 * 60) {
-    throw new AppError('La duración debe ser un número entero de minutos entre 1 y 1440', 400);
-  }
-  return minutes;
-}
+// Fecha y duración: `parseAppointmentSchedule` en appointmentListing.ts.
 
 const STATUSES = Object.values(AppointmentStatus) as string[];
 

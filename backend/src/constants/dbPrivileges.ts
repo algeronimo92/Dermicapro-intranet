@@ -66,6 +66,12 @@ export const DB_TABLES: DbTable[] = [
   { name: 'product_changes',                label: 'Historial de cambios de productos', module: 'Inventario' },
   { name: 'supplier_return_followups',      label: 'Respuesta del proveedor a devoluciones', module: 'Inventario' },
   { name: 'product_invoice_aliases',        label: 'Nombres de productos en facturas', module: 'Inventario' },
+  // Venta de productos. Las líneas y los pagos no se modifican nunca (trigger);
+  // la venta sólo se anula (UPDATE) y la comisión cambia de estado.
+  { name: 'product_sales',                  label: 'Ventas de productos',         module: 'Ventas de productos', allowed: ['SELECT', 'INSERT', 'UPDATE'] },
+  { name: 'product_sale_items',             label: 'Productos de cada venta',     module: 'Ventas de productos', allowed: ['SELECT', 'INSERT'] },
+  { name: 'product_sale_payments',          label: 'Pagos de cada venta',         module: 'Ventas de productos', allowed: ['SELECT', 'INSERT'] },
+  { name: 'product_sale_commissions',       label: 'Comisiones por productos',    module: 'Ventas de productos', allowed: ['SELECT', 'INSERT', 'UPDATE'] },
   { name: 'users',                          label: 'Usuarios',                    module: 'Sistema' },
   { name: 'roles',                          label: 'Roles',                       module: 'Sistema' },
   { name: 'system_settings',                label: 'Configuración del sistema',   module: 'Sistema' },

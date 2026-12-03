@@ -28,6 +28,7 @@
 16. [Resumen Ejecutivo](#16-resumen-ejecutivo)
 17. [Inventario](#inventario)
 18. [Tratamientos: cambio de paquete, conclusión con devolución y retiro de saldo](#tratamientos-cambio-de-paquete-conclusión-con-devolución-y-retiro-de-saldo)
+19. [Venta de productos](#venta-de-productos)
 
 ---
 
@@ -1519,8 +1520,10 @@ dueña, `backend/src/services/inventory/`, `backend/src/constants/modules.ts` y
 
 ### Decisiones de la dueña
 
-1. **Sólo control de stock.** No hay venta de productos (vendrá después). Los
-   productos tienen precio de venta opcional sólo como referencia.
+1. **Inventario es sólo control de stock.** Vender es otro módulo
+   ([Venta de productos](#venta-de-productos), desde el 3 de diciembre de
+   2026), que usa el mismo catálogo y baja el stock con su propia salida
+   «Venta». El precio de venta de la ficha es el que cobra ese módulo.
 2. **Sin lote ni fecha de vencimiento** por producto.
 3. **Devoluciones sólo al proveedor**, con motivo (por producto).
 4. **Productos de venta e insumos de clínica**, cada tipo con sus categorías. La
@@ -1532,7 +1535,7 @@ dueña, `backend/src/services/inventory/`, `backend/src/constants/modules.ts` y
 6. **Lista de compras sin cantidad sugerida:** muestra el ritmo de gasto semanal,
    que sale de la diferencia entre conteos.
 7. **El stock nunca se edita a mano:** sólo cambia con compras, devoluciones al
-   proveedor y conteos. Compras, devoluciones y conteos **no se editan ni se
+   proveedor, conteos y ventas (y la anulación de una venta). Compras, devoluciones y conteos **no se editan ni se
    borran**. Cada pestaña mantiene su trabajo (la lista de compras no registra
    compras, el conteo no registra entradas).
 8. **Lectura de facturas con IA (Google Gemini):** la clave la guarda el admin en
@@ -1990,6 +1993,79 @@ lo que permite contar «Cambios de fecha»; de los cambios anteriores no hay reg
 - Si al reagendar se debe revisar que el horario esté libre.
 - Dónde mostrar el historial de cambios de una cita (hoy sólo se guarda y se
   usa para contar «Cambios de fecha»).
+
+---
+
+## Venta de productos
+
+**Última actualización:** 3 de diciembre de 2026. Fuentes: decisiones de la
+dueña, `backend/src/services/productSales/productSales.service.ts`,
+`backend/src/constants/modules.ts` (módulo `productSales`) y la migración
+`20261203040000_product_sales`.
+
+### Decisiones de la dueña
+
+1. **Aparte de los servicios.** Una venta de productos no es un paquete, no usa
+   órdenes de pago, pagos (`payments`), saldo a favor ni la tabla de comisiones
+   de tratamientos. Tiene sus propias tablas: `product_sales`,
+   `product_sale_items`, `product_sale_payments`, `product_sale_commissions`.
+2. **Sin fiado.** La venta se cobra completa en el momento, con uno o varios
+   métodos (efectivo, tarjeta, transferencia, Yape, Plin). Lo pagado debe ser
+   exactamente el total. Nunca con saldo a favor. Por eso las ventas no aparecen
+   en Deudas.
+3. **Sin descuentos.** El precio es siempre el de la ficha del producto
+   (`salePrice`) en ese momento; el servidor lo lee de la base e ignora
+   cualquier precio de la pantalla. Cada línea guarda una copia del precio.
+4. **Sin comprobante.** No se emite boleta ni ticket; la venta queda como
+   registro interno con un número (V-000123).
+5. **Comisión: S/ 5 por unidad vendida** (3 cremas = S/ 15), para quien vendió.
+   El monto es configurable (Configuración, `product_sale_commission_per_unit`)
+   y cada comisión guarda el monto con que nació. En 0 no se crea comisión.
+6. **Vende el personal de cabina** (administración, médico, asistente). Ventas
+   no tiene acceso. Administración puede registrar una venta a nombre de otra
+   persona de cabina (ella gana la comisión).
+
+### Reglas
+
+- Sólo se venden productos de tipo «de venta» (`retail`), activos y con precio.
+  Los insumos de clínica nunca.
+- No se vende más de lo que hay: los productos se bloquean al vender
+  (`FOR UPDATE`, en orden), así que dos ventas a la vez no venden la última
+  unidad dos veces. Si no alcanza, responde 409 con la lista de lo que falta y
+  no se guarda nada.
+- Cada línea deja una salida de inventario «Venta» ligada a la línea. Las
+  alertas de stock, la lista de compras, el ritmo de gasto (Lista de compras) y
+  la rotación (Resumen) ya cuentan las ventas.
+- Un reintento con el mismo `clientRequestId` no vende dos veces (devuelve la
+  venta registrada; si cambió el contenido, 409).
+- **No se edita ni se borra** (triggers en la base). Un error se corrige
+  **anulando** la venta (por defecto sólo administración, con motivo): vuelve el
+  stock con una entrada «Venta anulada» ligada a la misma línea y la comisión
+  pendiente se cancela (`system_cancel_reason = 'sale_voided'`). Si la comisión
+  ya se aprobó o se pagó, no se anula: primero hay que rechazarla.
+- Comisión: pendiente → aprobada → pagada, o rechazada; aprobar, pagar y
+  rechazar es sólo de administración. Cada persona ve sólo las suyas.
+- Caja de hoy (panel de administración): las ventas de productos se muestran en
+  un bloque aparte de lo cobrado por tratamientos, por método; el total de la
+  caja suma ambos. Las ventas anuladas hoy se listan y no suman.
+- Conteos: si se vende un producto mientras se cuenta, su stock cambió y el
+  conteo pide volver a contar sólo ese producto (el mismo aviso de siempre).
+
+### Privilegios (Empleados → Privilegios de BD)
+
+Módulo `productSales`: `view` (ver ventas y las comisiones propias), `sell`
+(vender: inserta venta, líneas, pagos y comisión; `SELECT/UPDATE` en
+`products`; `SELECT/INSERT` en `inventory_movements`) y `void` (anular:
+`UPDATE` en `product_sales` y `product_sale_commissions`). Por defecto
+`app_medical_staff` y `app_assistant` ven y venden; nadie fuera de
+administración anula. Darle `products` `SELECT` al médico hace que también vea
+Inventario en sólo lectura.
+
+### Pendiente
+
+- Devolución de un producto por el cliente (hoy sólo se anula la venta entera).
+- Costo de compra por producto para calcular el margen.
+- Reportes de ventas por producto y vendedor, y su Excel.
 
 ---
 

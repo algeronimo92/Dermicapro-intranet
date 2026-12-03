@@ -6,8 +6,9 @@ export type ProductCategory =
 /** De venta al paciente o insumo que la clínica consume. */
 export type ProductKind = 'retail' | 'supply';
 export type MovementType = 'in' | 'out';
-// sale / internal_use / loss quedan sólo en el historial anterior: el inventario
-// ya no registra ventas ni salidas manuales.
+// sale es la salida de una venta de productos (módulo Ventas; antes también las
+// ventas anteriores al módulo). internal_use / loss quedan sólo en el historial
+// anterior: el inventario no registra salidas manuales.
 export type MovementReason = 'initial' | 'purchase' | 'sale' | 'internal_use' | 'loss' | 'adjustment' | 'supplier_return';
 export type SupplierReturnReason = 'expired' | 'damaged' | 'wrong_item' | 'defective' | 'other';
 /** Por qué una parte del faltante de un conteo fue una baja y no uso normal. */
@@ -53,7 +54,7 @@ export const categoryOptions = (kind?: ProductKind | '') =>
 export const REASON_LABELS: Record<MovementReason, string> = {
   initial: 'Inventario inicial',
   purchase: 'Compra',
-  sale: 'Venta (anterior)',
+  sale: 'Venta',
   internal_use: 'Uso interno (anterior)',
   loss: 'Merma (anterior)',
   adjustment: 'Ajuste por conteo',
