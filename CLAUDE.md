@@ -232,7 +232,7 @@ App.tsx (routing) → Pages → Components
 - `admin` - Full system access, manages users/roles/commissions
 - `medical_staff` - Medical doctor, performs procedures
 - `assistant` - Attends appointments, records medical data (previously "nurse")
-- `sales` - Creates appointments, manages patients (filtered to own appointments)
+- `sales` - Creates appointments, manages patients; sees and edits every appointment (since `addb5b5`; the `userId` filter of the list is admin only)
 - `accountant` - Only the privilege-driven modules it is granted (by default: read-only invoices); blocked from the rest of the API in `authenticate`
 - `inventory` - Only the privilege-driven modules it is granted (by default: products and stock movements); blocked from the rest of the API in `authenticate`
 
@@ -253,7 +253,7 @@ App.tsx (routing) → Pages → Components
 - **Privilege-driven modules (Facturas, Inventario):** who sees the module and each action is decided by the DB privileges, not by the role. `constants/modules.ts` maps each action (view/create/edit/delete, and for inventory purchases/purchase, returns/return and counts/count) to the (table, privilege) pairs it needs; `requireModule(module, action)` guards the routes, and `GET /api/auth/me/modules` tells the frontend which menu items, routes and buttons to show (`AuthContext.modules`). Admin always has everything.
 
 **Critical Authorization Rules:**
-- Sales users ONLY see appointments they created (`createdById` filter)
+- Sales users see and edit every appointment, not only their own (the old `createdById` filter was removed on purpose); what they may do in each state is `authorizeAppointment` (`middlewares/appointmentPermissions.ts`)
 - Only admins can manage users, services, and view all appointments
 - Only assistant/admins can mark appointments as attended and create medical records
 - Facturas and Inventario: decided by Empleados → Privilegios (see Privilege-driven modules above); the default grants keep accountant read-only on invoices, inventory managing stock, and sales/assistant consulting stock
@@ -681,6 +681,13 @@ Complex analytics architecture in `services/analytics/`:
 2. System auto-creates the ServiceInstance when `tempPackageId` is used
 3. System creates the Session rows
 4. No commission yet: it is born when the first session of the package is attended, from the package's own commission
+5. Input checks (`services/appointmentInput.ts`, 400 with the reason, never a 500): the patient must exist (404), a
+   valid date, duration an integer 1–1440, the reservation (here and in `upload-receipt`) > 0 and paid with
+   cash/card/transfer/yape/plin only (`RESERVATION_METHODS`, also used by the golden offer: paying it with
+   `account_credit` would create balance out of nothing), and `customPrice` from 0 up to the list price (same cap in
+   `setNegotiatedPrice`: a negotiated price is a discount, never a surcharge). `upload-receipt` locks the appointment,
+   so two uploads at once register a single reservation. `DELETE /appointments/:id` (admin, not used by the UI)
+   never cancels an `attended` appointment (409, as `PUT`: undo the attendance first); on a cancelled one it is a no-op.
 
 ### Attending an Appointment
 1. POST `/api/appointments/:id/attend` with:

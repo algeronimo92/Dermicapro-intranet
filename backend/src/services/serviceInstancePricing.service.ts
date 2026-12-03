@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { BINDING_COMMISSIONS, lockPackageCommissions } from './commission.service';
 import { lockPaymentOrder, recalculatePaymentOrder } from './paymentOrderBalance.service';
+import { assertWithinListPrice } from './appointmentInput';
 
 /**
  * Precio pactado de un paquete vendido: el que se negocia con el paciente antes
@@ -100,6 +101,7 @@ export async function setNegotiatedPrice(tx: Prisma.TransactionClient, input: Ne
     throw new AppError('El tratamiento cambió mientras se guardaba. Vuelva a intentarlo', 409);
   }
   if (finalPrice.equals(instance.finalPrice)) return false;
+  assertWithinListPrice(finalPrice, instance.originalPrice);
 
   if (await priceLockReason(tx, instance)) {
     throw new AppError(PRICE_LOCKED_MESSAGE, 409);

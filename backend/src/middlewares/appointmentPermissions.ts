@@ -87,6 +87,11 @@ export const authorizeAppointment = (action: Action) => async (
         allowed = active && isStaff;
         break;
       case 'attend':
+        // Un segundo «Atender» (doble clic, otra pestaña) no es falta de permiso.
+        if (isStaff && appointment.status === 'attended') {
+          res.status(409).json({ error: 'La cita ya fue atendida' });
+          return;
+        }
         allowed = appointment.status === 'in_progress' && isStaff;
         break;
       case 'receipt':

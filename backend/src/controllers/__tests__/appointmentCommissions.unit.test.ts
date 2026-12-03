@@ -164,21 +164,12 @@ describe('PUT /appointments/:id', () => {
 });
 
 describe('DELETE /appointments/:id (cancelar)', () => {
-  it('cancelar una cita atendida suelta su comisión', async () => {
+  it('una cita atendida no se cancela: primero se deshace la atención (como en Editar cita)', async () => {
     storedStatus('attended');
-    const res = await run(deleteAppointment);
-
-    expect(release).toHaveBeenCalledWith(tx, 'apt1');
-    expect(tx.appointment.update).toHaveBeenCalledWith({ where: { id: 'apt1' }, data: { status: 'cancelled' } });
-    expect(res.status).not.toHaveBeenCalled();
-  });
-
-  it('con la comisión aprobada o pagada no se cancela', async () => {
-    storedStatus('attended');
-    release.mockRejectedValue(new AppError('La comisión de esta cita ya fue aprobada o pagada', 409));
     const res = await run(deleteAppointment);
 
     expect(res.status).toHaveBeenCalledWith(409);
+    expect(release).not.toHaveBeenCalled();
     expect(tx.appointment.update).not.toHaveBeenCalled();
   });
 

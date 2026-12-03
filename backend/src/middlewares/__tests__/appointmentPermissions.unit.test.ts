@@ -113,3 +113,13 @@ describe('asistente y golden offer: puede venderla, y nada más', () => {
     expect(await allowed({ sessionOperations: { goldenOffer: { ...sale, scheduleToday: false } } }, 'reserved')).toBe(false);
   });
 });
+it('atender una cita ya atendida responde 409 «ya fue atendida», no 403', async () => {
+  find.mockResolvedValue({ status: 'attended' });
+  const req = { params: { id: 'appointment' }, user: { id: 'self', roleName: 'assistant' }, body: {} } as unknown as Request;
+  const res = response();
+  const next = jest.fn();
+  await authorizeAppointment('attend')(req, res, next);
+  expect(res.status).toHaveBeenCalledWith(409);
+  expect(res.json).toHaveBeenCalledWith({ error: 'La cita ya fue atendida' });
+  expect(next).not.toHaveBeenCalled();
+});

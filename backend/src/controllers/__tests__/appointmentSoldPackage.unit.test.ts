@@ -13,6 +13,7 @@ import { createAppointment, updateAppointment } from '../appointments.controller
 const tx = {
   $queryRaw: jest.fn(),
   appointment: { create: jest.fn(), findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), update: jest.fn() },
+  patient: { findUnique: jest.fn() },
   servicePackage: { findUnique: jest.fn() },
   serviceInstance: { create: jest.fn() },
   session: { create: jest.fn() },
@@ -76,6 +77,7 @@ beforeEach(() => {
   // La cita la separó quien hace la petición (ver request()).
   tx.appointment.findUniqueOrThrow.mockResolvedValue({ createdById: 'u1' });
   tx.appointment.update.mockResolvedValue({ id: 'apt1' });
+  tx.patient.findUnique.mockResolvedValue({ id: 'pat1' });
   tx.servicePackage.findUnique.mockResolvedValue(catalogPackage);
   tx.serviceInstance.create.mockResolvedValue({ id: 'si1' });
 });
@@ -118,11 +120,30 @@ describe('POST /appointments: vender un paquete al crear la cita', () => {
     await run(createAppointment, body({ customPrice: 360 }));
 
     expect(soldPackage()).toMatchObject({
-      finalPrice: 360,
-      discount: 40,
+      finalPrice: new Prisma.Decimal(360),
+      discount: new Prisma.Decimal(40),
       unitSessionPrice: catalogPackage.unitPrice,
       unitSessionPriceSource: 'sale',
     });
+  });
+
+  it('el precio pactado no supera el de lista (sería un descuento negativo)', async () => {
+    const res = await run(createAppointment, body({ customPrice: 900 }));
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(tx.serviceInstance.create).not.toHaveBeenCalled();
+  });
+
+  it('paciente inexistente: 404 sin crear nada', async () => {
+    tx.patient.findUnique.mockResolvedValue(null);
+    const res = await run(createAppointment, body());
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(tx.appointment.create).not.toHaveBeenCalled();
+  });
+
+  it('separación pagada «con saldo»: 400 antes de abrir la transacción', async () => {
+    const res = await run(createAppointment, { ...body(), reservationAmount: 40, reservationPaymentMethod: 'account_credit' });
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });
 

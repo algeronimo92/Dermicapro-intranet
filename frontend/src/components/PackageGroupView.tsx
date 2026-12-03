@@ -116,6 +116,7 @@ const PackageHeader: React.FC<{
   readOnly = false, isPaymentOrderPaid = false,
 }) => {
   const [isEditingPrice, setIsEditingPrice] = React.useState(false);
+  const [priceError, setPriceError] = React.useState<string | null>(null);
   const [editedPrice, setEditedPrice] = React.useState(
     finalPrice?.toString() || basePrice?.toString() || '0'
   );
@@ -126,14 +127,25 @@ const PackageHeader: React.FC<{
 
   const handleSave = () => {
     const val = parseFloat(editedPrice);
-    if (!isNaN(val) && val >= 0 && tempPackageId && onUpdatePrice) {
+    if (isNaN(val) || val < 0) {
+      setPriceError('Ingrese un precio de 0 o más');
+      return;
+    }
+    // El precio pactado es un descuento: nunca más que el de lista (el API lo rechaza).
+    if (basePrice !== undefined && val > basePrice) {
+      setPriceError(`No puede ser mayor que el de lista (S/. ${basePrice.toFixed(2)})`);
+      return;
+    }
+    if (tempPackageId && onUpdatePrice) {
       onUpdatePrice(tempPackageId, val);
+      setPriceError(null);
       setIsEditingPrice(false);
     }
   };
 
   const handleCancel = () => {
     setEditedPrice(finalPrice?.toString() || basePrice?.toString() || '0');
+    setPriceError(null);
     setIsEditingPrice(false);
   };
 
@@ -152,9 +164,12 @@ const PackageHeader: React.FC<{
               className="pkg-price-edit__input"
               type="number"
               value={editedPrice}
-              onChange={(e) => setEditedPrice(e.target.value)}
+              onChange={(e) => { setEditedPrice(e.target.value); setPriceError(null); }}
               step="0.01"
               min="0"
+              max={basePrice}
+              aria-invalid={priceError ? true : undefined}
+              title={priceError ?? undefined}
               autoFocus
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleSave();
@@ -171,6 +186,9 @@ const PackageHeader: React.FC<{
                 <path d="M18 6L6 18M6 6l12 12"/>
               </svg>
             </button>
+            {priceError && (
+              <span className="input-error-message" role="alert">{priceError}</span>
+            )}
           </div>
         ) : (finalPrice !== undefined || basePrice !== undefined) ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-xs)', flexWrap: 'wrap' }}>

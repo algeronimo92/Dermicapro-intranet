@@ -4,6 +4,7 @@ import { ROLES } from '../constants/roles';
 import { soldPackageSnapshot } from './servicePackagePricing';
 import { SALE_ORIGIN } from './appointmentInterest.service';
 import { adjustPatientBalance } from './patientBalance.service';
+import { isReservationMethod, RESERVATION_METHOD_MESSAGE, ReservationMethod } from './appointmentInput';
 
 type Tx = Prisma.TransactionClient;
 type Decimal = Prisma.Decimal;
@@ -27,10 +28,6 @@ type Decimal = Prisma.Decimal;
 
 /** Quién puede vender una golden offer: el personal de cabina, nunca un vendedor. */
 export const GOLDEN_OFFER_SELLER_ROLES: readonly string[] = [ROLES.ADMIN, ROLES.MEDICAL_STAFF, ROLES.ASSISTANT];
-
-/** Con qué se puede pagar la separación (el saldo a favor no: es un cobro nuevo). */
-const RESERVATION_METHODS = ['cash', 'card', 'transfer', 'yape', 'plin'] as const;
-type ReservationMethod = typeof RESERVATION_METHODS[number];
 
 export const GOLDEN_OFFER_INCLUDE = {
   items: {
@@ -218,8 +215,8 @@ export function parseGoldenOfferSale(value: unknown): GoldenOfferSaleRequest | n
     throw new AppError('Indique qué golden offer se vende', 400);
   }
   const method = data.reservationPaymentMethod;
-  if (!(RESERVATION_METHODS as readonly unknown[]).includes(method)) {
-    throw new AppError('Indique con qué se pagó la separación: efectivo, tarjeta, transferencia, Yape o Plin', 400);
+  if (!isReservationMethod(method)) {
+    throw new AppError(RESERVATION_METHOD_MESSAGE, 400);
   }
   const reservationAmount = amount(data.reservationAmount, 'La separación');
   return {
