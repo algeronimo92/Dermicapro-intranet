@@ -28,6 +28,13 @@ import {
 import { assertCanSellGoldenOffer, parseGoldenOfferSale, sellGoldenOffer } from '../services/goldenOffer.service';
 import { ensureCommissionsAfterReservation } from '../services/lateReservationCommission.service';
 import { setNegotiatedPrice } from '../services/serviceInstancePricing.service';
+import {
+  isReservationMethod,
+  parseAppointmentStatus,
+  parseNegotiatedPrice,
+  parseReservation,
+  RESERVATION_METHOD_MESSAGE,
+} from '../services/appointmentInput';
 import { lockPaymentOrder, recalculatePaymentOrder } from '../services/paymentOrderBalance.service';
 import { parseChangeReason, recordReschedule, recordStatusChange } from '../services/appointmentChanges.service';
 import { assertAppointmentAsExpected, parseExpectedAppointment } from '../services/appointmentExpectation';
@@ -407,7 +414,7 @@ export const getAppointmentById = async (req: Request, res: Response): Promise<v
 
 export const createAppointment = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { patientId, scheduledDate, durationMinutes, reservationAmount, reservationPaymentMethod, services } = req.body;
+    const { patientId, scheduledDate, reservationAmount, reservationPaymentMethod, services } = req.body;
 
     if (!patientId || !scheduledDate) {
       throw new AppError('Faltan campos requeridos: patientId y scheduledDate', 400);
@@ -416,6 +423,10 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
     if (!services || !Array.isArray(services) || services.length === 0) {
       throw new AppError('Se requiere al menos un servicio/sesión', 400);
     }
+
+    // Fecha y duración con las mismas reglas que al editar la cita.
+    const { scheduledDate: appointmentDate, durationMinutes: duration } = parseAppointmentSchedule(req.body);
+    const reservation = parseReservation(reservationAmount, reservationPaymentMethod);
 
     // Validar que todas las sesiones tengan los campos requeridos
     for (const session of services) {
@@ -430,6 +441,9 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
 
     // Ejecutar todas las operaciones dentro de una transacción
     const appointment = await prisma.$transaction(async (tx) => {
+      const patient = await tx.patient.findUnique({ where: { id: String(patientId) }, select: { id: true } });
+      if (!patient) throw new AppError('Paciente no encontrado', 404);
+
       // ============================================
       // PASO 0: Las sesiones sobre paquetes que el paciente ya tiene caben en
       // ellos (paquete suyo, no concluido, número libre). Con los paquetes
@@ -450,8 +464,8 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
       const createdAppointment = await tx.appointment.create({
         data: {
           patientId,
-          scheduledDate: new Date(scheduledDate),
-          durationMinutes: durationMinutes ? parseInt(durationMinutes) : 60,
+          scheduledDate: appointmentDate!,
+          durationMinutes: duration ?? 60,
           createdById: req.user!.id,
           status: 'reserved',
         },
@@ -489,16 +503,12 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
           sessionsInPackage.map((s: any) => s.sessionNumber),
         );
 
-        // Determinar precio final: usar customPrice si está disponible, sino el precio del paquete
+        // Precio pactado (customPrice) o el de lista; nunca más que el de lista.
         const customPrice = firstSession.customPrice;
-        const finalPrice = customPrice !== undefined && customPrice !== null
-          ? parseFloat(customPrice.toString())
-          : Number(servicePackage.price);
-
-        // Calcular descuento si hay precio personalizado
-        const discount = customPrice !== undefined && customPrice !== null
-          ? Number(servicePackage.price) - finalPrice
-          : 0;
+        const finalPrice = customPrice !== undefined && customPrice !== null && customPrice !== ''
+          ? parseNegotiatedPrice(customPrice, servicePackage.price)
+          : servicePackage.price;
+        const discount = servicePackage.price.minus(finalPrice);
 
         // Crear el nuevo Order
         const createdOrder = await tx.serviceInstance.create({
@@ -598,14 +608,13 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
       // ============================================
       // PASO FINAL: Registrar pago de reserva y acreditar al paciente
       // ============================================
-      const parsedReservation = reservationAmount ? parseFloat(reservationAmount) : 0;
-      if (parsedReservation > 0 && reservationPaymentMethod && fullAppointment) {
+      if (reservation && fullAppointment) {
         await tx.payment.create({
           data: {
             patientId,
             appointmentId: fullAppointment.id,
-            amountPaid: parsedReservation,
-            paymentMethod: reservationPaymentMethod,
+            amountPaid: reservation.amount,
+            paymentMethod: reservation.method,
             paymentType: 'reservation',
             createdById: req.user!.id,
           },
@@ -613,7 +622,7 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
 
         await tx.patient.update({
           where: { id: patientId },
-          data: { accountBalance: { increment: parsedReservation } },
+          data: { accountBalance: { increment: reservation.amount } },
         });
       }
 
@@ -635,9 +644,10 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
 export const updateAppointment = async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
-    const { status, sessionOperations } = req.body;
+    const { sessionOperations } = req.body;
     // Nueva fecha y duración (opcionales), ya revisadas: 400 si no se pueden guardar.
     const { scheduledDate, durationMinutes } = parseAppointmentSchedule(req.body);
+    const status = parseAppointmentStatus(req.body?.status);
     // Motivo del cambio de fecha o de estado (opcional): queda en el historial.
     const changeReason = parseChangeReason(req.body?.changeReason);
     // Cómo veía la cita quien la cambia (opcional): si ya no está así, 409.
@@ -1077,10 +1087,14 @@ export const deleteAppointment = async (req: Request, res: Response): Promise<vo
 
     // Soft delete: marca la cita como cancelada en lugar de eliminarla
     // Esto preserva el historial, comisiones y registros asociados
+    const expected = parseExpectedAppointment(req.body ?? {});
     const packagesWithoutAppointment = await prisma.$transaction(async (tx) => {
-      const { status: currentStatus } = await lockAppointment(tx, id);
+      const { status: currentStatus, scheduledDate: currentDate } = await lockAppointment(tx, id);
+      assertAppointmentAsExpected({ status: currentStatus, scheduledDate: currentDate }, expected);
+      // Una atendida no se cancela, igual que desde Editar cita: primero se
+      // deshace la atención (que es lo que revisa y suelta su comisión).
       if (currentStatus === 'attended') {
-        await releasePackageCommissions(tx, id);
+        throw new AppError('No se puede cancelar una cita atendida. Primero deshaga la atención', 409);
       }
 
       await tx.appointment.update({
@@ -1368,22 +1382,25 @@ export const removeAttendee = async (req: Request, res: Response): Promise<void>
 export const uploadReceipt = async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
-    const amount = req.body.amount ? parseFloat(req.body.amount) : 0;
-    const paymentMethod = req.body.paymentMethod ?? 'cash';
     const files = req.files as Express.Multer.File[] | undefined;
 
     if (!files || files.length === 0) {
       throw new AppError('No se subieron archivos', 400);
     }
 
+    // Sin método se asume efectivo (como siempre); «con saldo» nunca.
+    const paymentMethod = req.body.paymentMethod ?? 'cash';
+    if (!isReservationMethod(paymentMethod)) throw new AppError(RESERVATION_METHOD_MESSAGE, 400);
+    const reservation = parseReservation(req.body.amount, paymentMethod);
+    const amount = reservation?.amount ?? 0;
+
     const receiptUrls = files.map(f => `/uploads/${f.filename}`);
 
     const appointment = await prisma.$transaction(async (tx) => {
-      const apt = await tx.appointment.findUnique({
-        where: { id },
-        select: { id: true, patientId: true },
-      });
-      if (!apt) throw new AppError('Cita no encontrada', 404);
+      // Con la cita bloqueada, dos subidas a la vez no registran dos separaciones:
+      // la segunda espera y encuentra la primera.
+      const { patientId } = await lockAppointment(tx, id);
+      const apt = { id, patientId };
 
       if (amount > 0) {
         const existing = await tx.payment.findFirst({
