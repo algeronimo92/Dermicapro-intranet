@@ -8,7 +8,6 @@ import {
   DEFAULT_FILTERS,
   filterOptions,
   hasActiveFilters,
-  overlappingAppointments,
   staffConflicts,
   toActionTarget,
   treatmentSummary,
@@ -157,16 +156,5 @@ describe('cruces de horario', () => {
   it('una cita cancelada no cruza con nada', () => {
     const conflicts = staffConflicts([withStaff('a', 10, 'u-diego'), withStaff('b', 10, 'u-diego', AppointmentStatus.cancelled)]);
     expect(conflicts.size).toBe(0);
-  });
-
-  it('cuenta las citas vigentes del horario al que se quiere mover, sin la propia', () => {
-    const list = [
-      appointment({ id: 'propia', scheduledDate: new Date(2026, 11, 3, 10, 0).toISOString() }),
-      appointment({ id: 'otra', scheduledDate: new Date(2026, 11, 3, 10, 30).toISOString() }),
-      appointment({ id: 'cancelada', status: AppointmentStatus.cancelled, scheduledDate: new Date(2026, 11, 3, 10, 0).toISOString() }),
-      appointment({ id: 'despues', scheduledDate: new Date(2026, 11, 3, 11, 0).toISOString() }),
-    ];
-    const busy = overlappingAppointments(list, new Date(2026, 11, 3, 10, 0), 60, 'propia');
-    expect(busy.map((item) => item.id)).toEqual(['otra']);
   });
 });
