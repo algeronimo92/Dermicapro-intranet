@@ -1,0 +1,152 @@
+import { AppError } from '../../middlewares/errorHandler';
+import {
+  ageOn,
+  buildLeads,
+  doneTreatmentText,
+  filterLeads,
+  parseLeadQuery,
+  recencyOf,
+  serviceOptions,
+  sortLeads,
+  summarizeLeads,
+  timeAgoText,
+  type LeadSources,
+} from '../leads.service';
+import { buildLeadsPdf, buildLeadsWorkbook } from '../../controllers/leads.controller';
+
+/** Leads, sin base de datos: qué se hizo cada paciente, hace cuánto, filtros, orden y descargas. */
+
+jest.mock('../../config/database', () => ({ __esModule: true, default: {} }));
+
+const NOW = new Date('2026-12-03T15:00:00Z'); // 10:00 en la clínica
+const SVC_HIFU = '11111111-1111-1111-1111-111111111111';
+const SVC_LASER = '22222222-2222-2222-2222-222222222222';
+
+const patient = (id: string, firstName: string, extra: Record<string, unknown> = {}) => ({
+  id, firstName, lastName: 'Pérez', dni: `dni-${id}`, phone: '999111222', email: null as string | null,
+  sex: 'F', dateOfBirth: new Date('1990-06-15T00:00:00Z'), createdAt: new Date('2026-01-10T15:00:00Z'), ...extra,
+});
+
+const pkg = (id: string, patientId: string, serviceId: string, name: string, extra: Record<string, unknown> = {}) => ({
+  id, patientId, serviceId, totalSessions: 6, concludedAt: null as Date | null, createdAt: new Date('2026-02-01T15:00:00Z'),
+  service: { name }, servicePackage: { label: 'x6' as string | null }, ...extra,
+});
+
+function sources(): LeadSources {
+  return {
+    patients: [patient('p1', 'Ana'), patient('p2', 'Beto'), patient('p3', 'Carla')],
+    packages: [
+      pkg('i1', 'p1', SVC_HIFU, 'HIFU facial'),
+      pkg('i2', 'p1', SVC_LASER, 'Láser'),
+      pkg('i3', 'p2', SVC_LASER, 'Láser', { servicePackage: { label: null }, totalSessions: 1 }),
+    ],
+    attendedSessions: [
+      { serviceInstanceId: 'i1', appointmentDate: new Date('2026-10-01T15:00:00Z') },
+      { serviceInstanceId: 'i1', appointmentDate: new Date('2026-11-23T15:00:00Z') },
+      { serviceInstanceId: 'i3', appointmentDate: new Date('2025-06-01T15:00:00Z') },
+    ],
+    attendedAppointments: [
+      { patientId: 'p1', scheduledDate: new Date('2026-10-01T15:00:00Z') },
+      { patientId: 'p1', scheduledDate: new Date('2026-11-23T15:00:00Z') },
+      { patientId: 'p2', scheduledDate: new Date('2025-06-01T15:00:00Z') },
+    ],
+  };
+}
+
+describe('buildLeads', () => {
+  const leads = buildLeads(sources(), NOW);
+  const byId = (id: string) => leads.find((l) => l.patient.id === id)!;
+
+  it('incluye a todos los pacientes, también a los que nunca vinieron', () => {
+    expect(leads).toHaveLength(3);
+    expect(byId('p3')).toMatchObject({ visits: 0, lastVisitAt: null, daysSinceLastVisit: null, recency: 'never', treatments: [] });
+  });
+
+  it('cuenta las sesiones hechas y hace cuánto fue la última', () => {
+    const ana = byId('p1');
+    expect(ana.visits).toBe(2);
+    expect(ana.daysSinceLastVisit).toBe(10);
+    expect(ana.recency).toBe('0-30');
+    expect(ana.treatments.map((t) => [t.serviceName, t.attendedSessions, t.daysSinceLastSession])).toEqual([
+      ['HIFU facial', 2, 10],
+      ['Láser', 0, null], // comprado sin sesiones hechas: al final
+    ]);
+    expect(ana.treatments[0].firstSessionAt).toEqual(new Date('2026-10-01T15:00:00Z'));
+    expect(byId('p2').recency).toBe('365+');
+  });
+
+  it('calcula la edad', () => {
+    expect(byId('p1').patient.age).toBe(36);
+    expect(ageOn(new Date('1990-12-04T00:00:00Z'), NOW)).toBe(35);
+    expect(ageOn(null, NOW)).toBeNull();
+  });
+});
+
+describe('filtros, orden y resumen', () => {
+  const leads = buildLeads(sources(), NOW);
+  const names = (list: { patient: { firstName: string } }[]) => list.map((l) => l.patient.firstName);
+
+  it('filtra por servicio hecho (no sólo comprado)', () => {
+    expect(names(filterLeads(leads, { serviceId: SVC_LASER }))).toEqual(['Beto']);
+    expect(names(filterLeads(leads, { serviceId: SVC_HIFU }))).toEqual(['Ana']);
+  });
+
+  it('filtra por última visita y busca sin tildes', () => {
+    expect(names(filterLeads(leads, { recency: 'never' }))).toEqual(['Carla']);
+    expect(names(filterLeads(leads, { search: 'perez carla' }))).toEqual(['Carla']);
+  });
+
+  it('ordena por última visita', () => {
+    expect(names(sortLeads(leads, 'recent'))).toEqual(['Ana', 'Beto', 'Carla']);
+    expect(names(sortLeads(leads, 'oldest'))).toEqual(['Carla', 'Beto', 'Ana']);
+    expect(names(sortLeads(leads, 'name'))).toEqual(['Ana', 'Beto', 'Carla']);
+  });
+
+  it('resume por última visita y lista los servicios hechos', () => {
+    expect(summarizeLeads(leads).byRecency).toMatchObject({ '0-30': 1, '365+': 1, never: 1 });
+    expect(serviceOptions(leads)).toEqual([{ id: SVC_HIFU, name: 'HIFU facial' }, { id: SVC_LASER, name: 'Láser' }]);
+  });
+});
+
+describe('textos', () => {
+  it('dice hace cuánto en palabras', () => {
+    expect([0, 1, 12, 45, 400, 730].map(timeAgoText)).toEqual(['Hoy', '1 día', '12 días', '1 mes', '1 año y 1 mes', '2 años']);
+    expect(timeAgoText(null)).toBe('');
+    expect(recencyOf(31)).toBe('31-90');
+  });
+
+  it('describe el tratamiento hecho', () => {
+    const ana = buildLeads(sources(), NOW).find((l) => l.patient.id === 'p1')!;
+    expect(doneTreatmentText(ana.treatments[0])).toBe('HIFU facial x6: 2 de 6 sesiones, la última hace 10 días');
+  });
+});
+
+describe('parseLeadQuery', () => {
+  it('usa valores por defecto y rechaza lo inválido', () => {
+    expect(parseLeadQuery({})).toEqual({ search: undefined, serviceId: undefined, recency: undefined, sort: 'recent', page: 1, limit: 25 });
+    expect(parseLeadQuery({ limit: '1000' }).limit).toBe(100);
+    expect(() => parseLeadQuery({ recency: 'ayer' })).toThrow(AppError);
+    expect(() => parseLeadQuery({ serviceId: 'x' })).toThrow(AppError);
+  });
+});
+
+describe('descargas', () => {
+  const leads = buildLeads(sources(), NOW);
+
+  it('arma el Excel con una hoja por paciente y otra por tratamiento', async () => {
+    const workbook = buildLeadsWorkbook(leads, ['Leads al 03/12/2026 10:00']);
+    expect(workbook.worksheets.map((s) => s.name)).toEqual(['Leads', 'Tratamientos']);
+    const header = workbook.getWorksheet('Leads')!.getRow(3).values as unknown[];
+    expect(header).toContain('Tratamientos realizados');
+    expect(workbook.getWorksheet('Tratamientos')!.rowCount).toBe(3 + 3); // título, vacía, cabecera + 3 tratamientos
+  });
+
+  it('arma un PDF válido, también con muchas filas (varias páginas)', async () => {
+    const many = Array.from({ length: 120 }, () => leads).flat();
+    const pdf = await buildLeadsPdf(many, ['Leads', '360 pacientes']);
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect((pdf.toString('latin1').match(/\/Type \/Page\b/g) ?? []).length).toBeGreaterThan(1);
+    const empty = await buildLeadsPdf([], ['Leads']);
+    expect(empty.subarray(0, 5).toString()).toBe('%PDF-');
+  });
+});

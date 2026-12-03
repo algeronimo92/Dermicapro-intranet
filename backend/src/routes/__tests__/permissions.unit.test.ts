@@ -15,6 +15,7 @@ import settingsRoutes from '../settings.routes';
 import serviceInstancesRoutes from '../serviceInstances.routes';
 import balanceWithdrawalsRoutes from '../balanceWithdrawals.routes';
 import debtsRoutes from '../debts.routes';
+import leadsRoutes from '../leads.routes';
 
 // El rol de PostgreSQL de cada empleado se prueba aparte; aquí sólo importa la
 // autorización de la API.
@@ -86,6 +87,10 @@ jest.mock('../../controllers/debts.controller', () => new Proxy({}, {
   get: (_target, key) => key === '__esModule' ? true : (_req: unknown, res: express.Response) => res.json({ executed: true }),
 }));
 
+jest.mock('../../controllers/leads.controller', () => new Proxy({}, {
+  get: (_target, key) => key === '__esModule' ? true : (_req: unknown, res: express.Response) => res.json({ executed: true }),
+}));
+
 jest.mock('../../controllers/appointments.controller', () => new Proxy({}, {
   get: (_target, key) => key === '__esModule' ? true : (_req: unknown, res: express.Response) => res.json({ executed: true }),
 }));
@@ -98,7 +103,7 @@ beforeAll(async () => {
   app.use(express.json());
   for (const [name, routes] of Object.entries({ appointments: appointmentsRoutes, users: usersRoutes, services: servicesRoutes, commissions: commissionsRoutes,
     analytics: analyticsRoutes, payments: paymentsRoutes, patients: patientsRoutes, roles: rolesRoutes, settings: settingsRoutes,
-    'service-instances': serviceInstancesRoutes, 'balance-withdrawals': balanceWithdrawalsRoutes, debts: debtsRoutes })) {
+    'service-instances': serviceInstancesRoutes, 'balance-withdrawals': balanceWithdrawalsRoutes, debts: debtsRoutes, leads: leadsRoutes })) {
     app.use(`/api/${name}`, routes);
   }
   server = await new Promise<Server>(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
@@ -138,6 +143,8 @@ const adminActions = [
   ['GET', '/balance-withdrawals'],
   // Deudas pendientes de toda la clínica: sólo administración.
   ['GET', '/debts'], ['GET', '/debts/export'],
+  // Leads (datos de contacto de toda la clínica): sólo administración.
+  ['GET', '/leads'], ['GET', '/leads/export'], ['GET', '/leads/export/pdf'],
 ];
 describe.each(['sales', 'medical_staff', 'assistant', 'accountant'])('peticiones directas como %s', role => {
   it.each(adminActions)('deniega %s %s', async (method, path) => {
