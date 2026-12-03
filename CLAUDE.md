@@ -661,6 +661,18 @@ single instance, a consolidated order, creation from a list of
   order (`PENDING_BILLING`) at `finalPrice`: same amount, `kind: 'unbilled'`, `since` = sale date. Otherwise the order
   and its debt stay as they were. Payments, the reservation (stays as balance) and the commission are not touched.
 
+**Leads (`services/leads.service.ts`, menu «Leads», `/leads`):**
+- `GET /leads`, `GET /leads/export` (Excel) and `GET /leads/export/pdf` (PDF, `pdfkit`, A4 landscape), admin only,
+  read-only. Every registered patient (also those who never came) with contact data, age, attended appointments,
+  last visit (date of the latest `attended` appointment, `daysSinceLastVisit` in clinic days) and each sold package
+  with its sessions done (non-deleted sessions in `attended` appointments, same as `countAttendedSessions`), first/last
+  session date and days since. A package with no session done shows as «Comprado sin sesiones hechas».
+- Filters `search` (name, DNI, phone, email), `serviceId` (patients with at least one session done of that service),
+  `recency` (`0-30`, `31-90`, `91-180`, `181-365`, `365+`, `never`), `sort` (`recent`, `oldest`, `name`,
+  `registered`), pagination in memory. `summary.byRecency` ignores the recency filter (the screen chips).
+- Excel: sheet «Leads» (one row per patient) and «Tratamientos» (one row per package). «Hace» texts come from
+  `timeAgoText` (backend) = `frontend/src/utils/leadTexts.ts`.
+
 **Analytics System:**
 Complex analytics architecture in `services/analytics/`:
 - `sales.analytics.service.ts` - Revenue, conversion metrics

@@ -23,6 +23,7 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/debts',       label: 'Deudas',            icon: 'HandCoins',                 roles: [Role.admin], section: 'Gestión' },
   { to: '/inventory',   label: 'Inventario',        icon: 'Package',                   roles: 'all', module: 'inventory', section: 'Gestión' },
   { to: '/invoices',    label: 'Facturas',          icon: 'FileText',                  roles: 'all', module: 'invoices', section: 'Gestión' },
+  { to: '/leads',       label: 'Leads',             icon: 'Contact',                   roles: [Role.admin], section: 'Análisis' },
   { to: '/analytics',   label: 'Analíticas',       icon: 'BarChart3',                 roles: [Role.admin], section: 'Análisis' },
   { to: '/styleguide',  label: 'Ficha de Estilos', icon: 'Palette',                   roles: [Role.admin], section: 'Análisis' },
   { to: '/profile',     label: 'Mi Perfil',        icon: 'CircleUser',                roles: 'all', meta: true },
