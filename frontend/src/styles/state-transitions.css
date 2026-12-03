@@ -179,11 +179,21 @@
   line-height: 1.5;
 }
 .sts-concluded > svg { flex-shrink: 0; margin-top: 3px; color: var(--color-warning-dark, var(--color-warning, #d9a441)); }
-.sts-concluded__body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sts-concluded__body { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
 .sts-concluded__text { margin: 0; font-weight: var(--font-weight-semibold); }
 .sts-concluded__names { margin: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
 .sts-concluded__hint { margin: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
 .sts-concluded__actions { display: flex; flex-wrap: wrap; gap: var(--spacing-sm); margin-top: 4px; }
+/* Con el nombre del tratamiento el botón es largo: en teléfono parte la línea en vez de salirse. */
+.sts-concluded__actions .sts-secondary-btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.3;
+}
+.sts-concluded__actions .sts-secondary-btn svg { flex-shrink: 0; }
 
 .sts-error svg {
   flex-shrink: 0;

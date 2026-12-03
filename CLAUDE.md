@@ -408,6 +408,10 @@ App.tsx (routing) → Pages → Components
   scheduled: a session whose number is already occupied or whose package is concluded is left out (it needs no date);
   409 only when none is left (same messages as `assertCanSchedule`). The old one stays `no_show` (the miss keeps
   counting). Packages locked with `lockPackagesForScheduling`. No package is sold, no payment order or commission is touched.
+  The new appointment keeps the original's interests, not what it had scheduled when missed (`carryAppointmentInterests`):
+  an interest whose package was replaced in the cabin is copied, and a carried `upsell` package never becomes an interest,
+  so a cabin change (or a golden offer sold as change) followed by a no-show still pays the booker's interest and the
+  cabin «change» when the new appointment is attended.
 - Any other status → 409; so do a `no_show` appointment left without treatments or with a session without number.
   A `reserved` appointment sent its own date is 400. Response `{ appointment: { id, scheduledDate, status }, created,
   carriedSessions, skippedSessions }` (200 moved, 201 created; a moved appointment carries all its sessions, skipped 0). No `clientRequestId`: a retry of a `no_show` reschedule answers 409 (number already

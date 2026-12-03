@@ -278,6 +278,18 @@ permiten y que el sistema dejaba pasar. Quedaron así:
 10. **Deshacer una conclusión no devuelve a regalo un HIFU ya cobrado y pagado
     en otra orden**: primero se corrige ese pago.
 
+## 6.4 Casos borde evaluados (3 de diciembre)
+
+| Caso | Qué pasa |
+|---|---|
+| Cambio en cabina (o golden offer como cambio), el paciente se va sin atenderse y la cita se reagenda | **Corregido.** La cita nueva conserva el servicio de interés original: la vendedora cobra el suyo y cabina «por cambio». Antes la vendedora perdía su comisión y cabina cobraba como venta |
+| Reabrir una atención con golden offer y volver a atender | El reparto nace otra vez igual, sin duplicar |
+| Reabrir una cita con el tratamiento concluido | La pantalla no lo ofrece: explica por qué y administración deshace la conclusión ahí mismo |
+| Cita con dos tratamientos concluidos | Un botón «Deshacer conclusión de …» por tratamiento; no se puede reabrir hasta deshacer los dos |
+| Cita cancelada o «no asistió» cuyo tratamiento se concluyó después | El servidor rechaza reactivarla; el cuadro de confirmación se cierra y el motivo queda a la vista |
+| Mover la cita atendida en el tablero (Kanban) | El tablero muestra el mismo motivo del servidor en su banda de error |
+| El cambio de estado falla por cualquier otra razón (comisión ya aprobada, otra persona cambió la cita) | El cuadro de confirmación se cierra y el error se ve |
+
 ## 6.3 Lo que queda fuera
 
 - Si la segunda cita de un paquete ya está «en atención», no se puede concluir

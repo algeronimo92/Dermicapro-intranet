@@ -182,4 +182,28 @@ describe("Reabrir una cita con el tratamiento concluido", () => {
       "Cancelada",
     );
   });
+
+  it("si el cambio de estado falla, el cuadro de confirmación se cierra y el error queda a la vista", () => {
+    // La cita quedó cancelada; se fuerza un rechazo del servidor al reactivarla.
+    cy.intercept("PUT", `/api/appointments/${appointmentId}`, {
+      statusCode: 409,
+      body: { error: "La cita ya fue cambiada por otra persona. Actualice la lista y revise cómo quedó." },
+    }).as("rejected");
+    cy.loginAsAdminAndVisit(`/appointments/${appointmentId}`);
+    cy.get(".status-badge-large", { timeout: 8000 }).should(
+      "contain.text",
+      "Cancelada",
+    );
+
+    cy.get(".sts-primary-btn").first().click();
+    cy.contains("Confirmar cambio de estado").should("be.visible");
+    cy.get(".sts-confirm__ok").click();
+    cy.wait("@rejected");
+
+    cy.contains("Confirmar cambio de estado").should("not.exist");
+    cy.get(".sts-error")
+      .should("be.visible")
+      .and("contain.text", "La cita ya fue cambiada por otra persona");
+    cy.get(".status-badge-large").should("contain.text", "Cancelada");
+  });
 });
