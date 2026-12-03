@@ -671,8 +671,14 @@ single instance, a consolidated order, creation from a list of
 - Filters `search` (name, DNI, phone, email), `serviceId` (patients with at least one session done of that service),
   `recency` (`0-30`, `31-90`, `91-180`, `181-365`, `365+`, `never`), `sort` (`recent`, `oldest`, `name`,
   `registered`), pagination in memory. `summary.byRecency` ignores the recency filter (the screen chips).
-- Excel: sheet «Leads» (one row per patient) and «Tratamientos» (one row per package). «Hace» texts come from
-  `timeAgoText` (backend) = `frontend/src/utils/leadTexts.ts`.
+- Each patient has `requestedTreatments` (packages sold) and `completedTreatments` (`completed`: every session done or
+  concluded early); `leadTotals` sums them. `GET /leads` returns `total`/`filtered` (what matches the filters = exactly
+  what the downloads bring) and `allPatients`; the screen shows on the buttons and under them how many will be
+  downloaded.
+- Excel: sheet «Leads» (one row per patient, numbered, with pedidos/concluidos/pendientes) and «Tratamientos» (one
+  row per package). Both files start with the totals line and the filters used (or «Sin filtros»). «Hace» texts come
+  from `timeAgoText` (backend) = `frontend/src/utils/leadTexts.ts`. PDF: the page-number footer is written with
+  `margins.bottom = 0`, otherwise pdfkit adds a blank page per page.
 
 **Analytics System:**
 Complex analytics architecture in `services/analytics/`:

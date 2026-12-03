@@ -4,6 +4,7 @@ import {
   buildLeads,
   doneTreatmentText,
   filterLeads,
+  leadTotals,
   parseLeadQuery,
   recencyOf,
   serviceOptions,
@@ -75,6 +76,17 @@ describe('buildLeads', () => {
     expect(byId('p2').recency).toBe('365+');
   });
 
+  it('cuenta los tratamientos pedidos y los concluidos (todas las sesiones hechas o concluido antes)', () => {
+    const src = sources();
+    src.packages.push(pkg('i4', 'p2', SVC_HIFU, 'HIFU facial', { concludedAt: new Date('2026-05-01T15:00:00Z') }));
+    const built = buildLeads(src, NOW);
+    const ana = built.find((l) => l.patient.id === 'p1')!;
+    const beto = built.find((l) => l.patient.id === 'p2')!;
+    expect([ana.requestedTreatments, ana.completedTreatments]).toEqual([2, 0]); // 2 de 6 y 0 de 6
+    expect([beto.requestedTreatments, beto.completedTreatments]).toEqual([2, 2]); // 1 de 1, y uno concluido antes
+    expect(leadTotals(built)).toEqual({ patients: 3, requestedTreatments: 4, completedTreatments: 2 });
+  });
+
   it('calcula la edad', () => {
     expect(byId('p1').patient.age).toBe(36);
     expect(ageOn(new Date('1990-12-04T00:00:00Z'), NOW)).toBe(35);
@@ -139,6 +151,17 @@ describe('descargas', () => {
     const header = workbook.getWorksheet('Leads')!.getRow(3).values as unknown[];
     expect(header).toContain('Tratamientos realizados');
     expect(workbook.getWorksheet('Tratamientos')!.rowCount).toBe(3 + 3); // título, vacía, cabecera + 3 tratamientos
+  });
+
+  const pageCount = (pdf: Buffer) => (pdf.toString('latin1').match(/\/Type \/Page\b/g) ?? []).length;
+
+  it('no agrega páginas en blanco por el número de página del pie', async () => {
+    expect(pageCount(await buildLeadsPdf(leads, ['Leads', '3 pacientes']))).toBe(1);
+    // ~300 filas de una línea o dos entran en pocas hojas; antes salía el doble (una en blanco por cada una).
+    const many = Array.from({ length: 100 }, () => leads).flat();
+    const pages = pageCount(await buildLeadsPdf(many, ['Leads', '300 pacientes']));
+    expect(pages).toBeGreaterThan(1);
+    expect(pages).toBeLessThan(15);
   });
 
   it('arma un PDF válido, también con muchas filas (varias páginas)', async () => {

@@ -114,6 +114,14 @@ export function LeadsPage() {
   const summary = result?.summary;
   const rows = result?.data ?? [];
   const nothingToDownload = !result || result.total === 0;
+  // Cuántos pacientes trae la descarga: los mismos que cumplen los filtros (no sólo la página que se ve).
+  const exportCount = result?.total ?? null;
+  const exportHint = result === null
+    ? 'Calculando cuántos pacientes se descargarán…'
+    : hasFilters
+      ? `Se descargarán ${result.total} de ${result.allPatients} pacientes: sólo los que cumplen los filtros.`
+      : `Se descargarán los ${plural(result.allPatients, 'paciente registrado', 'pacientes registrados')} (sin filtros).`;
+  const firstIndex = result ? (result.page - 1) * result.limit : 0;
 
   return (
     <div className="page-container leads-page">
@@ -133,7 +141,7 @@ export function LeadsPage() {
               disabled={downloading !== null || nothingToDownload}
             >
               <FileSpreadsheet size={16} strokeWidth={2} aria-hidden="true" />
-              {downloading === 'excel' ? 'Descargando…' : 'Descargar Excel'}
+              {downloading === 'excel' ? 'Descargando…' : `Descargar Excel${exportCount !== null ? ` (${exportCount})` : ''}`}
             </button>
             <button
               type="button"
@@ -142,7 +150,7 @@ export function LeadsPage() {
               disabled={downloading !== null || nothingToDownload}
             >
               <FileDown size={16} strokeWidth={2} aria-hidden="true" />
-              {downloading === 'pdf' ? 'Descargando…' : 'Descargar PDF'}
+              {downloading === 'pdf' ? 'Descargando…' : `Descargar PDF${exportCount !== null ? ` (${exportCount})` : ''}`}
             </button>
           </div>
           {downloadFailed && (
@@ -151,7 +159,9 @@ export function LeadsPage() {
               <button type="button" className="leads-link" onClick={() => download(downloadFailed)}>Intentar de nuevo</button>
             </p>
           )}
-          <p className="leads-download__hint">Se descarga toda la lista con los filtros elegidos.</p>
+          <p className={`leads-download__hint${hasFilters ? ' leads-download__hint--filtered' : ''}`} aria-live="polite">
+            {exportHint}
+          </p>
         </div>
       </div>
 
@@ -218,7 +228,15 @@ export function LeadsPage() {
       <div className="leads-sheet">
         <div className="leads-sheet__header">
           <span aria-live="polite">
-            {loading && !result ? 'Cargando…' : result && <strong>{plural(result.total, 'paciente', 'pacientes')}</strong>}
+            {loading && !result ? 'Cargando…' : result && (
+              <>
+                <strong>{plural(result.total, 'paciente', 'pacientes')}</strong>
+                {hasFilters && ` de ${result.allPatients}`}
+                {' · '}{plural(result.filtered.requestedTreatments, 'tratamiento pedido', 'tratamientos pedidos')}
+                {' · '}{plural(result.filtered.completedTreatments, 'concluido', 'concluidos')}
+                {' · '}{plural(result.filtered.requestedTreatments - result.filtered.completedTreatments, 'pendiente', 'pendientes')}
+              </>
+            )}
           </span>
           {hasFilters && (
             <button type="button" className="leads-sheet__clear" onClick={clearFilters}>Quitar filtros</button>
@@ -242,6 +260,7 @@ export function LeadsPage() {
             <table className="leads-table">
               <thead>
                 <tr>
+                  <th scope="col" className="leads-table__index">N°</th>
                   <th scope="col">Paciente</th>
                   <th scope="col">Contacto</th>
                   <th scope="col">Última visita</th>
@@ -249,11 +268,12 @@ export function LeadsPage() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((lead) => {
+                {rows.map((lead, i) => {
                   const done = lead.treatments.filter((t) => t.attendedSessions > 0);
                   const bought = lead.treatments.filter((t) => t.attendedSessions === 0);
                   return (
                     <tr key={lead.patient.id} className="leads-row">
+                      <td className="leads-cell leads-cell--index">{firstIndex + i + 1}</td>
                       <td className="leads-cell leads-cell--patient">
                         <Link to={`/patients/${lead.patient.id}`} className="leads-name">
                           {lead.patient.firstName} {lead.patient.lastName}
@@ -285,6 +305,11 @@ export function LeadsPage() {
                         )}
                       </td>
                       <td className="leads-cell leads-cell--treatments">
+                        {lead.requestedTreatments > 0 && (
+                          <span className="leads-counts">
+                            Pidió {lead.requestedTreatments} · concluidos {lead.completedTreatments} · pendientes {lead.requestedTreatments - lead.completedTreatments}
+                          </span>
+                        )}
                         {done.length === 0 && bought.length === 0 && <span className="leads-sub">Ninguno</span>}
                         {done.length > 0 && (
                           <ul className="leads-treatments">

@@ -7,6 +7,7 @@ import {
   LEAD_RECENCY_LABELS,
   doneTreatmentText,
   doneTreatments,
+  leadTotals,
   leadName,
   listLeads,
   listLeadsForExport,
@@ -44,6 +45,13 @@ function handleError(req: Request, res: Response, error: unknown, fallback: stri
 }
 
 /** «12/03/2026» en el día de la clínica. */
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Qué cuenta como concluido; va al pie del Excel. */
+const COMPLETED_NOTE =
+  'Tratamientos pedidos: paquetes que compró. Concluidos: hizo todas sus sesiones o se dio por concluido antes. ' +
+  'Pendientes: pedidos que aún no concluyen.';
+
 const dayText = (date: Date | null): string => (date ? clinicDateTimeText(date).display.slice(0, 10) : '');
 
 /** GET /leads — lista paginada con filtros. */
@@ -69,10 +77,15 @@ async function exportContext(req: Request): Promise<{ leads: Lead[]; title: stri
     serviceName ? `se hicieron ${serviceName}` : '',
     query.recency ? LEAD_RECENCY_LABELS[query.recency].toLowerCase() : '',
   ].filter(Boolean);
+  const totals = leadTotals(leads);
   const title = [
     `Leads al ${at.display}`,
-    `${leads.length} paciente${leads.length === 1 ? '' : 's'} · orden: ${SORT_LABELS[query.sort]}`,
-    ...(filters.length > 0 ? [`Filtros: ${filters.join(' · ')}`] : []),
+    `Total: ${plural(totals.patients, 'paciente', 'pacientes')} · ` +
+      `${plural(totals.requestedTreatments, 'tratamiento pedido', 'tratamientos pedidos')} · ` +
+      `${plural(totals.completedTreatments, 'concluido', 'concluidos')} · ` +
+      `${plural(totals.requestedTreatments - totals.completedTreatments, 'pendiente', 'pendientes')}`,
+    filters.length > 0 ? `Filtros: ${filters.join(' · ')}` : 'Sin filtros: todos los pacientes registrados',
+    `Orden: ${SORT_LABELS[query.sort]}`,
   ];
   return { leads, title, day: at.day };
 }
@@ -107,7 +120,8 @@ const excelDay = (date: Date | null) => (date ? excelClinicDate(date) : '');
 export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): ExcelJS.Workbook {
   const workbook = new ExcelJS.Workbook();
 
-  addSheet(workbook, 'Leads', title, [
+  const leadsSheet = addSheet(workbook, 'Leads', title, [
+    { header: 'N°', width: 6, numFmt: '0' },
     { header: 'Paciente', width: 32 },
     { header: 'DNI', width: 12 },
     { header: 'Teléfono', width: 14 },
@@ -119,9 +133,13 @@ export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): Exc
     { header: 'Última visita', width: 13, numFmt: DAY },
     { header: 'Días sin venir', width: 14, numFmt: '0' },
     { header: 'Hace', width: 18 },
+    { header: 'Tratamientos pedidos', width: 12, numFmt: '0' },
+    { header: 'Concluidos', width: 11, numFmt: '0' },
+    { header: 'Pendientes', width: 11, numFmt: '0' },
     { header: 'Tratamientos realizados', width: 70 },
     { header: 'Comprados sin sesiones hechas', width: 40 },
-  ], leads.map((l) => [
+  ], leads.map((l, i) => [
+    i + 1,
     leadName(l),
     l.patient.dni,
     l.patient.phone ?? '',
@@ -133,12 +151,18 @@ export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): Exc
     excelDay(l.lastVisitAt),
     l.daysSinceLastVisit ?? '',
     l.lastVisitAt ? timeAgoText(l.daysSinceLastVisit) : 'Nunca asistió',
+    l.requestedTreatments,
+    l.completedTreatments,
+    l.requestedTreatments - l.completedTreatments,
     doneTreatments(l).map(doneTreatmentText).join('\n'),
     notStartedTreatments(l).map(treatmentLabel).join('\n'),
   ]));
+  leadsSheet.addRow([]);
+  leadsSheet.addRow([COMPLETED_NOTE]).font = { italic: true, color: { argb: 'FF555555' } };
 
   // Una fila por tratamiento: sirve para filtrar en Excel por servicio o por tiempo.
   addSheet(workbook, 'Tratamientos', title, [
+    { header: 'N°', width: 6, numFmt: '0' },
     { header: 'Paciente', width: 32 },
     { header: 'DNI', width: 12 },
     { header: 'Teléfono', width: 14 },
@@ -152,7 +176,8 @@ export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): Exc
     { header: 'Hace', width: 18 },
     { header: 'Vendido', width: 12, numFmt: DAY },
     { header: 'Concluido', width: 10 },
-  ], leads.flatMap((l) => l.treatments.map((t) => [
+  ], leads.flatMap((l) => l.treatments.map((t) => ({ l, t }))).map(({ l, t }, i) => [
+    i + 1,
     leadName(l),
     l.patient.dni,
     l.patient.phone ?? '',
@@ -165,8 +190,8 @@ export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): Exc
     t.daysSinceLastSession ?? '',
     t.lastSessionAt ? timeAgoText(t.daysSinceLastSession) : 'Sin sesiones hechas',
     excelDay(t.soldAt),
-    t.concluded ? 'Sí' : 'No',
-  ])));
+    t.completed ? 'Sí' : 'No',
+  ]));
 
   return workbook;
 }
@@ -188,28 +213,34 @@ export const exportLeadsExcel = async (req: Request, res: Response): Promise<voi
 
 const PDF_MARGIN = 30;
 const PDF_COLUMNS: { header: string; width: number }[] = [
-  { header: 'Paciente', width: 140 },
-  { header: 'DNI', width: 58 },
-  { header: 'Teléfono', width: 70 },
-  { header: 'Edad', width: 30 },
-  { header: 'Última visita', width: 62 },
-  { header: 'Hace', width: 70 },
-  { header: 'Tratamientos realizados', width: 352 },
+  { header: 'N°', width: 26 },
+  { header: 'Paciente', width: 130 },
+  { header: 'DNI', width: 54 },
+  { header: 'Teléfono', width: 62 },
+  { header: 'Edad', width: 26 },
+  { header: 'Última visita', width: 56 },
+  { header: 'Hace', width: 58 },
+  { header: 'Pedidos', width: 40 },
+  { header: 'Concluidos', width: 50 },
+  { header: 'Tratamientos realizados', width: 280 },
 ];
 const CELL_PAD = 3;
 const FONT_SIZE = 8;
 
-function leadPdfCells(l: Lead): string[] {
+function leadPdfCells(l: Lead, index: number): string[] {
   const done = doneTreatments(l).map((t) => `• ${doneTreatmentText(t)}`);
   const pending = notStartedTreatments(l);
   if (pending.length > 0) done.push(`Comprado sin sesiones hechas: ${pending.map(treatmentLabel).join(', ')}`);
   return [
+    String(index + 1),
     leadName(l),
     l.patient.dni,
     l.patient.phone ?? '',
     l.patient.age === null ? '' : String(l.patient.age),
     dayText(l.lastVisitAt),
     l.lastVisitAt ? timeAgoText(l.daysSinceLastVisit) : 'Nunca asistió',
+    String(l.requestedTreatments),
+    String(l.completedTreatments),
     done.length > 0 ? done.join('\n') : '—',
   ];
 }
@@ -253,8 +284,13 @@ export function buildLeadsPdf(leads: readonly Lead[], title: string[]): Promise<
 
     // Título
     doc.font('Helvetica-Bold').fontSize(14).fillColor('#222222').text(title[0], left, PDF_MARGIN);
-    doc.font('Helvetica-Oblique').fontSize(9).fillColor('#555555');
-    for (const line of title.slice(1)) doc.text(line);
+    title.slice(1).forEach((line, i) => {
+      // La primera línea son los totales: resaltada.
+      if (i === 0) doc.font('Helvetica-Bold').fontSize(10).fillColor('#222222');
+      else doc.font('Helvetica-Oblique').fontSize(9).fillColor('#555555');
+      doc.text(line);
+    });
+    doc.font('Helvetica-Oblique').fontSize(8).fillColor('#777777').text(COMPLETED_NOTE);
     let y = drawHeader(doc.y + 8);
 
     if (leads.length === 0) {
@@ -262,7 +298,7 @@ export function buildLeadsPdf(leads: readonly Lead[], title: string[]): Promise<
     }
 
     leads.forEach((lead, index) => {
-      const cells = leadPdfCells(lead);
+      const cells = leadPdfCells(lead, index);
       const h = rowHeight(cells);
       if (y + h > bottom) {
         doc.addPage();
@@ -276,6 +312,8 @@ export function buildLeadsPdf(leads: readonly Lead[], title: string[]): Promise<
     const range = doc.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i += 1) {
       doc.switchToPage(i);
+      // El pie va dentro del margen inferior: sin esto, pdfkit lo cree fuera de la hoja y agrega una página en blanco.
+      doc.page.margins.bottom = 0;
       doc.font('Helvetica').fontSize(8).fillColor('#777777').text(
         `Página ${i + 1} de ${range.count}`,
         left,
