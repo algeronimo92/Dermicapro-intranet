@@ -22,7 +22,7 @@ import {
   cabinChangeAssignments,
   ensureInterestCommissions,
   findUnperformedInterests,
-  interestCommissionFor,
+  sellerShareOfGoldenOffer,
 } from '../services/interestCommission.service';
 import { assertCanSellGoldenOffer, parseGoldenOfferSale, sellGoldenOffer } from '../services/goldenOffer.service';
 import { ensureCommissionsAfterReservation } from '../services/lateReservationCommission.service';
@@ -654,6 +654,13 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
 
       if (goldenOfferSale) {
         assertCanSellGoldenOffer(req.user!.roleName, currentStatus);
+        // La venta va sola: como mucho, con el tratamiento que reemplaza.
+        if (toCreate.length > 0 || newOrders.length > 0 || priceUpdates.length > 0 || toDelete.length > 1) {
+          throw new AppError('Venda la golden offer sin otros cambios de tratamientos en la misma operación', 400);
+        }
+        if (toDelete.length > 0 && !goldenOfferSale.scheduleToday) {
+          throw new AppError('Si la golden offer reemplaza un tratamiento, lo que se cobra de ella queda en esta cita', 400);
+        }
         if (typeof status === 'string' && status !== currentStatus) {
           throw new AppError('Venda la golden offer sin cambiar el estado de la cita en la misma operación', 400);
         }
@@ -830,6 +837,9 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
             order &&
             order.appointmentServices.length === 0 &&
             !order.paymentOrderId &&
+            // Lo que salió de una golden offer no se borra: su regalo y su
+            // separación siguen existiendo. Se cierra con «Ya no lo quiere».
+            !order.goldenOfferSaleId &&
             !order.concludedAt &&
             order._count.commissions === 0 &&
             order._count.adjustments === 0
@@ -1193,7 +1203,7 @@ export const markAsAttended = async (req: Request, res: Response): Promise<void>
           replacedInterest: replaced !== undefined,
           // Una golden offer reparte su comisión: se descuenta lo de quien separó la cita.
           ...(replaced && serviceInstance.goldenOfferSaleId
-            ? { sellerInterestCommission: (await interestCommissionFor(tx, replaced)).commissionAmount }
+            ? { sellerInterestCommission: await sellerShareOfGoldenOffer(tx, replaced, unperformedInterests, cabinChanges) }
             : {}),
         });
       }

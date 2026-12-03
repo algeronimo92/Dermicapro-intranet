@@ -23,6 +23,8 @@ import {
   type ConcludeReason,
 } from '../../services/packageAdjustment.service';
 import { recalculatePaymentOrder } from '../../services/paymentOrderBalance.service';
+import { ensureCommissionsAfterReservation } from '../../services/lateReservationCommission.service';
+import { voidPaymentInTx } from '../../services/payments.service';
 
 /**
  * Golden offer contra PostgreSQL real: bioestimulador a S/ 2000 con una sesión
@@ -286,6 +288,13 @@ describe('catálogo', () => {
       items: [{ servicePackageId: 'a', price: 2000 }, { servicePackageId: 'b', price: 300, isGift: true }],
     }).items[1]).toEqual({ servicePackageId: 'b', price: 0, isGift: true });
   });
+
+  it('una oferta lleva un solo servicio que se cobra: con dos se pagaría la comisión dos veces', () => {
+    expect(() => parseGoldenOfferInput({
+      name: 'Dos cobrados', minReservation: 500, commissionTotal: 50,
+      items: [{ servicePackageId: 'a', price: 2000 }, { servicePackageId: 'b', price: 300 }],
+    })).toThrow('La golden offer lleva un solo servicio que se cobra; los demás van de regalo');
+  });
 });
 
 describe('venta en cabina', () => {
@@ -332,6 +341,15 @@ describe('venta en cabina', () => {
     expect(rejected).toEqual({ status: 400, message: 'Esta golden offer se separa con al menos S/ 500.00' });
     expect(await db.serviceInstance.count({ where: { patientId: booked.patientId, goldenOfferSaleId: { not: null } } })).toBe(0);
     expect(await db.payment.count({ where: { patientId: booked.patientId } })).toBe(0);
+  });
+
+  dbIt('un doble envío no la vende dos veces en la misma cita', async (db) => {
+    const booked = await bookedBySeller(db);
+    await sellOffer(db, booked);
+
+    expect(await rejection(() => sellOffer(db, booked))).toEqual({ status: 409, message: 'En esta cita ya se vendió una golden offer' });
+    expect(await db.goldenOfferSale.count({ where: { appointmentId: booked.appointmentId } })).toBe(1);
+    expect(Number((await db.patient.findUniqueOrThrow({ where: { id: booked.patientId } })).accountBalance)).toBe(500);
   });
 
   dbIt('agregada además de lo que vino a hacerse: nada queda en la cita de hoy, todo pendiente de agendar', async (db) => {
@@ -388,6 +406,60 @@ describe('comisión: S/ 50 en total, repartidos', () => {
     expect(later.commissions.map((c) => [c.salesPersonId, Number(c.commissionAmount), c.scheme])).toEqual([
       [cabinId, 50, 'cabin_sale'],
     ]);
+  });
+
+  dbIt('cambio en que cabina no cobraba nada: registrar después un adelanto en la cita no le crea los S/ 50', async (db) => {
+    const booked = await bookedBySeller(db, 'tattoo');
+    await sellOffer(db, booked, { replace: true });
+    await attend(db, booked.appointmentId);
+    await db.payment.create({
+      data: {
+        patientId: booked.patientId, appointmentId: booked.appointmentId, amountPaid: 30, paymentMethod: 'cash',
+        paymentType: 'reservation', createdById: adminId,
+      },
+    });
+
+    const created = await db.$transaction((tx) => ensureCommissionsAfterReservation(tx, booked.appointmentId));
+
+    expect(created).toEqual([]);
+    expect(await db.commission.count({ where: { appointmentId: booked.appointmentId, salesPersonId: cabinId } })).toBe(0);
+  });
+
+  dbIt('con otra venta de cabina anterior en la cita, la oferta sigue siendo la que reemplaza al servicio de interés', async (db) => {
+    const booked = await bookedBySeller(db);
+    // Antes de la oferta, cabina agregó un tatuaje (sin cuadro de cabina: no le paga).
+    const extra = await db.serviceInstance.create({
+      data: {
+        patientId: booked.patientId, serviceId: tattooId, servicePackageId: tattooX1, totalSessions: 1,
+        originalPrice: 800, finalPrice: 800, unitSessionPrice: 800, unitSessionPriceSource: 'sale',
+        createdById: cabinId, saleOrigin: 'upsell',
+      },
+    });
+    await db.session.create({ data: { appointmentId: booked.appointmentId, serviceInstanceId: extra.id, sessionNumber: 1 } });
+    await sellOffer(db, booked, { replace: true });
+
+    const commissions = await attend(db, booked.appointmentId);
+
+    // S/ 50 en total: vendedora S/ 20, cabina S/ 30 (no S/ 50 por contar la oferta como venta).
+    expect(commissions.map((c) => [c.salesPersonId, Number(c.commissionAmount), c.scheme])).toEqual([
+      [sellerId, 20, 'sales'],
+      [cabinId, 30, 'cabin_change'],
+    ]);
+  });
+
+  dbIt('anular la separación cancela la comisión pendiente de quien vendió la oferta', async (db) => {
+    const booked = await bookedBySeller(db);
+    const sold = await sellOffer(db, booked, { replace: true });
+    await attend(db, booked.appointmentId);
+    const { reservationPaymentId } = await db.goldenOfferSale.findUniqueOrThrow({ where: { id: sold.saleId } });
+
+    await db.$transaction((tx) => voidPaymentInTx(tx, reservationPaymentId, adminId, 'Se cobró por error'));
+
+    const commissions = await db.commission.findMany({ where: { appointmentId: booked.appointmentId } });
+    expect(commissions.find((c) => c.salesPersonId === cabinId)).toMatchObject({ status: 'cancelled', systemCancelReason: 'reservation_voided' });
+    // La de la vendedora no depende de la separación.
+    expect(commissions.find((c) => c.salesPersonId === sellerId)).toMatchObject({ status: 'pending' });
+    expect(Number((await db.patient.findUniqueOrThrow({ where: { id: booked.patientId } })).accountBalance)).toBe(0);
   });
 
   dbIt('el regalo no comisiona', async (db) => {
@@ -476,15 +548,22 @@ describe('el regalo cuando el paciente no completa la oferta', () => {
     expect(Number(patient.accountBalance)).toBe(500);
   });
 
-  dbIt('si el regalo no se había hecho, abandonar lo pagado no cobra nada por él', async (db) => {
+  dbIt('con el regalo todavía sin hacer no se puede dejar lo pagado: primero se quita el regalo', async (db) => {
     const booked = await bookedBySeller(db);
     const sold = await sellOffer(db, booked);
     const { bio, gift } = await offerPackages(db, sold.saleId);
 
-    expect((await previewConclusion(bio.id)).giftCharges).toEqual([]);
-    await conclude(bio.id);
+    const preview = await previewConclusion(bio.id);
+    expect(preview.giftCharges).toEqual([]);
+    expect(preview.blockers).toHaveLength(1);
+    expect(preview.blockers[0]).toMatch(/tiene un regalo sin hacer .*Quítelo primero con «No quiere el regalo»/);
+    expect(await rejection(() => conclude(bio.id))).toMatchObject({ status: 409 });
 
-    expect(Number((await db.serviceInstance.findUniqueOrThrow({ where: { id: gift.id } })).finalPrice)).toBe(0);
+    // Quitado el regalo, lo pagado se puede dejar, y nada queda gratis ni pendiente.
+    await conclude(gift.id, 'gift_declined');
+    await conclude(bio.id);
+    const left = await db.serviceInstance.findMany({ where: { goldenOfferSaleId: sold.saleId } });
+    expect(left.every((pkg) => pkg.concludedAt !== null && Number(pkg.finalPrice) === 0)).toBe(true);
   });
 
   dbIt('no aguanta el HIFU: se cierra como «el cliente desistió del regalo», sin cobro y sin quedar pendiente', async (db) => {

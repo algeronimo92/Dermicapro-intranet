@@ -287,6 +287,12 @@ export interface PackageState {
    * paquete no es lo pagado de una golden offer o ya está concluido.
    */
   giftCharges: GiftCharge[];
+  /**
+   * Regalos de la misma golden offer que siguen pendientes sin haberse hecho.
+   * Mientras existan no se puede dejar lo pagado: el regalo quedaría gratis sin
+   * su tratamiento. Primero se quita el regalo («No quiere el regalo»).
+   */
+  pendingGifts: string[];
 }
 
 export interface GiftCharge {
@@ -308,12 +314,12 @@ export interface GiftCharge {
 async function loadGiftCharges(
   db: Db,
   instance: { id: string; goldenOfferSaleId: string | null; isGift: boolean; concludedAt: Date | null },
-): Promise<GiftCharge[]> {
-  if (!instance.goldenOfferSaleId || instance.isGift || instance.concludedAt) return [];
+): Promise<{ charges: GiftCharge[]; pending: string[] }> {
+  if (!instance.goldenOfferSaleId || instance.isGift || instance.concludedAt) return { charges: [], pending: [] };
   const gifts = await db.serviceInstance.findMany({
     where: { goldenOfferSaleId: instance.goldenOfferSaleId, isGift: true, id: { not: instance.id }, finalPrice: 0 },
     select: {
-      id: true, originalPrice: true, unitSessionPrice: true, paymentOrderId: true,
+      id: true, originalPrice: true, unitSessionPrice: true, paymentOrderId: true, concludedAt: true,
       service: { select: { name: true } },
       servicePackage: { select: { unitPrice: true } },
       appointmentServices: {
@@ -323,7 +329,10 @@ async function loadGiftCharges(
     },
     orderBy: { id: 'asc' },
   });
-  return gifts
+  const pending = gifts
+    .filter((gift) => gift.appointmentServices.length === 0 && !gift.concludedAt)
+    .map((gift) => gift.service.name);
+  const charges = gifts
     .filter((gift) => gift.appointmentServices.length > 0)
     .map((gift) => {
       const attended = gift.appointmentServices.length;
@@ -341,6 +350,7 @@ async function loadGiftCharges(
       };
     })
     .filter((gift) => gift.amount.greaterThan(0));
+  return { charges, pending };
 }
 
 /** Todo lo que hace falta para calcular, leído de una vez. */
@@ -368,7 +378,7 @@ export async function loadPackageState(db: Db, serviceInstanceId: string): Promi
   });
   if (!instance) throw new AppError('Tratamiento no encontrado', 404);
 
-  const giftCharges = await loadGiftCharges(db, instance);
+  const { charges: giftCharges, pending: pendingGifts } = await loadGiftCharges(db, instance);
 
   let order: PackageState['order'] = null;
   if (instance.paymentOrderId) {
@@ -426,6 +436,7 @@ export async function loadPackageState(db: Db, serviceInstanceId: string): Promi
     order,
     isGift: instance.isGift,
     giftCharges,
+    pendingGifts,
   };
 }
 
@@ -543,6 +554,9 @@ function figuresOf(state: PackageState): ConclusionFigures {
 function blockersOf(state: PackageState): string[] {
   const blockers: string[] = [];
   if (state.sessions.some((s) => s.status === 'in_progress')) blockers.push(IN_PROGRESS_BLOCKER);
+  for (const gift of state.pendingGifts) {
+    blockers.push(`Esta golden offer tiene un regalo sin hacer (${gift}). Quítelo primero con «No quiere el regalo»: sin lo pagado, el regalo no se entrega.`);
+  }
   return blockers;
 }
 
@@ -764,8 +778,6 @@ async function concludeInTransaction(
   if ((state.order?.id ?? null) !== found.paymentOrderId || state.sessions.some((s) => !lockedAppointments.has(s.appointmentId))) {
     throw new AppError(CHANGED_WHILE_SAVING, 409);
   }
-  const [blocker] = blockersOf(state);
-  if (blocker) throw new AppError(blocker, 409);
   // «Desistió del regalo» es del regalo, y el regalo no tiene otro motivo: así
   // la ficha dice siempre por qué no se hizo.
   if ((input.reason === GIFT_DECLINED_REASON) !== state.isGift) {
@@ -776,6 +788,8 @@ async function concludeInTransaction(
       400,
     );
   }
+  const [blocker] = blockersOf(state);
+  if (blocker) throw new AppError(blocker, 409);
 
   const figures = figuresOf(state);
   if (!figures.creditAmount.equals(input.expectedCreditAmount)) {
@@ -1059,6 +1073,15 @@ async function restoreChargedGifts(
     select: { id: true, originalPrice: true, paymentOrderId: true },
   });
   for (const gift of charged) {
+    // Cobrado en otra orden y ya pagado: devolverlo a regalo dejaría esa orden
+    // en cero con dinero adentro. Se corrige primero ese pago.
+    if (gift.paymentOrderId && gift.paymentOrderId !== instance.paymentOrderId
+      && (await getOrderPaidNet(tx, gift.paymentOrderId)).greaterThan(0)) {
+      throw new AppError(
+        'El regalo que se cobró al concluir ya tiene pagos en su orden. Anule o corrija esos pagos antes de deshacer la conclusión',
+        409,
+      );
+    }
     await tx.serviceInstance.update({
       where: { id: gift.id },
       data: { finalPrice: 0, discount: gift.originalPrice },

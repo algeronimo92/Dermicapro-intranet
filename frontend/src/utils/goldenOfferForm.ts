@@ -53,6 +53,7 @@ export function offerDraftError(draft: OfferDraft): string | null {
   const filled = draft.items.filter((item) => item.servicePackageId !== '');
   if (filled.length !== draft.items.length) return 'Elija el servicio de cada fila, o quite la fila que sobra';
   if (!filled.some((item) => !item.isGift)) return 'La oferta necesita al menos un servicio que se cobre';
+  if (filled.filter((item) => !item.isGift).length > 1) return 'La oferta lleva un solo servicio que se cobra; marque los demás como regalo';
   if (new Set(filled.map((item) => item.servicePackageId)).size !== filled.length) {
     return 'El mismo servicio está dos veces en la oferta';
   }
