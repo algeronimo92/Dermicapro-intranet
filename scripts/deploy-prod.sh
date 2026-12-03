@@ -1,90 +1,69 @@
 #!/usr/bin/env bash
-# Blue-green deploy para producción.
-# El primer deploy hace bootstrap automático (migra red, volúmenes y DB).
-# Los deploys siguientes son zero-downtime alternando blue/green.
+# Deploy blue-green de producción, sin caída: levanta el color libre con
+# docker-compose.prod-app.yml, espera a que esté sano, mueve el tráfico en
+# Traefik y baja el color anterior. Lo ejecuta el workflow de CI en el VPS.
 set -euo pipefail
 
 REPO_DIR="/docker/dermicapro-intranet"
 STATE_FILE="${REPO_DIR}/active-color.txt"
 TRAEFIK_DYNAMIC="${REPO_DIR}/traefik/dynamic/production.yml"
+APP_COMPOSE="${REPO_DIR}/docker-compose.prod-app.yml"
+
+# docker compose sobre la app de un color: app_compose <color> <args...>
+app_compose() {
+  local color="$1"; shift
+  COLOR="$color" docker compose -p "dermicapro-${color}" -f "$APP_COMPOSE" "$@"
+}
+
+container_running() {
+  docker ps --format '{{.Names}}' | grep -qx "$1"
+}
+
+# Espera a que un contenedor esté healthy; si no, baja el color nuevo y sale.
+wait_healthy() {
+  local container="$1" attempts="$2" i status
+  echo "[deploy] Esperando ${container}..."
+  for i in $(seq 1 "$attempts"); do
+    status=$(docker inspect --format='{{.State.Health.Status}}' "$container" 2>/dev/null || echo "missing")
+    if [ "$status" = "healthy" ]; then
+      echo "[deploy] ${container} OK"
+      return 0
+    fi
+    echo "  ($i/$attempts) ${container}=$status"; sleep 5
+  done
+  echo "[deploy] ERROR: ${container} no llegó a healthy. Se baja ${NEW_COLOR}; el tráfico sigue en ${ACTIVE}."
+  app_compose "$NEW_COLOR" down --remove-orphans
+  exit 1
+}
 
 # -----------------------------------------------
-# Bootstrap — solo corre si falta la red o la DB
+# Infraestructura permanente: red y base de datos
 # -----------------------------------------------
-bootstrap_if_needed() {
-  local net_ok db_ok
-  docker network inspect dermicapro-prod-network >/dev/null 2>&1 && net_ok=1 || net_ok=0
-  docker ps --format '{{.Names}}' | grep -q 'dermicapro-db-prod' && db_ok=1 || db_ok=0
-
-  [ "$net_ok" -eq 1 ] && [ "$db_ok" -eq 1 ] && return 0
-
-  echo "[bootstrap] Primera ejecución — configurando infraestructura..."
-
-  # Bajar stack anterior (causa breve downtime de migración — solo ocurre una vez)
-  docker compose -f "${REPO_DIR}/docker-compose.prod.yml" down 2>/dev/null || true
-
-  # Crear red con nombre fijo
-  if [ "$net_ok" -eq 0 ]; then
-    echo "[bootstrap] Creando red dermicapro-prod-network..."
+ensure_infrastructure() {
+  if ! docker network inspect dermicapro-prod-network >/dev/null 2>&1; then
+    echo "[infra] Creando red dermicapro-prod-network..."
     docker network create dermicapro-prod-network
   fi
 
-  # Migrar volumen de DB si existe con el nombre viejo del proyecto
-  local old_db_vol="dermicapro-intranet_postgres_data"
-  if docker volume inspect "$old_db_vol" >/dev/null 2>&1 && \
-     ! docker volume inspect dermicapro_postgres_data >/dev/null 2>&1; then
-    echo "[bootstrap] Migrando volumen de base de datos..."
-    docker volume create dermicapro_postgres_data
-    docker run --rm \
-      -v "${old_db_vol}:/src" \
-      -v "dermicapro_postgres_data:/dst" \
-      alpine sh -c "cp -av /src/. /dst/"
-  fi
+  container_running dermicapro-db-prod && return 0
 
-  # Migrar volumen de uploads si existe con el nombre viejo
-  local old_uploads_vol="dermicapro-intranet_backend_uploads"
-  if docker volume inspect "$old_uploads_vol" >/dev/null 2>&1 && \
-     ! docker volume inspect dermicapro_backend_uploads >/dev/null 2>&1; then
-    echo "[bootstrap] Migrando volumen de uploads..."
-    docker volume create dermicapro_backend_uploads
-    docker run --rm \
-      -v "${old_uploads_vol}:/src" \
-      -v "dermicapro_backend_uploads:/dst" \
-      alpine sh -c "cp -av /src/. /dst/"
-  fi
-
-  # Arrancar DB permanente
-  echo "[bootstrap] Arrancando base de datos..."
-  docker compose -p dermicapro-db \
-    -f "${REPO_DIR}/docker-compose.prod-db.yml" \
-    up -d
-
-  # Esperar DB healthy
+  echo "[infra] Arrancando base de datos..."
+  docker compose -p dermicapro-db -f "${REPO_DIR}/docker-compose.prod-db.yml" up -d
   for i in $(seq 1 20); do
-    STATUS=$(docker inspect --format='{{.State.Health.Status}}' \
-      dermicapro-db-prod 2>/dev/null || echo "missing")
-    [ "$STATUS" = "healthy" ] && { echo "[bootstrap] DB lista."; break; }
-    [ "$i" -eq 20 ] && { echo "[bootstrap] ERROR: DB no respondió."; exit 1; }
-    echo "  ($i/20) db=$STATUS"; sleep 3
+    status=$(docker inspect --format='{{.State.Health.Status}}' dermicapro-db-prod 2>/dev/null || echo "missing")
+    [ "$status" = "healthy" ] && { echo "[infra] Base de datos lista."; return 0; }
+    echo "  ($i/20) db=$status"; sleep 3
   done
-
-  echo "[bootstrap] Listo."
+  echo "[infra] ERROR: la base de datos no respondió."
+  exit 1
 }
 
-bootstrap_if_needed
-
-# -----------------------------------------------
-# Deploy blue-green
-# -----------------------------------------------
-ACTIVE=$(cat "$STATE_FILE" 2>/dev/null || echo "blue")
-NEW_COLOR=$([ "$ACTIVE" = "blue" ] && echo "green" || echo "blue")
-
 # Escribe la ruta de Traefik hacia el frontend de un color.
-# El fichero NO está en git: si lo estuviera, el `git reset --hard` del
-# workflow lo devolvería a la versión del repo y Traefik mandaría el tráfico al
-# color equivocado mientras se construye el nuevo (caída real del 2026-11-20).
-# Se escribe en un temporal y se renombra para que Traefik, que vigila el
-# directorio, nunca lea un YAML a medio escribir.
+# - No está en git: el `git reset --hard` del workflow la devolvería a la del
+#   repo y el tráfico iría al color equivocado (caída del 2026-11-20).
+# - Se escribe en un temporal y se renombra: Traefik nunca lee un YAML a medias.
+# - priority fija: si otro contenedor reclama el dominio con labels, empataría
+#   (Traefik usa el largo de la regla) y se quedaría con parte de las visitas.
 write_traefik_config() {
   local color="$1"
   mkdir -p "$(dirname "$TRAEFIK_DYNAMIC")"
@@ -94,9 +73,6 @@ http:
   routers:
     production:
       rule: "Host(\`dermicapro.app\`) || Host(\`www.dermicapro.app\`)"
-      # Prioridad fija y alta: sin ella Traefik usa el largo de la regla, y
-      # cualquier contenedor con la misma regla en sus labels empata con esta
-      # ruta y se queda con parte de las visitas (se veía el ERP viejo).
       priority: 1000
       entryPoints:
         - websecure
@@ -117,23 +93,10 @@ YAML
   mv -f "${TRAEFIK_DYNAMIC}.tmp" "$TRAEFIK_DYNAMIC"
 }
 
-# El dominio sólo lo sirve la ruta de arriba. Cualquier otro contenedor que lo
-# reclame con labels de Traefik le roba visitas y muestra otro build: así se
-# veía a veces el ERP viejo (verde/neón), que salía del stack de
-# docker-compose.prod.yml levantado de nuevo en el VPS. Ese stack viejo
-# (dermicapro-frontend-prod y dermicapro-backend-prod, que además escribe en la
-# misma base con código viejo) se elimina; la base dermicapro-db-prod NO se toca
-# porque es la de producción. Otro contenedor con el dominio sólo se avisa: la
-# prioridad de la ruta ya le gana, y quitarlo es decisión de quien lo puso.
-remove_domain_hijackers() {
-  local legacy name rules
-  for legacy in dermicapro-frontend-prod dermicapro-backend-prod; do
-    if docker ps -a --format '{{.Names}}' | grep -qx "$legacy"; then
-      echo "[deploy] AVISO: eliminando el contenedor viejo ${legacy} (stack docker-compose.prod.yml)."
-      docker rm -f "$legacy" >/dev/null
-    fi
-  done
-
+# Contenedores que reclaman dermicapro.app con labels de Traefik (no deberían
+# existir: el dominio sólo lo sirve la ruta de arriba).
+warn_domain_claimers() {
+  local name rules
   for name in $(docker ps --filter "label=traefik.enable=true" --format '{{.Names}}'); do
     rules=$(docker inspect --format '{{range $k, $v := .Config.Labels}}{{$k}}={{$v}}{{"\n"}}{{end}}' "$name" \
       | grep -E '^traefik\.http\.routers\.[^.]+\.rule=' || true)
@@ -143,88 +106,66 @@ remove_domain_hijackers() {
   done
 }
 
-remove_domain_hijackers
+# El stack del antiguo docker-compose.prod.yml (ya no existe en el repo). Su
+# backend escribiría en la base de producción con código viejo. Se elimina
+# después de mover el tráfico, para no dejar nunca la web sin quien responda.
+# La base dermicapro-db-prod no se toca.
+remove_legacy_stack() {
+  local legacy
+  for legacy in dermicapro-frontend-prod dermicapro-backend-prod; do
+    if docker ps -a --format '{{.Names}}' | grep -qx "$legacy"; then
+      echo "[deploy] AVISO: eliminando el contenedor viejo ${legacy}."
+      docker rm -f "$legacy" >/dev/null || echo "[deploy] AVISO: no se pudo eliminar ${legacy}."
+    fi
+  done
+}
 
-# 0. Asegurar que el tráfico apunta al color activo antes de empezar. Repara
-#    el fichero si falta o quedó desalineado (p. ej. tras borrarse el
-#    directorio, o en el primer deploy después de sacarlo de git).
-if docker ps --format '{{.Names}}' | grep -qx "dermicapro-frontend-${ACTIVE}"; then
+# -----------------------------------------------
+# Deploy
+# -----------------------------------------------
+ensure_infrastructure
+warn_domain_claimers
+
+ACTIVE=$(cat "$STATE_FILE" 2>/dev/null || echo "blue")
+NEW_COLOR=$([ "$ACTIVE" = "blue" ] && echo "green" || echo "blue")
+echo "[deploy] Activo: $ACTIVE -> Desplegando: $NEW_COLOR"
+
+# 0. Si el color activo está arriba, el tráfico tiene que ir a él (repara la
+#    ruta si falta o quedó desalineada) y el otro color puede limpiarse: restos
+#    de un deploy fallido harían chocar los nombres de contenedor.
+if container_running "dermicapro-frontend-${ACTIVE}"; then
   write_traefik_config "$ACTIVE"
+  app_compose "$NEW_COLOR" down --remove-orphans
 fi
 
-echo "[deploy] Activo: $ACTIVE → Desplegando: $NEW_COLOR"
+# 1. Construir el color nuevo
+echo "[deploy] Construyendo $NEW_COLOR..."
+app_compose "$NEW_COLOR" build --no-cache
 
-# 1. Build imagen del nuevo color
-echo "[deploy] Construyendo imagen $NEW_COLOR..."
-docker compose -p "dermicapro-${NEW_COLOR}" \
-  -f "${REPO_DIR}/docker-compose.prod-${NEW_COLOR}.yml" \
-  build --no-cache
-
-# 2. Migrations — una sola vez, mientras el color activo sigue sirviendo tráfico
+# 2. Migraciones, una sola vez, con el color activo todavía sirviendo
 echo "[deploy] Ejecutando migraciones..."
-docker compose -p "dermicapro-${NEW_COLOR}" \
-  -f "${REPO_DIR}/docker-compose.prod-${NEW_COLOR}.yml" \
-  run --rm "backend-${NEW_COLOR}" sh -c "npx prisma migrate deploy"
+app_compose "$NEW_COLOR" run --rm backend sh -c "npx prisma migrate deploy"
 
-# 3. Levantar nuevo color
-echo "[deploy] Levantando stack $NEW_COLOR..."
-docker compose -p "dermicapro-${NEW_COLOR}" \
-  -f "${REPO_DIR}/docker-compose.prod-${NEW_COLOR}.yml" \
-  up -d --no-build
+# 3. Levantar el color nuevo y esperar a que esté sano
+echo "[deploy] Levantando $NEW_COLOR..."
+app_compose "$NEW_COLOR" up -d --no-build
+wait_healthy "dermicapro-backend-${NEW_COLOR}" 30
+wait_healthy "dermicapro-frontend-${NEW_COLOR}" 12
 
-# 4. Esperar backend healthy (máx 150s)
-echo "[deploy] Esperando backend-${NEW_COLOR}..."
-for i in $(seq 1 30); do
-  STATUS=$(docker inspect --format='{{.State.Health.Status}}' \
-    "dermicapro-backend-${NEW_COLOR}" 2>/dev/null || echo "missing")
-  if [ "$STATUS" = "healthy" ]; then
-    echo "[deploy] Backend OK"
-    break
-  fi
-  if [ "$i" -eq 30 ]; then
-    echo "[deploy] ERROR: backend-${NEW_COLOR} no alcanzó estado healthy. Rollback."
-    docker compose -p "dermicapro-${NEW_COLOR}" \
-      -f "${REPO_DIR}/docker-compose.prod-${NEW_COLOR}.yml" down
-    exit 1
-  fi
-  echo "  ($i/30) backend=$STATUS"; sleep 5
-done
-
-# 5. Esperar frontend healthy (máx 60s)
-echo "[deploy] Esperando frontend-${NEW_COLOR}..."
-for i in $(seq 1 12); do
-  STATUS=$(docker inspect --format='{{.State.Health.Status}}' \
-    "dermicapro-frontend-${NEW_COLOR}" 2>/dev/null || echo "missing")
-  if [ "$STATUS" = "healthy" ]; then
-    echo "[deploy] Frontend OK"
-    break
-  fi
-  if [ "$i" -eq 12 ]; then
-    echo "[deploy] ERROR: frontend-${NEW_COLOR} no alcanzó estado healthy. Rollback."
-    docker compose -p "dermicapro-${NEW_COLOR}" \
-      -f "${REPO_DIR}/docker-compose.prod-${NEW_COLOR}.yml" down
-    exit 1
-  fi
-  echo "  ($i/12) frontend=$STATUS"; sleep 5
-done
-
-# 6. Cambiar tráfico — Traefik detecta el archivo en ~1-2s sin reinicio
-echo "[deploy] Cambiando tráfico a $NEW_COLOR..."
+# 4. Mover el tráfico (Traefik lee el archivo en 1-2 s, sin reinicio)
 write_traefik_config "$NEW_COLOR"
-
 echo "$NEW_COLOR" > "$STATE_FILE"
-echo "[deploy] Tráfico → $NEW_COLOR"
+echo "[deploy] Tráfico -> $NEW_COLOR"
 
-# 7. Drain 30s para que las conexiones activas del color viejo terminen
-echo "[deploy] Drenando conexiones del stack $ACTIVE (30s)..."
+# 5. Dejar terminar las conexiones del color anterior y bajarlo.
+#    --remove-orphans también baja contenedores creados con nombres de servicio
+#    anteriores (backend-blue / frontend-green de los compose por color).
+#    Desde aquí el tráfico ya está en el color nuevo: un fallo sólo se avisa.
+echo "[deploy] Drenando conexiones de $ACTIVE (30s)..."
 sleep 30
-
-# 8. Bajar color viejo (en el primer deploy no habrá color viejo corriendo)
-if docker ps --format '{{.Names}}' | grep -q "dermicapro-backend-${ACTIVE}"; then
-  echo "[deploy] Bajando stack $ACTIVE..."
-  docker compose -p "dermicapro-${ACTIVE}" \
-    -f "${REPO_DIR}/docker-compose.prod-${ACTIVE}.yml" down
-fi
+echo "[deploy] Bajando $ACTIVE..."
+app_compose "$ACTIVE" down --remove-orphans || echo "[deploy] AVISO: no se pudo bajar ${ACTIVE}; revisarlo a mano."
+remove_legacy_stack
 
 docker image prune -f
-echo "[deploy] ✓ Deploy completo. Activo: $NEW_COLOR"
+echo "[deploy] Deploy completo. Activo: $NEW_COLOR"
