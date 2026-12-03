@@ -5,6 +5,7 @@ import { Service, ServicePackage } from '../types';
 import { Modal } from '../components/Modal';
 import { ServiceFormModal } from '../components/ServiceFormModal';
 import { ServicePackageFormModal } from '../components/ServicePackageFormModal';
+import { GoldenOffersPanel } from '../components/GoldenOffersPanel';
 import { Input } from '../components/Input';
 import { Button } from '../components/Button';
 import { PageListLayout } from '../components/templates';
@@ -189,6 +190,8 @@ export function ServicesPage() {
       loadingText="Cargando servicios..."
       error={error}
     >
+      <GoldenOffersPanel services={services} canManage={isAdmin} />
+
       <div className="table-container">
         <table className="table">
           <thead>
