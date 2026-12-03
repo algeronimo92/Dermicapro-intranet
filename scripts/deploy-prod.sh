@@ -94,6 +94,10 @@ http:
   routers:
     production:
       rule: "Host(\`dermicapro.app\`) || Host(\`www.dermicapro.app\`)"
+      # Prioridad fija y alta: sin ella Traefik usa el largo de la regla, y
+      # cualquier contenedor con la misma regla en sus labels empata con esta
+      # ruta y se queda con parte de las visitas (se veía el ERP viejo).
+      priority: 1000
       entryPoints:
         - websecure
       tls:
@@ -112,6 +116,34 @@ http:
 YAML
   mv -f "${TRAEFIK_DYNAMIC}.tmp" "$TRAEFIK_DYNAMIC"
 }
+
+# El dominio sólo lo sirve la ruta de arriba. Cualquier otro contenedor que lo
+# reclame con labels de Traefik le roba visitas y muestra otro build: así se
+# veía a veces el ERP viejo (verde/neón), que salía del stack de
+# docker-compose.prod.yml levantado de nuevo en el VPS. Ese stack viejo
+# (dermicapro-frontend-prod y dermicapro-backend-prod, que además escribe en la
+# misma base con código viejo) se elimina; la base dermicapro-db-prod NO se toca
+# porque es la de producción. Otro contenedor con el dominio sólo se avisa: la
+# prioridad de la ruta ya le gana, y quitarlo es decisión de quien lo puso.
+remove_domain_hijackers() {
+  local legacy name rules
+  for legacy in dermicapro-frontend-prod dermicapro-backend-prod; do
+    if docker ps -a --format '{{.Names}}' | grep -qx "$legacy"; then
+      echo "[deploy] AVISO: eliminando el contenedor viejo ${legacy} (stack docker-compose.prod.yml)."
+      docker rm -f "$legacy" >/dev/null
+    fi
+  done
+
+  for name in $(docker ps --filter "label=traefik.enable=true" --format '{{.Names}}'); do
+    rules=$(docker inspect --format '{{range $k, $v := .Config.Labels}}{{$k}}={{$v}}{{"\n"}}{{end}}' "$name" \
+      | grep -E '^traefik\.http\.routers\.[^.]+\.rule=' || true)
+    if printf '%s' "$rules" | grep -qE 'Host\(`(www\.)?dermicapro\.app`\)'; then
+      echo "[deploy] AVISO: ${name} también reclama dermicapro.app en Traefik. Revisarlo y quitarle esas labels."
+    fi
+  done
+}
+
+remove_domain_hijackers
 
 # 0. Asegurar que el tráfico apunta al color activo antes de empezar. Repara
 #    el fichero si falta o quedó desalineado (p. ej. tras borrarse el

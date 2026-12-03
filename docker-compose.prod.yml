@@ -1,8 +1,11 @@
 # ================================
 # Production Configuration
 # ================================
-# Use this file for production deployments
-# Command: docker compose -f docker-compose.prod.yml up -d
+# NO es como se despliega producción: el VPS usa blue/green
+# (scripts/deploy-prod.sh con docker-compose.prod-blue/green.yml). Este archivo
+# queda para probar un build de producción en local y no publica nada en
+# Traefik. No levantarlo en el VPS: su backend escribiría en la misma base con
+# código viejo.
 
 services:
   # ================================
@@ -130,16 +133,15 @@ services:
       timeout: 10s
       retries: 3
       start_period: 10s
+    # Sin ruta en Traefik a propósito. Producción se sirve con blue/green
+    # (scripts/deploy-prod.sh). Antes este contenedor tenía la misma regla
+    # Host(dermicapro.app) que la ruta blue/green: si alguien lo levantaba en
+    # el VPS, Traefik repartía las visitas entre los dos y a veces se veía un
+    # build viejo del ERP. Que nunca vuelva a reclamar el dominio.
     labels:
-      - "traefik.enable=true"
-      - "traefik.docker.network=traefik-network"
-      - "traefik.http.routers.frontend.rule=Host(`dermicapro.app`) || Host(`www.dermicapro.app`)"
-      - "traefik.http.routers.frontend.entrypoints=websecure"
-      - "traefik.http.routers.frontend.tls.certresolver=letsencrypt"
-      - "traefik.http.services.frontend.loadbalancer.server.port=80"
+      - "traefik.enable=false"
     networks:
       - dermicapro-network
-      - traefik-network
     logging:
       # json-file en lugar de splunk: Alloy lee los logs por la API de
       # Docker y los reenvia a Loki. Con el driver splunk `docker logs` no
@@ -156,9 +158,6 @@ services:
 networks:
   dermicapro-network:
     driver: bridge
-  traefik-network:
-    external: true
-    name: traefik-network
 
 # ================================
 # Volumes
