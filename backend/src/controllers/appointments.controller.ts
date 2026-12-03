@@ -3,7 +3,8 @@ import fs from 'fs';
 import { Prisma } from '@prisma/client';
 import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
-import { prepareDateRange } from '../utils/dateUtils';
+import { clinicDayRange } from '../utils/dateUtils';
+import { parseAppointmentSchedule, parseListPaging, visibleSessions } from '../services/appointmentListing';
 import { ROLES } from '../constants/roles';
 import {
   ensurePackageCommission,
@@ -201,10 +202,10 @@ async function cancelAppointmentSessions(
 
 export const getAllAppointments = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { page = '1', limit = '10', status, date, dateFrom, dateTo, userId, showCancelled, patientId } = req.query;
+    const { status, date, dateFrom, dateTo, userId, showCancelled, patientId } = req.query;
 
-    const skip = (parseInt(page as string) - 1) * parseInt(limit as string);
-    const take = parseInt(limit as string);
+    const { page, take } = parseListPaging(req.query);
+    const skip = (page - 1) * take;
 
     const where: any = {};
 
@@ -218,14 +219,15 @@ export const getAllAppointments = async (req: Request, res: Response): Promise<v
     }
 
     // ✅ Soporte para fecha única (date) o rango de fechas (dateFrom/dateTo)
-    if (date) {
-      const dateRange = prepareDateRange(date as string, date as string);
-      where.scheduledDate = dateRange;
-    } else if (dateFrom || dateTo) {
-      const dateRange = prepareDateRange(dateFrom as string | undefined, dateTo as string | undefined);
-      if (dateRange.gte || dateRange.lte) {
-        where.scheduledDate = dateRange;
+    // Las fechas son días de la clínica (hora de Lima), no días UTC.
+    const fromDay = (date ?? dateFrom) as string | undefined;
+    const toDay = (date ?? dateTo) as string | undefined;
+    if (fromDay || toDay) {
+      const dateRange = clinicDayRange(fromDay, toDay);
+      if (!dateRange) {
+        throw new AppError('Las fechas del filtro no son válidas (use AAAA-MM-DD)', 400);
       }
+      where.scheduledDate = dateRange;
     }
 
     if (patientId) {
@@ -249,9 +251,12 @@ export const getAllAppointments = async (req: Request, res: Response): Promise<v
               firstName: true,
               lastName: true,
               dni: true,
+              phone: true,
               photoUrl: true,
             },
           },
+          // Cuántas veces se le cambió la fecha: el calendario lo señala.
+          _count: { select: { changes: { where: { kind: 'rescheduled' } } } },
           createdBy: {
             select: {
               id: true,
@@ -266,7 +271,13 @@ export const getAllAppointments = async (req: Request, res: Response): Promise<v
               lastName: true,
             },
           },
+          // Quién atiende: el calendario lo muestra y filtra por persona.
+          attendees: {
+            select: { user: { select: { id: true, firstName: true, lastName: true } } },
+            orderBy: { addedAt: 'asc' },
+          },
           appointmentServices: {
+            orderBy: { createdAt: 'asc' },
             include: {
               serviceInstance: {
                 include: {
@@ -299,15 +310,24 @@ export const getAllAppointments = async (req: Request, res: Response): Promise<v
     ]);
 
     res.json({
-      data: appointments.map(withReservationPayment),
+      // Sólo los tratamientos que siguen en la cita (ver visibleSessions).
+      data: appointments.map(({ _count, ...appointment }) => withReservationPayment({
+        ...appointment,
+        rescheduleCount: _count.changes,
+        appointmentServices: visibleSessions(appointment.status, appointment.appointmentServices),
+      })),
       pagination: {
-        page: parseInt(page as string),
+        page,
         limit: take,
         total,
         totalPages: Math.ceil(total / take),
       },
     });
   } catch (error) {
+    if (error instanceof AppError) {
+      res.status(error.statusCode).json({ error: error.message });
+      return;
+    }
     logUnexpectedError(req, error);
     res.status(500).json({ error: 'Error al obtener citas' });
   }
@@ -615,7 +635,9 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
 export const updateAppointment = async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
-    const { scheduledDate, durationMinutes, status, sessionOperations } = req.body;
+    const { status, sessionOperations } = req.body;
+    // Nueva fecha y duración (opcionales), ya revisadas: 400 si no se pueden guardar.
+    const { scheduledDate, durationMinutes } = parseAppointmentSchedule(req.body);
     // Motivo del cambio de fecha o de estado (opcional): queda en el historial.
     const changeReason = parseChangeReason(req.body?.changeReason);
     // Cómo veía la cita quien la cambia (opcional): si ya no está así, 409.
@@ -965,8 +987,8 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
       const updatedAppointment = await tx.appointment.update({
         where: { id },
         data: {
-          scheduledDate: scheduledDate ? new Date(scheduledDate) : undefined,
-          durationMinutes: durationMinutes ? parseInt(durationMinutes) : undefined,
+          scheduledDate,
+          durationMinutes,
           status,
         },
         include: {
@@ -1015,7 +1037,7 @@ export const updateAppointment = async (req: Request, res: Response): Promise<vo
         await recordReschedule(tx, {
           appointmentId: id,
           fromDate: currentDate,
-          toDate: new Date(scheduledDate),
+          toDate: scheduledDate,
           reason: changeReason,
           userId: req.user!.id,
         });
