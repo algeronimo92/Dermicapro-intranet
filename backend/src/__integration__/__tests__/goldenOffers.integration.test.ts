@@ -302,8 +302,26 @@ describe('venta en cabina', () => {
     expect([Number(gift.finalPrice), Number(gift.originalPrice), Number(gift.discount)]).toEqual([0, 400, 400]);
     const patient = await db.patient.findUniqueOrThrow({ where: { id: booked.patientId } });
     expect(Number(patient.accountBalance)).toBe(500);
-    const payment = await db.payment.findFirstOrThrow({ where: { appointmentId: booked.appointmentId } });
-    expect(payment).toMatchObject({ paymentType: 'reservation', paymentMethod: 'cash' });
+    const sale = await db.goldenOfferSale.findUniqueOrThrow({ where: { id: sold.saleId }, include: { reservationPayment: true } });
+    expect(sale).toMatchObject({ appointmentId: booked.appointmentId, soldById: cabinId });
+    // Un abono a saldo, no la reserva de la cita.
+    expect(sale.reservationPayment).toMatchObject({ paymentType: 'account_credit', paymentMethod: 'cash', appointmentId: null });
+    expect(Number(sale.reservationPayment.amountPaid)).toBe(500);
+  });
+
+  dbIt('se puede vender en una cita que ya tenía su reserva pagada: no chocan', async (db) => {
+    const booked = await bookedBySeller(db);
+    await db.payment.create({
+      data: {
+        patientId: booked.patientId, appointmentId: booked.appointmentId, amountPaid: 30, paymentMethod: 'yape',
+        paymentType: 'reservation', createdById: sellerId,
+      },
+    });
+
+    const sold = await sellOffer(db, booked);
+
+    expect(sold.packages).toHaveLength(2);
+    expect(await db.payment.count({ where: { patientId: booked.patientId, voidedAt: null } })).toBe(2);
   });
 
   dbIt('con menos de la separación mínima no se vende y no queda nada a medias', async (db) => {
@@ -383,8 +401,9 @@ describe('comisión: S/ 50 en total, repartidos', () => {
   dbIt('si la separación se anuló, la oferta no comisiona a cabina', async (db) => {
     const booked = await bookedBySeller(db);
     const sold = await sellOffer(db, booked);
-    await db.payment.updateMany({
-      where: { appointmentId: booked.appointmentId, paymentType: 'reservation' },
+    const { reservationPaymentId } = await db.goldenOfferSale.findUniqueOrThrow({ where: { id: sold.saleId } });
+    await db.payment.update({
+      where: { id: reservationPaymentId },
       data: { voidedAt: new Date(), voidedById: adminId, voidReason: 'prueba' },
     });
     const { bio } = await offerPackages(db, sold.saleId);

@@ -239,8 +239,8 @@ export interface SoldGoldenOffer {
 }
 
 /**
- * Vende la oferta: cobra la separación (queda como saldo a favor, igual que
- * cualquier reserva), anota la venta y crea un paquete por cada servicio
+ * Vende la oferta: cobra la separación (un abono que queda como saldo a favor
+ * del paciente), anota la venta y crea un paquete por cada servicio
  * incluido, con su precio dentro de la oferta. Los paquetes son venta en
  * cabina de quien la vende.
  *
@@ -275,13 +275,15 @@ export async function sellGoldenOffer(
     throw new AppError(`La separación no puede pasar del precio de la oferta (S/ ${total.toFixed(2)})`, 400);
   }
 
+  // La separación es un abono a saldo (`account_credit`), no la «reserva» de la
+  // cita: una cita admite una sola reserva viva (índice único) y la de hoy
+  // suele tenerla ya, pagada al separarla. La venta recuerda en qué cita fue.
   const payment = await tx.payment.create({
     data: {
       patientId,
-      appointmentId,
       amountPaid: request.reservationAmount,
       paymentMethod: request.reservationPaymentMethod,
-      paymentType: 'reservation',
+      paymentType: 'account_credit',
       notes: `Separación de golden offer: ${offer.name}`,
       createdById: soldById,
     },
