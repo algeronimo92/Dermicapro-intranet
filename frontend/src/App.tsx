@@ -56,6 +56,7 @@ import { LoginPage } from './pages/LoginPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { FirstLoginModal } from './components/FirstLoginModal';
+import { VersionReloadOnNavigation } from './components/VersionReloadOnNavigation';
 // Portal de Pacientes
 import { PatientLoginPage, PatientDashboardPage, PatientChangePasswordPage } from './pages/patient';
 import './styles/design-tokens.css';
@@ -85,6 +86,7 @@ function App() {
           <PatientAuthProvider>
             <SystemSettingsWrapper>
               <Router>
+                <VersionReloadOnNavigation />
                 <Routes>
                   {/* Rutas del Portal de Pacientes */}
                   <Route path="/patient/login" element={<PatientLoginPage />} />
