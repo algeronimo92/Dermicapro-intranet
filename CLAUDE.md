@@ -416,7 +416,7 @@ App.tsx (routing) → Pages → Components
 - Any other status → 409; so do a `no_show` appointment left without treatments or with a session without number.
   A `reserved` appointment sent its own date is 400. Response `{ appointment: { id, scheduledDate, status }, created,
   carriedSessions, skippedSessions }` (200 moved, 201 created; a moved appointment carries all its sessions, skipped 0). No `clientRequestId`: a retry of a `no_show` reschedule answers 409 (number already
-  taken), never a duplicate. The time slot is not checked (see Known Issues, double-booking).
+  taken), never a duplicate. The time slot is not checked: several appointments at the same hour are normal (many cabins).
 - Every change leaves an `appointment_changes` row (`recordReschedule`/`recordStatusChange`, nothing is written when
   the value did not change). The optional reason is `reason` here and `changeReason` in `PUT /appointments/:id` and in
   the body of `DELETE /appointments/:id` (`parseChangeReason`: text, max 500, 400 otherwise).
@@ -662,6 +662,18 @@ single instance, a consolidated order, creation from a list of
   order (`PENDING_BILLING`) at `finalPrice`: same amount, `kind: 'unbilled'`, `since` = sale date. Otherwise the order
   and its debt stay as they were. Payments, the reservation (stays as balance) and the commission are not touched.
 
+**Leads (`services/leads.service.ts`, menu «Leads», `/leads`):**
+- `GET /leads`, `GET /leads/export` (Excel) and `GET /leads/export/pdf` (PDF, `pdfkit`, A4 landscape), admin only,
+  read-only. Every registered patient (also those who never came) with contact data, age, attended appointments,
+  last visit (date of the latest `attended` appointment, `daysSinceLastVisit` in clinic days) and each sold package
+  with its sessions done (non-deleted sessions in `attended` appointments, same as `countAttendedSessions`), first/last
+  session date and days since. A package with no session done shows as «Comprado sin sesiones hechas».
+- Filters `search` (name, DNI, phone, email), `serviceId` (patients with at least one session done of that service),
+  `recency` (`0-30`, `31-90`, `91-180`, `181-365`, `365+`, `never`), `sort` (`recent`, `oldest`, `name`,
+  `registered`), pagination in memory. `summary.byRecency` ignores the recency filter (the screen chips).
+- Excel: sheet «Leads» (one row per patient) and «Tratamientos» (one row per package). «Hace» texts come from
+  `timeAgoText` (backend) = `frontend/src/utils/leadTexts.ts`.
+
 **Analytics System:**
 Complex analytics architecture in `services/analytics/`:
 - `sales.analytics.service.ts` - Revenue, conversion metrics
@@ -751,6 +763,14 @@ The system uses ISO 8601 strings for all date/time values. Key utilities in `fro
 - Formats: JPEG, PNG, WebP
 - Routes: `/api/appointments/upload-photos`, `/api/appointments/:id/upload-receipt`
 
+### Appointment calendar (Citas → Calendario)
+- Backend list (`GET /appointments`, `services/appointmentListing.ts`): `dateFrom`/`dateTo` are clinic days, both included (`clinicDayRange` in `utils/dateUtils.ts`; an evening appointment belongs to its Lima day; unreadable date = 400). `limit` is capped at `MAX_APPOINTMENTS_PER_PAGE` (1000). Each appointment carries patient `phone`, `attendees`, `rescheduleCount` (rows `rescheduled` of `appointment_changes`) and its sessions through `visibleSessions`: the live ones, or for a `cancelled` appointment the ones its latest «Cita cancelada» removed (so it still says what it was for).
+- `PUT /appointments/:id` validates `scheduledDate` and `durationMinutes` (integer 15–720) with `parseAppointmentSchedule`: 400 instead of saving an invalid date or a 0-minute appointment.
+- Frontend: `components/calendar/` (`Calendar`, `TimeGrid` shared by day and week, `MonthView`, `AgendaView` for the week on a phone, `AppointmentPopover`, `CalendarMoveModal`) + `utils/calendarGrid.ts` (days, ranges, `packColumns`), `utils/calendarAppointments.ts` (filters, permissions, overlaps), `utils/calendarTexts.ts`, `hooks/useCalendarAppointments.ts` (loads exactly the days on screen, refreshes every 90 s and on focus) and `styles/calendar.css` (`cal-` prefix).
+- Moving or stretching a block never saves by itself: `CalendarMoveModal` shows before/after, says nothing about other appointments at that hour and sends `expectedStatus`/`expectedScheduledDate`; «Deshacer» stays 10 s. Who can drag = `canMoveAppointment` (same rule as editing; never to a past day; touch never drags). The calendar keeps its day in the URL as `date` (+ `calendarView`); `dateFrom`/`dateTo` belong to Lista and Tablero only (an old link with `dateFrom` opens that week).
+- **Several appointments at the same hour are intended** (the clinic has many cabins): nothing blocks or warns about it, on the server or on screen. The only mark is `staffConflicts`: the same person listed as attending two appointments at once.
+- The grid places appointments in the browser's time zone, like the rest of the frontend (a device outside Peru sees shifted hours).
+
 ### Pagination
 Default pagination for list endpoints:
 - `page=1` (default)
@@ -796,9 +816,8 @@ make migrate-reset
 
 ## Known Issues & Incomplete Features
 
-1. **Appointment Conflicts:** No validation to prevent double-booking the same time slot
-2. **Session Validation:** `sessionNumber <= ServiceInstance.totalSessions` and "no repeated occupied number" are enforced by the API when a session is created (see "Appointment sessions"), not by the database: a Postgres CHECK cannot express them (they span two tables). Sessions saved before that validation may still break them; the `dermicapro_sessions_over_package` metric detects those.
-3. **Service Permissions:** Some service endpoints should be admin-only but currently allow all authenticated users
+1. **Session Validation:** `sessionNumber <= ServiceInstance.totalSessions` and "no repeated occupied number" are enforced by the API when a session is created (see "Appointment sessions"), not by the database: a Postgres CHECK cannot express them (they span two tables). Sessions saved before that validation may still break them; the `dermicapro_sessions_over_package` metric detects those.
+2. **Service Permissions:** Some service endpoints should be admin-only but currently allow all authenticated users
 
 ## Code Conventions
 
