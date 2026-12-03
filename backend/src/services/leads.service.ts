@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { clinicDaysBetween } from './debts.service';
+import { ORDER_PAYMENTS } from './paymentOrderBalance.service';
 
 /**
  * Leads: todas las personas registradas como pacientes, qué tratamientos se
@@ -16,7 +17,7 @@ export const LEAD_RECENCY = ['0-30', '31-90', '91-180', '181-365', '365+', 'neve
 export type LeadRecency = (typeof LEAD_RECENCY)[number];
 
 /** `recent`: última visita más reciente primero (nunca vino, al final). `oldest`: más tiempo sin venir primero. */
-export const LEAD_SORTS = ['recent', 'oldest', 'name', 'registered'] as const;
+export const LEAD_SORTS = ['recent', 'oldest', 'name', 'registered', 'spent'] as const;
 export type LeadSort = (typeof LEAD_SORTS)[number];
 
 export const LEAD_PAGE_DEFAULT = 25;
@@ -42,6 +43,34 @@ export interface LeadTreatment {
   completed: boolean;
 }
 
+/**
+ * Categoría por lo gastado (montos fijos que define el admin): VIP, alto, medio,
+ * bajo (gastó algo, menos que «medio») y sin compras.
+ */
+export const SPEND_TIERS = ['vip', 'high', 'medium', 'low', 'none'] as const;
+export type SpendTier = (typeof SPEND_TIERS)[number];
+
+/** Desde cuánto (en soles, incluido) se entra a cada categoría. Siempre medium < high < vip. */
+export interface SpendTierThresholds { vip: number; high: number; medium: number }
+
+export const DEFAULT_SPEND_TIERS: SpendTierThresholds = { vip: 3000, high: 1000, medium: 300 };
+export const SPEND_TIER_SETTING_KEYS: Record<keyof SpendTierThresholds, string> = {
+  vip: 'lead_tier_vip_min',
+  high: 'lead_tier_high_min',
+  medium: 'lead_tier_medium_min',
+};
+export const SPEND_TIER_MAX = 10_000_000;
+
+/**
+ * Lo que gastó el paciente, en soles:
+ * - `treatments`: pagos de sus órdenes no anulados (también los pagados con saldo),
+ *   menos lo que se le devolvió a saldo al concluir o cambiar un paquete;
+ * - `products`: ventas de productos a su nombre no anuladas;
+ * - `last12Months`: lo mismo, contando sólo pagos, devoluciones y ventas de los últimos 365 días.
+ * Reservas y recargas de saldo no suman al entrar: suman cuando el saldo paga una orden.
+ */
+export interface LeadSpend { treatments: number; products: number; total: number; last12Months: number }
+
 export interface Lead {
   patient: {
     id: string;
@@ -65,18 +94,23 @@ export interface Lead {
   /** Tratamientos (paquetes) que pidió, y cuántos ya terminaron (`completed`). */
   requestedTreatments: number;
   completedTreatments: number;
+  spent: LeadSpend;
+  /** Total gastado entre citas atendidas; null si nunca vino. */
+  averageTicket: number | null;
+  tier: SpendTier;
 }
 
 export interface LeadQuery {
   search?: string;
   serviceId?: string;
   recency?: LeadRecency;
+  tier?: SpendTier;
   sort: LeadSort;
   page: number;
   limit: number;
 }
 
-export interface LeadTotals { patients: number; requestedTreatments: number; completedTreatments: number }
+export interface LeadTotals { patients: number; requestedTreatments: number; completedTreatments: number; spent: number }
 
 export interface LeadServiceOption { id: string; name: string }
 
@@ -91,7 +125,9 @@ export interface LeadListResponse {
   page: number;
   limit: number;
   totalPages: number;
-  summary: { patients: number; byRecency: Record<LeadRecency, number> };
+  summary: { patients: number; byRecency: Record<LeadRecency, number>; byTier: Record<SpendTier, number> };
+  /** Montos con que se calcularon las categorías. */
+  tiers: SpendTierThresholds;
   /** Servicios que alguien se hizo (para el filtro). */
   services: LeadServiceOption[];
 }
@@ -111,6 +147,27 @@ export interface LeadSources {
   attendedSessions: { serviceInstanceId: string; appointmentDate: Date }[];
   /** Citas atendidas del paciente (con o sin sesiones). */
   attendedAppointments: { patientId: string; scheduledDate: Date }[];
+  /** Pagos de orden no anulados (paymentDate). */
+  orderPayments: MoneyMovement[];
+  /** Devoluciones a saldo de sus órdenes (ajustes: positivo = devuelto, negativo = conclusión deshecha). */
+  refunds: MoneyMovement[];
+  /** Ventas de productos no anuladas, a nombre del paciente. */
+  productSales: MoneyMovement[];
+  tiers: SpendTierThresholds;
+}
+
+export interface MoneyMovement { patientId: string; amount: number | string | { toString(): string }; date: Date }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const toCents = (amount: MoneyMovement['amount']): number => Math.round(Number(amount.toString()) * 100);
+const fromCents = (cents: number): number => cents / 100;
+
+export function tierOf(total: number, tiers: SpendTierThresholds): SpendTier {
+  if (total <= 0) return 'none';
+  if (total >= tiers.vip) return 'vip';
+  if (total >= tiers.high) return 'high';
+  if (total >= tiers.medium) return 'medium';
+  return 'low';
 }
 
 export function ageOn(dateOfBirth: Date | null, now: Date): number | null {
@@ -167,6 +224,22 @@ export function buildLeads(sources: LeadSources, now: Date): Lead[] {
     treatmentsByPatient.set(p.patientId, list);
   }
 
+  // Gasto en céntimos, por paciente: [tratamientos, productos, últimos 12 meses].
+  const yearAgo = now.getTime() - 365 * DAY_MS;
+  const spend = new Map<string, [number, number, number]>();
+  const add = (list: readonly MoneyMovement[], slot: 0 | 1, sign: 1 | -1) => {
+    for (const m of list) {
+      const row = spend.get(m.patientId) ?? [0, 0, 0];
+      const cents = sign * toCents(m.amount);
+      row[slot] += cents;
+      if (m.date.getTime() >= yearAgo) row[2] += cents;
+      spend.set(m.patientId, row);
+    }
+  };
+  add(sources.orderPayments, 0, 1);
+  add(sources.refunds, 0, -1);
+  add(sources.productSales, 1, 1);
+
   const visitsByPatient = new Map<string, { count: number; last: Date | null }>();
   for (const a of sources.attendedAppointments) {
     const v = visitsByPatient.get(a.patientId) ?? { count: 0, last: null };
@@ -185,6 +258,15 @@ export function buildLeads(sources: LeadSources, now: Date): Lead[] {
       if (at !== bt) return bt - at;
       return b.soldAt.getTime() - a.soldAt.getTime();
     });
+    const [treatmentCents, productCents, yearCents] = spend.get(p.id) ?? [0, 0, 0];
+    // Nunca negativo: una devolución de un pago anterior al período no lo deja «debiendo».
+    const spent: LeadSpend = {
+      treatments: fromCents(Math.max(0, treatmentCents)),
+      products: fromCents(Math.max(0, productCents)),
+      total: fromCents(Math.max(0, treatmentCents) + Math.max(0, productCents)),
+      last12Months: fromCents(Math.max(0, yearCents)),
+    };
+    const visitCount = visits?.count ?? 0;
     return {
       patient: {
         id: p.id,
@@ -204,6 +286,9 @@ export function buildLeads(sources: LeadSources, now: Date): Lead[] {
       treatments,
       requestedTreatments: treatments.length,
       completedTreatments: treatments.filter((t) => t.completed).length,
+      spent,
+      averageTicket: visitCount > 0 ? Math.round((spent.total / visitCount) * 100) / 100 : null,
+      tier: tierOf(spent.total, sources.tiers),
     };
   });
 }
@@ -215,10 +300,14 @@ const searchKey = (text: string): string =>
 
 export const leadName = (l: Lead): string => `${l.patient.firstName} ${l.patient.lastName}`.trim();
 
-export function filterLeads(leads: readonly Lead[], query: Pick<LeadQuery, 'search' | 'serviceId' | 'recency'>): Lead[] {
+export function filterLeads(
+  leads: readonly Lead[],
+  query: Pick<LeadQuery, 'search' | 'serviceId' | 'recency' | 'tier'>,
+): Lead[] {
   const words = query.search ? searchKey(query.search).split(' ').filter(Boolean) : [];
   return leads.filter((l) => {
     if (query.recency && l.recency !== query.recency) return false;
+    if (query.tier && l.tier !== query.tier) return false;
     // Por servicio: quien tiene al menos una sesión hecha de ese servicio.
     if (query.serviceId && !l.treatments.some((t) => t.serviceId === query.serviceId && t.attendedSessions > 0)) {
       return false;
@@ -238,6 +327,7 @@ export function sortLeads(leads: readonly Lead[], sort: LeadSort): Lead[] {
   const visit = (l: Lead) => l.lastVisitAt?.getTime() ?? null;
   return [...leads].sort((a, b) => {
     if (sort === 'name') return byName(a, b);
+    if (sort === 'spent') return b.spent.total - a.spent.total || byName(a, b);
     if (sort === 'registered') return b.registeredAt.getTime() - a.registeredAt.getTime() || byName(a, b);
     const va = visit(a);
     const vb = visit(b);
@@ -254,21 +344,34 @@ export function sortLeads(leads: readonly Lead[], sort: LeadSort): Lead[] {
   });
 }
 
-export function summarizeLeads(leads: readonly Lead[]): LeadListResponse['summary'] {
+/**
+ * Cuántos hay en cada grupo. Los de última visita no miran el filtro de última
+ * visita, y los de categoría no miran el de categoría: así cada botón dice
+ * cuántos quedarían al elegirlo.
+ */
+export function summarizeLeads(
+  leads: readonly Lead[],
+  query: Pick<LeadQuery, 'search' | 'serviceId' | 'recency' | 'tier'> = {},
+): LeadListResponse['summary'] {
   const byRecency = Object.fromEntries(LEAD_RECENCY.map((r) => [r, 0])) as Record<LeadRecency, number>;
-  for (const l of leads) byRecency[l.recency] += 1;
-  return { patients: leads.length, byRecency };
+  const byTier = Object.fromEntries(SPEND_TIERS.map((t) => [t, 0])) as Record<SpendTier, number>;
+  const base = { search: query.search, serviceId: query.serviceId };
+  for (const l of filterLeads(leads, { ...base, tier: query.tier })) byRecency[l.recency] += 1;
+  for (const l of filterLeads(leads, { ...base, recency: query.recency })) byTier[l.tier] += 1;
+  return { patients: filterLeads(leads, base).length, byRecency, byTier };
 }
 
 /** Totales de una lista: pacientes, tratamientos pedidos y terminados (va en la pantalla, el Excel y el PDF). */
 export function leadTotals(leads: readonly Lead[]): LeadTotals {
   let requestedTreatments = 0;
   let completedTreatments = 0;
+  let spentCents = 0;
   for (const l of leads) {
     requestedTreatments += l.requestedTreatments;
     completedTreatments += l.completedTreatments;
+    spentCents += Math.round(l.spent.total * 100);
   }
-  return { patients: leads.length, requestedTreatments, completedTreatments };
+  return { patients: leads.length, requestedTreatments, completedTreatments, spent: spentCents / 100 };
 }
 
 export function serviceOptions(leads: readonly Lead[]): LeadServiceOption[] {
@@ -307,6 +410,7 @@ export function parseLeadQuery(raw: Record<string, unknown>): LeadQuery {
     search: search || undefined,
     serviceId,
     recency: oneOf(raw.recency, LEAD_RECENCY, 'Última visita'),
+    tier: oneOf(raw.tier, SPEND_TIERS, 'Categoría'),
     sort: oneOf(raw.sort, LEAD_SORTS, 'Orden') ?? 'recent',
     page: positiveInt(raw.page, 1, 'Página'),
     limit: Math.min(positiveInt(raw.limit, LEAD_PAGE_DEFAULT, 'Límite'), LEAD_PAGE_MAX),
@@ -315,10 +419,73 @@ export function parseLeadQuery(raw: Record<string, unknown>): LeadQuery {
 
 // ─── Lectura de la base ─────────────────────────────────────────────────────
 
-type LeadDb = Pick<PrismaClient, 'patient' | 'serviceInstance' | 'session' | 'appointment'>;
+type LeadDb = Pick<
+  PrismaClient,
+  'patient' | 'serviceInstance' | 'session' | 'appointment' | 'payment' | 'serviceInstanceAdjustment' | 'productSale' | 'systemSetting'
+>;
+
+/** Un monto guardado en system_settings; si falta o no se lee, el de por defecto. */
+function readAmount(value: string | undefined, fallback: number): number {
+  const num = value === undefined ? NaN : Number(value);
+  return Number.isFinite(num) && num > 0 ? num : fallback;
+}
+
+/** Los montos de las categorías. Si quedaran desordenados (no debería), se usan los de por defecto. */
+export async function loadSpendTiers(db: Pick<PrismaClient, 'systemSetting'>): Promise<SpendTierThresholds> {
+  const rows = await db.systemSetting.findMany({ where: { key: { in: Object.values(SPEND_TIER_SETTING_KEYS) } } });
+  const byKey = new Map(rows.map((r) => [r.key, r.value]));
+  const tiers = {
+    vip: readAmount(byKey.get(SPEND_TIER_SETTING_KEYS.vip), DEFAULT_SPEND_TIERS.vip),
+    high: readAmount(byKey.get(SPEND_TIER_SETTING_KEYS.high), DEFAULT_SPEND_TIERS.high),
+    medium: readAmount(byKey.get(SPEND_TIER_SETTING_KEYS.medium), DEFAULT_SPEND_TIERS.medium),
+  };
+  return tiers.medium < tiers.high && tiers.high < tiers.vip ? tiers : { ...DEFAULT_SPEND_TIERS };
+}
+
+/** Valida los montos que manda el admin: números con hasta 2 decimales, 0 < medio < alto < VIP. */
+export function parseSpendTiers(raw: unknown): SpendTierThresholds {
+  const body = (raw ?? {}) as Record<string, unknown>;
+  const read = (key: keyof SpendTierThresholds, label: string): number => {
+    const value = body[key];
+    const text = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
+    if (!/^\d+(\.\d{1,2})?$/.test(text)) throw new AppError(`${label}: escribe un monto en soles, con hasta 2 decimales`, 400);
+    const num = Number(text);
+    if (num <= 0 || num > SPEND_TIER_MAX) throw new AppError(`${label}: debe ser mayor que 0 y hasta S/ ${SPEND_TIER_MAX}`, 400);
+    return num;
+  };
+  const tiers = { vip: read('vip', 'VIP'), high: read('high', 'Alto'), medium: read('medium', 'Medio') };
+  if (!(tiers.medium < tiers.high && tiers.high < tiers.vip)) {
+    throw new AppError('Los montos deben ir de menor a mayor: Medio < Alto < VIP', 400);
+  }
+  return tiers;
+}
+
+export async function saveSpendTiers(
+  db: Pick<PrismaClient, '$transaction'>,
+  tiers: SpendTierThresholds,
+  userId: string,
+): Promise<SpendTierThresholds> {
+  const descriptions: Record<keyof SpendTierThresholds, string> = {
+    vip: 'Leads: desde cuántos soles gastados un paciente es VIP',
+    high: 'Leads: desde cuántos soles gastados un paciente es de gasto alto',
+    medium: 'Leads: desde cuántos soles gastados un paciente es de gasto medio',
+  };
+  await db.$transaction(
+    (Object.keys(SPEND_TIER_SETTING_KEYS) as (keyof SpendTierThresholds)[]).map((k) => {
+      const key = SPEND_TIER_SETTING_KEYS[k];
+      const value = String(tiers[k]);
+      return (db as unknown as PrismaClient).systemSetting.upsert({
+        where: { key },
+        update: { value, updatedById: userId },
+        create: { key, value, description: descriptions[k], updatedById: userId },
+      });
+    }),
+  );
+  return tiers;
+}
 
 export async function loadLeadSources(db: LeadDb): Promise<LeadSources> {
-  const [patients, packages, sessions, appointments] = await Promise.all([
+  const [patients, packages, sessions, appointments, payments, adjustments, sales, tiers] = await Promise.all([
     db.patient.findMany({
       select: {
         id: true, firstName: true, lastName: true, dni: true, phone: true, email: true,
@@ -340,23 +507,60 @@ export async function loadLeadSources(db: LeadDb): Promise<LeadSources> {
       where: { status: 'attended' },
       select: { patientId: true, scheduledDate: true },
     }),
+    // Misma regla que «pagado» de una orden (ORDER_PAYMENTS): pagos de orden no anulados.
+    db.payment.findMany({
+      where: { ...ORDER_PAYMENTS, paymentOrderId: { not: null } },
+      select: { patientId: true, amountPaid: true, paymentDate: true },
+    }),
+    db.serviceInstanceAdjustment.findMany({
+      where: { paymentOrderId: { not: null } },
+      select: { patientId: true, balanceDelta: true, createdAt: true },
+    }),
+    db.productSale.findMany({
+      where: { voidedAt: null, patientId: { not: null } },
+      select: { patientId: true, total: true, createdAt: true },
+    }),
+    loadSpendTiers(db),
   ]);
   return {
     patients,
     packages,
     attendedSessions: sessions.map((s) => ({ serviceInstanceId: s.serviceInstanceId, appointmentDate: s.appointment.scheduledDate })),
     attendedAppointments: appointments,
+    orderPayments: payments.map((p) => ({ patientId: p.patientId, amount: p.amountPaid, date: p.paymentDate })),
+    refunds: adjustments.map((a) => ({ patientId: a.patientId, amount: a.balanceDelta, date: a.createdAt })),
+    productSales: sales.map((s) => ({ patientId: s.patientId as string, amount: s.total, date: s.createdAt })),
+    tiers,
+  };
+}
+
+/** Para la pantalla de Configuración: los montos y lo gastado por cada paciente (para ver cuántos caen en cada rango). */
+export async function spendTiersOverview(db: LeadDb, now: Date = new Date()) {
+  const sources = await loadLeadSources(db);
+  const leads = buildLeads(sources, now);
+  return {
+    tiers: sources.tiers,
+    defaults: DEFAULT_SPEND_TIERS,
+    patients: leads.length,
+    /** Total gastado de cada paciente que gastó algo, de mayor a menor. */
+    spends: leads.map((l) => l.spent.total).filter((v) => v > 0).sort((a, b) => b - a),
   };
 }
 
 /** Toda la lista que cumple los filtros, ordenada (para Excel y PDF). */
-export async function listLeadsForExport(db: LeadDb, query: LeadQuery, now: Date = new Date()): Promise<Lead[]> {
-  const leads = buildLeads(await loadLeadSources(db), now);
-  return sortLeads(filterLeads(leads, query), query.sort);
+export async function listLeadsForExport(
+  db: LeadDb,
+  query: LeadQuery,
+  now: Date = new Date(),
+): Promise<{ leads: Lead[]; tiers: SpendTierThresholds }> {
+  const sources = await loadLeadSources(db);
+  const leads = buildLeads(sources, now);
+  return { leads: sortLeads(filterLeads(leads, query), query.sort), tiers: sources.tiers };
 }
 
 export async function listLeads(db: LeadDb, query: LeadQuery, now: Date = new Date()): Promise<LeadListResponse> {
-  const leads = buildLeads(await loadLeadSources(db), now);
+  const sources = await loadLeadSources(db);
+  const leads = buildLeads(sources, now);
   const matching = sortLeads(filterLeads(leads, query), query.sort);
   const totalPages = Math.max(1, Math.ceil(matching.length / query.limit));
   const start = (query.page - 1) * query.limit;
@@ -368,9 +572,8 @@ export async function listLeads(db: LeadDb, query: LeadQuery, now: Date = new Da
     page: query.page,
     limit: query.limit,
     totalPages,
-    // El resumen cuenta todo lo que cumple búsqueda y servicio, sin el filtro de última visita,
-    // para que los chips muestren cuántos hay en cada grupo.
-    summary: summarizeLeads(filterLeads(leads, { search: query.search, serviceId: query.serviceId })),
+    summary: summarizeLeads(leads, query),
+    tiers: sources.tiers,
     services: serviceOptions(leads),
   };
 }
@@ -389,6 +592,14 @@ export function timeAgoText(days: number | null): string {
   const y = years === 1 ? '1 año' : `${years} años`;
   return rest === 0 ? y : `${y} y ${rest === 1 ? '1 mes' : `${rest} meses`}`;
 }
+
+export const SPEND_TIER_LABELS: Record<SpendTier, string> = {
+  vip: 'VIP',
+  high: 'Alto',
+  medium: 'Medio',
+  low: 'Bajo',
+  none: 'Sin compras',
+};
 
 export const LEAD_RECENCY_LABELS: Record<LeadRecency, string> = {
   '0-30': 'Vino en los últimos 30 días',

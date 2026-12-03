@@ -679,6 +679,18 @@ single instance, a consolidated order, creation from a list of
   row per package). Both files start with the totals line and the filters used (or «Sin filtros»). «Hace» texts come
   from `timeAgoText` (backend) = `frontend/src/utils/leadTexts.ts`. PDF: the page-number footer is written with
   `margins.bottom = 0`, otherwise pdfkit adds a blank page per page.
+- Spending (`spent`, owner's request 2026-12-03): per patient `treatments` = non-voided `payment_order_payment` payments
+  of its orders (also those paid with balance) minus `balanceDelta` of its adjustments with an order (money refunded to
+  balance; a reverted conclusion adds back), `products` = non-voided product sales with that `patientId`, `total`, and
+  `last12Months` (same, only movements of the last 365 days); none goes below 0. Reservations and top-ups count only
+  when the balance pays an order. `averageTicket` = total / attended appointments (null without visits).
+- Tiers by fixed amounts (`tier`: `vip`, `high`, `medium`, `low` = spent something below medium, `none`), «from» amount
+  included. Thresholds in `system_settings` `lead_tier_vip_min` / `lead_tier_high_min` / `lead_tier_medium_min`
+  (defaults 3000 / 1000 / 300; unreadable or out of order → defaults, `loadSpendTiers`). `GET /leads/tiers` returns
+  them plus every patient's total spent (Configuración → «Categorías de gasto», `LeadTierSetting`, previews how many
+  fall in each before saving); `PUT /leads/tiers` saves the three together (`parseSpendTiers`: > 0, 2 decimals,
+  medium < high < vip). Filter `tier`, sort `spent`; `summary.byTier` ignores the tier filter and `byRecency` the
+  recency one (each chip says how many would remain). Excel/PDF carry the tier and spent columns and the ranges used.
 
 **Analytics System:**
 Complex analytics architecture in `services/analytics/`:

@@ -5,6 +5,8 @@ import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import {
   LEAD_RECENCY_LABELS,
+  SPEND_TIER_LABELS,
+  type SpendTierThresholds,
   doneTreatmentText,
   doneTreatments,
   leadTotals,
@@ -13,6 +15,9 @@ import {
   listLeadsForExport,
   notStartedTreatments,
   parseLeadQuery,
+  parseSpendTiers,
+  saveSpendTiers,
+  spendTiersOverview,
   timeAgoText,
   treatmentLabel,
   type Lead,
@@ -25,13 +30,32 @@ import { clinicDateTimeText, excelClinicDate } from '../services/inventory/repor
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const DAY = 'dd/mm/yyyy';
+const MONEY = '"S/ "#,##0.00';
 
 const SORT_LABELS: Record<LeadSort, string> = {
   recent: 'última visita más reciente primero',
   oldest: 'más tiempo sin venir primero',
   name: 'por nombre',
   registered: 'registrados más recientes primero',
+  spent: 'más gastado primero',
 };
+
+/** «S/ 1,234.50» */
+export function soles(amount: number): string {
+  const [int, dec] = Math.abs(amount).toFixed(2).split('.');
+  return `${amount < 0 ? '-' : ''}S/ ${int.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${dec}`;
+}
+
+/** «VIP: desde S/ 3,000.00 · Alto: … · Bajo: menos de S/ 300.00» */
+export function tierRangesText(tiers: SpendTierThresholds): string {
+  return [
+    `VIP desde ${soles(tiers.vip)}`,
+    `Alto desde ${soles(tiers.high)}`,
+    `Medio desde ${soles(tiers.medium)}`,
+    `Bajo menos de ${soles(tiers.medium)}`,
+    'Sin compras: S/ 0',
+  ].join(' · ');
+}
 
 const SEX_LABELS: Record<string, string> = { M: 'Masculino', F: 'Femenino', Other: 'Otro' };
 
@@ -50,7 +74,9 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** Qué cuenta como concluido; va al pie del Excel. */
 const COMPLETED_NOTE =
   'Tratamientos pedidos: paquetes que compró. Concluidos: hizo todas sus sesiones o se dio por concluido antes. ' +
-  'Pendientes: pedidos que aún no concluyen.';
+  'Pendientes: pedidos que aún no concluyen. ' +
+  'Gastado: lo pagado de sus tratamientos (sin pagos anulados y descontando lo devuelto a saldo) ' +
+  'más sus compras de productos no anuladas.';
 
 const dayText = (date: Date | null): string => (date ? clinicDateTimeText(date).display.slice(0, 10) : '');
 
@@ -63,9 +89,29 @@ export const getLeads = async (req: Request, res: Response): Promise<void> => {
   }
 };
 
+/** GET /leads/tiers — montos de las categorías y lo gastado por paciente (para ver cuántos caen en cada una). */
+export const getSpendTiers = async (req: Request, res: Response): Promise<void> => {
+  try {
+    res.json(await spendTiersOverview(prisma));
+  } catch (error) {
+    handleError(req, res, error, 'Error al obtener las categorías de gasto');
+  }
+};
+
+/** PUT /leads/tiers — guarda los tres montos juntos. */
+export const updateSpendTiers = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const tiers = parseSpendTiers(req.body);
+    await saveSpendTiers(prisma, tiers, req.user!.id);
+    res.json({ tiers, message: 'Categorías de gasto actualizadas' });
+  } catch (error) {
+    handleError(req, res, error, 'Error al guardar las categorías de gasto');
+  }
+};
+
 async function exportContext(req: Request): Promise<{ leads: Lead[]; title: string[]; day: string }> {
   const query: LeadQuery = parseLeadQuery(req.query);
-  const leads = await listLeadsForExport(prisma, query);
+  const { leads, tiers } = await listLeadsForExport(prisma, query);
   const at = clinicDateTimeText(new Date());
   let serviceName = '';
   if (query.serviceId) {
@@ -76,6 +122,7 @@ async function exportContext(req: Request): Promise<{ leads: Lead[]; title: stri
     query.search ? `búsqueda «${query.search}»` : '',
     serviceName ? `se hicieron ${serviceName}` : '',
     query.recency ? LEAD_RECENCY_LABELS[query.recency].toLowerCase() : '',
+    query.tier ? `categoría ${SPEND_TIER_LABELS[query.tier]}` : '',
   ].filter(Boolean);
   const totals = leadTotals(leads);
   const title = [
@@ -83,9 +130,11 @@ async function exportContext(req: Request): Promise<{ leads: Lead[]; title: stri
     `Total: ${plural(totals.patients, 'paciente', 'pacientes')} · ` +
       `${plural(totals.requestedTreatments, 'tratamiento pedido', 'tratamientos pedidos')} · ` +
       `${plural(totals.completedTreatments, 'concluido', 'concluidos')} · ` +
-      `${plural(totals.requestedTreatments - totals.completedTreatments, 'pendiente', 'pendientes')}`,
+      `${plural(totals.requestedTreatments - totals.completedTreatments, 'pendiente', 'pendientes')} · ` +
+      `gastado ${soles(totals.spent)}`,
     filters.length > 0 ? `Filtros: ${filters.join(' · ')}` : 'Sin filtros: todos los pacientes registrados',
     `Orden: ${SORT_LABELS[query.sort]}`,
+    `Categorías: ${tierRangesText(tiers)}`,
   ];
   return { leads, title, day: at.day };
 }
@@ -136,6 +185,12 @@ export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): Exc
     { header: 'Tratamientos pedidos', width: 12, numFmt: '0' },
     { header: 'Concluidos', width: 11, numFmt: '0' },
     { header: 'Pendientes', width: 11, numFmt: '0' },
+    { header: 'Categoría', width: 12 },
+    { header: 'Total gastado', width: 14, numFmt: MONEY },
+    { header: 'Gastado en tratamientos', width: 14, numFmt: MONEY },
+    { header: 'Gastado en productos', width: 14, numFmt: MONEY },
+    { header: 'Gastado últimos 12 meses', width: 14, numFmt: MONEY },
+    { header: 'Ticket promedio por visita', width: 14, numFmt: MONEY },
     { header: 'Tratamientos realizados', width: 70 },
     { header: 'Comprados sin sesiones hechas', width: 40 },
   ], leads.map((l, i) => [
@@ -154,6 +209,12 @@ export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): Exc
     l.requestedTreatments,
     l.completedTreatments,
     l.requestedTreatments - l.completedTreatments,
+    SPEND_TIER_LABELS[l.tier],
+    l.spent.total,
+    l.spent.treatments,
+    l.spent.products,
+    l.spent.last12Months,
+    l.averageTicket ?? '',
     doneTreatments(l).map(doneTreatmentText).join('\n'),
     notStartedTreatments(l).map(treatmentLabel).join('\n'),
   ]));
@@ -214,15 +275,17 @@ export const exportLeadsExcel = async (req: Request, res: Response): Promise<voi
 const PDF_MARGIN = 30;
 const PDF_COLUMNS: { header: string; width: number }[] = [
   { header: 'N°', width: 26 },
-  { header: 'Paciente', width: 130 },
+  { header: 'Paciente', width: 120 },
   { header: 'DNI', width: 54 },
-  { header: 'Teléfono', width: 62 },
+  { header: 'Teléfono', width: 58 },
   { header: 'Edad', width: 26 },
   { header: 'Última visita', width: 56 },
-  { header: 'Hace', width: 58 },
+  { header: 'Hace', width: 54 },
   { header: 'Pedidos', width: 40 },
   { header: 'Concluidos', width: 50 },
-  { header: 'Tratamientos realizados', width: 280 },
+  { header: 'Categoría', width: 44 },
+  { header: 'Gastado', width: 54 },
+  { header: 'Tratamientos realizados', width: 200 },
 ];
 const CELL_PAD = 3;
 const FONT_SIZE = 8;
@@ -241,6 +304,8 @@ function leadPdfCells(l: Lead, index: number): string[] {
     l.lastVisitAt ? timeAgoText(l.daysSinceLastVisit) : 'Nunca asistió',
     String(l.requestedTreatments),
     String(l.completedTreatments),
+    SPEND_TIER_LABELS[l.tier],
+    soles(l.spent.total),
     done.length > 0 ? done.join('\n') : '—',
   ];
 }

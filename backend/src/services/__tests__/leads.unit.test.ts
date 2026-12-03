@@ -11,9 +11,13 @@ import {
   sortLeads,
   summarizeLeads,
   timeAgoText,
+  tierOf,
+  parseSpendTiers,
+  loadSpendTiers,
+  DEFAULT_SPEND_TIERS,
   type LeadSources,
 } from '../leads.service';
-import { buildLeadsPdf, buildLeadsWorkbook } from '../../controllers/leads.controller';
+import { buildLeadsPdf, buildLeadsWorkbook, soles, tierRangesText } from '../../controllers/leads.controller';
 
 /** Leads, sin base de datos: qué se hizo cada paciente, hace cuánto, filtros, orden y descargas. */
 
@@ -51,6 +55,10 @@ function sources(): LeadSources {
       { patientId: 'p1', scheduledDate: new Date('2026-11-23T15:00:00Z') },
       { patientId: 'p2', scheduledDate: new Date('2025-06-01T15:00:00Z') },
     ],
+    orderPayments: [],
+    refunds: [],
+    productSales: [],
+    tiers: { ...DEFAULT_SPEND_TIERS },
   };
 }
 
@@ -84,13 +92,93 @@ describe('buildLeads', () => {
     const beto = built.find((l) => l.patient.id === 'p2')!;
     expect([ana.requestedTreatments, ana.completedTreatments]).toEqual([2, 0]); // 2 de 6 y 0 de 6
     expect([beto.requestedTreatments, beto.completedTreatments]).toEqual([2, 2]); // 1 de 1, y uno concluido antes
-    expect(leadTotals(built)).toEqual({ patients: 3, requestedTreatments: 4, completedTreatments: 2 });
+    expect(leadTotals(built)).toEqual({ patients: 3, requestedTreatments: 4, completedTreatments: 2, spent: 0 });
   });
 
   it('calcula la edad', () => {
     expect(byId('p1').patient.age).toBe(36);
     expect(ageOn(new Date('1990-12-04T00:00:00Z'), NOW)).toBe(35);
     expect(ageOn(null, NOW)).toBeNull();
+  });
+});
+
+describe('gasto y categorías', () => {
+  const at = (iso: string) => new Date(iso);
+  function withMoney(): LeadSources {
+    const src = sources();
+    src.orderPayments = [
+      { patientId: 'p1', amount: '2500.00', date: at('2026-11-01T15:00:00Z') },
+      { patientId: 'p1', amount: 1000, date: at('2025-01-01T15:00:00Z') }, // hace más de un año
+      { patientId: 'p2', amount: '400.50', date: at('2025-06-01T15:00:00Z') },
+    ];
+    // Devuelto a saldo al concluir: resta. Una conclusión deshecha (negativo) vuelve a sumar.
+    src.refunds = [
+      { patientId: 'p1', amount: '300', date: at('2026-11-20T15:00:00Z') },
+      { patientId: 'p2', amount: '100', date: at('2025-07-01T15:00:00Z') },
+      { patientId: 'p2', amount: '-100', date: at('2025-07-02T15:00:00Z') },
+    ];
+    src.productSales = [{ patientId: 'p3', amount: '120.00', date: at('2026-12-01T15:00:00Z') }];
+    return src;
+  }
+  const leads = buildLeads(withMoney(), NOW);
+  const byId = (id: string) => leads.find((l) => l.patient.id === id)!;
+
+  it('suma lo pagado de tratamientos menos lo devuelto, más productos', () => {
+    expect(byId('p1').spent).toEqual({ treatments: 3200, products: 0, total: 3200, last12Months: 2200 });
+    expect(byId('p2').spent).toEqual({ treatments: 400.5, products: 0, total: 400.5, last12Months: 0 });
+    expect(byId('p3').spent).toEqual({ treatments: 0, products: 120, total: 120, last12Months: 120 });
+  });
+
+  it('ticket promedio = gastado entre citas atendidas; sin visitas, null', () => {
+    expect(byId('p1').averageTicket).toBe(1600);
+    expect(byId('p3').averageTicket).toBeNull();
+  });
+
+  it('clasifica por montos fijos', () => {
+    expect(leads.map((l) => [l.patient.firstName, l.tier])).toEqual([
+      ['Ana', 'vip'], ['Beto', 'medium'], ['Carla', 'low'],
+    ]);
+    const tiers = { vip: 3000, high: 1000, medium: 300 };
+    expect([0, -5, 0.01, 299.99, 300, 999.99, 1000, 2999.99, 3000].map((v) => tierOf(v, tiers))).toEqual([
+      'none', 'none', 'low', 'low', 'medium', 'medium', 'high', 'high', 'vip',
+    ]);
+  });
+
+  it('una devolución mayor que lo pagado no deja el gasto en negativo', () => {
+    const src = sources();
+    src.refunds = [{ patientId: 'p1', amount: 50, date: NOW }];
+    expect(buildLeads(src, NOW).find((l) => l.patient.id === 'p1')!.spent.total).toBe(0);
+  });
+
+  it('ordena por más gastado, filtra por categoría y cuenta cada categoría', () => {
+    expect(sortLeads(leads, 'spent').map((l) => l.patient.firstName)).toEqual(['Ana', 'Beto', 'Carla']);
+    expect(filterLeads(leads, { tier: 'vip' }).map((l) => l.patient.firstName)).toEqual(['Ana']);
+    // Los chips de categoría no miran el filtro de categoría, pero sí el de última visita.
+    const summary = summarizeLeads(leads, { tier: 'vip', recency: '0-30' });
+    expect(summary.byTier).toEqual({ vip: 1, high: 0, medium: 0, low: 0, none: 0 });
+    expect(summary.byRecency).toMatchObject({ '0-30': 1, '365+': 0, never: 0 });
+    expect(leadTotals(leads).spent).toBe(3720.5);
+  });
+
+  it('valida los montos de las categorías', () => {
+    expect(parseSpendTiers({ vip: '5000', high: 2000, medium: '500.50' })).toEqual({ vip: 5000, high: 2000, medium: 500.5 });
+    expect(() => parseSpendTiers({ vip: 1000, high: 2000, medium: 300 })).toThrow(/menor a mayor/);
+    expect(() => parseSpendTiers({ vip: 3000, high: 1000, medium: 0 })).toThrow(AppError);
+    expect(() => parseSpendTiers({ vip: 3000, high: 1000, medium: '1.234' })).toThrow(/2 decimales/);
+    expect(() => parseSpendTiers({ vip: 3000, high: 1000 })).toThrow(/Medio/);
+  });
+
+  it('lee los montos guardados; si faltan o están desordenados usa los de por defecto', async () => {
+    const db = (rows: { key: string; value: string }[]) =>
+      ({ systemSetting: { findMany: async () => rows } }) as unknown as Parameters<typeof loadSpendTiers>[0];
+    expect(await loadSpendTiers(db([]))).toEqual(DEFAULT_SPEND_TIERS);
+    expect(await loadSpendTiers(db([{ key: 'lead_tier_vip_min', value: '5000' }]))).toEqual({ vip: 5000, high: 1000, medium: 300 });
+    expect(await loadSpendTiers(db([{ key: 'lead_tier_medium_min', value: '2000' }]))).toEqual(DEFAULT_SPEND_TIERS);
+  });
+
+  it('parseLeadQuery acepta tier y sort=spent', () => {
+    expect(parseLeadQuery({ tier: 'vip', sort: 'spent' })).toMatchObject({ tier: 'vip', sort: 'spent' });
+    expect(() => parseLeadQuery({ tier: 'oro' })).toThrow(AppError);
   });
 });
 
@@ -150,6 +238,7 @@ describe('descargas', () => {
     expect(workbook.worksheets.map((s) => s.name)).toEqual(['Leads', 'Tratamientos']);
     const header = workbook.getWorksheet('Leads')!.getRow(3).values as unknown[];
     expect(header).toContain('Tratamientos realizados');
+    expect(header).toEqual(expect.arrayContaining(['Categoría', 'Total gastado', 'Gastado últimos 12 meses', 'Ticket promedio por visita']));
     expect(workbook.getWorksheet('Tratamientos')!.rowCount).toBe(3 + 3); // título, vacía, cabecera + 3 tratamientos
   });
 
@@ -161,7 +250,7 @@ describe('descargas', () => {
     const many = Array.from({ length: 100 }, () => leads).flat();
     const pages = pageCount(await buildLeadsPdf(many, ['Leads', '300 pacientes']));
     expect(pages).toBeGreaterThan(1);
-    expect(pages).toBeLessThan(15);
+    expect(pages).toBeLessThan(20) // hoy ~17; con el error salían ~34;
   });
 
   it('arma un PDF válido, también con muchas filas (varias páginas)', async () => {
@@ -171,5 +260,15 @@ describe('descargas', () => {
     expect((pdf.toString('latin1').match(/\/Type \/Page\b/g) ?? []).length).toBeGreaterThan(1);
     const empty = await buildLeadsPdf([], ['Leads']);
     expect(empty.subarray(0, 5).toString()).toBe('%PDF-');
+  });
+});
+
+describe('montos en texto', () => {
+  it('formatea soles y los rangos de categoría', () => {
+    expect(soles(1234567.5)).toBe('S/ 1,234,567.50');
+    expect(soles(0)).toBe('S/ 0.00');
+    expect(tierRangesText(DEFAULT_SPEND_TIERS)).toBe(
+      'VIP desde S/ 3,000.00 · Alto desde S/ 1,000.00 · Medio desde S/ 300.00 · Bajo menos de S/ 300.00 · Sin compras: S/ 0',
+    );
   });
 });
