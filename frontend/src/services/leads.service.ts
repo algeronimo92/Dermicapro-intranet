@@ -17,6 +17,8 @@ export interface LeadTreatment {
   daysSinceLastSession: number | null;
   soldAt: string;
   concluded: boolean;
+  /** Concluido: hizo todas sus sesiones o se dio por concluido antes. */
+  completed: boolean;
 }
 
 export interface Lead {
@@ -37,6 +39,9 @@ export interface Lead {
   visits: number;
   /** Primero los que tienen sesiones hechas, de la más reciente a la más antigua. */
   treatments: LeadTreatment[];
+  /** Tratamientos (paquetes) que pidió y cuántos ya concluyeron (todas las sesiones hechas o concluido antes). */
+  requestedTreatments: number;
+  completedTreatments: number;
 }
 
 export interface LeadFilters {
@@ -48,7 +53,12 @@ export interface LeadFilters {
 
 export interface LeadListResponse {
   data: Lead[];
+  /** Pacientes que cumplen los filtros: los mismos que trae la descarga. */
   total: number;
+  /** Totales de todo lo que cumple los filtros (no sólo de la página). */
+  filtered: { patients: number; requestedTreatments: number; completedTreatments: number };
+  /** Pacientes registrados en toda la clínica, sin filtros. */
+  allPatients: number;
   page: number;
   limit: number;
   totalPages: number;

@@ -36,7 +36,10 @@ export interface LeadTreatment {
   daysSinceLastSession: number | null;
   /** Fecha de venta del paquete. */
   soldAt: Date;
+  /** Se dio por concluido antes de completar todas las sesiones. */
   concluded: boolean;
+  /** Terminado: hizo todas sus sesiones o se dio por concluido. */
+  completed: boolean;
 }
 
 export interface Lead {
@@ -59,6 +62,9 @@ export interface Lead {
   visits: number;
   /** Primero los que tienen sesiones hechas, de la más reciente a la más antigua. */
   treatments: LeadTreatment[];
+  /** Tratamientos (paquetes) que pidió, y cuántos ya terminaron (`completed`). */
+  requestedTreatments: number;
+  completedTreatments: number;
 }
 
 export interface LeadQuery {
@@ -70,11 +76,18 @@ export interface LeadQuery {
   limit: number;
 }
 
+export interface LeadTotals { patients: number; requestedTreatments: number; completedTreatments: number }
+
 export interface LeadServiceOption { id: string; name: string }
 
 export interface LeadListResponse {
   data: Lead[];
+  /** Pacientes que cumplen los filtros: los mismos que trae la descarga. */
   total: number;
+  /** Totales de todo lo que cumple los filtros (no sólo de la página). */
+  filtered: LeadTotals;
+  /** Pacientes registrados en toda la clínica, sin filtros. */
+  allPatients: number;
   page: number;
   limit: number;
   totalPages: number;
@@ -149,6 +162,7 @@ export function buildLeads(sources: LeadSources, now: Date): Lead[] {
       daysSinceLastSession: last ? clinicDaysBetween(last, now) : null,
       soldAt: p.createdAt,
       concluded: p.concludedAt !== null,
+      completed: p.concludedAt !== null || (p.totalSessions > 0 && dates.length >= p.totalSessions),
     });
     treatmentsByPatient.set(p.patientId, list);
   }
@@ -188,6 +202,8 @@ export function buildLeads(sources: LeadSources, now: Date): Lead[] {
       recency: recencyOf(daysSinceLastVisit),
       visits: visits?.count ?? 0,
       treatments,
+      requestedTreatments: treatments.length,
+      completedTreatments: treatments.filter((t) => t.completed).length,
     };
   });
 }
@@ -242,6 +258,17 @@ export function summarizeLeads(leads: readonly Lead[]): LeadListResponse['summar
   const byRecency = Object.fromEntries(LEAD_RECENCY.map((r) => [r, 0])) as Record<LeadRecency, number>;
   for (const l of leads) byRecency[l.recency] += 1;
   return { patients: leads.length, byRecency };
+}
+
+/** Totales de una lista: pacientes, tratamientos pedidos y terminados (va en la pantalla, el Excel y el PDF). */
+export function leadTotals(leads: readonly Lead[]): LeadTotals {
+  let requestedTreatments = 0;
+  let completedTreatments = 0;
+  for (const l of leads) {
+    requestedTreatments += l.requestedTreatments;
+    completedTreatments += l.completedTreatments;
+  }
+  return { patients: leads.length, requestedTreatments, completedTreatments };
 }
 
 export function serviceOptions(leads: readonly Lead[]): LeadServiceOption[] {
@@ -336,6 +363,8 @@ export async function listLeads(db: LeadDb, query: LeadQuery, now: Date = new Da
   return {
     data: matching.slice(start, start + query.limit),
     total: matching.length,
+    filtered: leadTotals(matching),
+    allPatients: leads.length,
     page: query.page,
     limit: query.limit,
     totalPages,
@@ -377,7 +406,7 @@ export const treatmentLabel = (t: Pick<LeadTreatment, 'serviceName' | 'packageLa
 export function doneTreatmentText(t: LeadTreatment): string {
   const sessions = `${t.attendedSessions} de ${t.totalSessions} ${t.totalSessions === 1 ? 'sesión' : 'sesiones'}`;
   const ago = t.daysSinceLastSession === 0 ? 'la última hoy' : `la última hace ${timeAgoText(t.daysSinceLastSession)}`;
-  return `${treatmentLabel(t)}: ${sessions}, ${ago}${t.concluded ? ' (concluido)' : ''}`;
+  return `${treatmentLabel(t)}: ${sessions}, ${ago}${t.completed ? ' (concluido)' : ''}`;
 }
 
 export const doneTreatments = (l: Lead): LeadTreatment[] => l.treatments.filter((t) => t.attendedSessions > 0);
