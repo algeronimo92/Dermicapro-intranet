@@ -13,6 +13,7 @@ import { RevertConclusionModal } from '../components/RevertConclusionModal';
 import { AdjustmentResult } from '../services/serviceInstances.service';
 import { soles } from '../utils/conclusionSummary';
 import { useAuth } from '../contexts/AuthContext';
+import { PatientProductPurchases } from '../components/productSales/PatientProductPurchases';
 import { formatDate, calculateAge } from '../utils/dateUtils';
 import { creditsService } from '../services/credits.service';
 import '../styles/patient-detail.css';
@@ -728,6 +729,9 @@ export const PatientDetailPage: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* CARD — Compras de productos (módulo Ventas; solo si puede verlas) */}
+        {id && <PatientProductPurchases patientId={id} />}
 
       </div>
 

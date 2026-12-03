@@ -187,13 +187,8 @@ Características:
 
 ### Modo Producción
 
-Build optimizado y servido por Nginx.
-
-```bash
-# Editar docker-compose.yml y cambiar target: production
-# Luego ejecutar:
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-```
+Producción no se levanta a mano: la despliega el CI con
+`scripts/deploy-prod.sh` (ver «Despliegue en Producción» más abajo).
 
 ## Estructura de Archivos Docker
 
@@ -208,7 +203,7 @@ dermicapro/
 │   └── .dockerignore           # Archivos excluidos del build
 └── frontend/
     ├── Dockerfile              # Multi-stage: builder, production, development
-    ├── nginx.conf              # Configuración de Nginx para producción
+    ├── nginx.conf.template     # Nginx de producción (BACKEND_URL se inyecta al arrancar)
     └── .dockerignore           # Archivos excluidos del build
 ```
 
@@ -332,55 +327,36 @@ docker compose up -d --build
 
 ## Despliegue en Producción
 
-### Usando docker-compose.prod.yml
+### Cómo se despliega (blue/green)
 
-```yaml
-# docker-compose.prod.yml
-version: '3.8'
+Cada push a `main` ejecuta `scripts/deploy-prod.sh` en el VPS:
 
-services:
-  backend:
-    build:
-      target: production
-    environment:
-      NODE_ENV: production
-    volumes: []  # No montar código fuente
+1. Levanta el color libre con `docker-compose.prod-app.yml`
+   (`COLOR=blue` o `COLOR=green`, proyecto `dermicapro-<color>`).
+2. Aplica las migraciones y espera a que backend y frontend estén sanos.
+3. Mueve el tráfico escribiendo `traefik/dynamic/production.yml`.
+4. Baja el color anterior.
 
-  frontend:
-    build:
-      target: production
-    volumes: []  # No montar código fuente
+La base de datos vive aparte (`docker-compose.prod-db.yml`, proyecto
+`dermicapro-db`) y no se toca en el deploy.
 
-  db:
-    ports: []  # No exponer puerto
-```
+El contenedor sólo ve las variables que se declaran en el bloque `environment`
+de `docker-compose.prod-app.yml`, aunque estén en el `.env` del servidor. Una
+variable nueva del backend se agrega ahí (lo comprueba
+`backend/src/__integration__/__tests__/composeEnv.unit.test.ts`).
 
-```bash
-# Desplegar en producción
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-```
+**Una sola ruta para el dominio.** `dermicapro.app` lo sirve únicamente la ruta
+que escribe `deploy-prod.sh`, con `priority: 1000`. Ningún contenedor debe tener
+labels de Traefik con ese dominio: si dos rutas empatan, Traefik reparte las
+visitas entre builds distintos. El deploy avisa si encuentra alguno y elimina
+los contenedores del antiguo `docker-compose.prod.yml` (`dermicapro-frontend-prod`,
+`dermicapro-backend-prod`; nunca `dermicapro-db-prod`).
 
-### Variables de Entorno de Producción
-
-```bash
-# .env.production
-NODE_ENV=production
-DB_PASSWORD=secure-random-password-here
-JWT_SECRET=super-secure-jwt-secret-at-least-32-characters-long
-CORS_ORIGIN=https://dermicapro.com
-VITE_API_URL=https://api.dermicapro.com
-```
-
-### Cómo se despliega de verdad (blue/green)
-
-Producción **no** usa `docker-compose.prod.yml`: cada push a `main` ejecuta
-`scripts/deploy-prod.sh` en el VPS, que levanta el color libre con
-`docker-compose.prod-blue.yml` o `docker-compose.prod-green.yml` y mueve el
-tráfico en Traefik cuando el backend nuevo está sano. Esos dos archivos deben
-pasarle al backend las mismas variables que `docker-compose.prod.yml` (lo
-comprueba `backend/src/__integration__/__tests__/composeEnv.unit.test.ts`): el
-contenedor sólo ve lo que se declara en su bloque `environment`, aunque esté en
-el `.env` del servidor.
+**Docker Manager de Hostinger.** El panel lista como proyecto cada carpeta de
+`/docker/`; `dermicapro-intranet` aparece como «Created» sin contenedores porque
+es el repo (su `docker-compose.yml` es el de desarrollo). No iniciar ni eliminar
+proyectos desde el panel: eliminar borra la carpeta entera (repo, `.env` y ruta
+de Traefik), como pasó el 06-11 y el 20-11-2026.
 
 `JWT_SECRET` es obligatorio en blue/green: si falta en el `.env` del servidor el
 despliegue se detiene al construir, antes de tocar el tráfico. Si el servidor

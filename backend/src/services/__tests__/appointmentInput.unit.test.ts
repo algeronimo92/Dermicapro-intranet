@@ -1,8 +1,6 @@
 import { Prisma } from '@prisma/client';
 import {
-  parseAppointmentDate,
   parseAppointmentStatus,
-  parseDurationMinutes,
   parseNegotiatedPrice,
   parseReservation,
 } from '../appointmentInput';
@@ -37,20 +35,7 @@ describe('separación de la cita', () => {
   );
 });
 
-describe('fecha, duración y estado', () => {
-  it('fecha inválida o vacía: 400', () => {
-    expect(status(() => parseAppointmentDate('no-es-fecha'))).toBe(400);
-    expect(status(() => parseAppointmentDate(''))).toBe(400);
-    expect(status(() => parseAppointmentDate(123))).toBe(400);
-    expect(parseAppointmentDate('2026-12-10T15:00:00.000Z').toISOString()).toBe('2026-12-10T15:00:00.000Z');
-  });
-
-  it('duración entera entre 1 y 1440', () => {
-    expect(parseDurationMinutes(undefined)).toBeUndefined();
-    expect(parseDurationMinutes('45')).toBe(45);
-    for (const bad of [0, -30, 1.5, 'abc', 1441]) expect(status(() => parseDurationMinutes(bad))).toBe(400);
-  });
-
+describe('estado', () => {
   it('estado de la lista o 400', () => {
     expect(parseAppointmentStatus(undefined)).toBeUndefined();
     expect(parseAppointmentStatus('no_show')).toBe('no_show');

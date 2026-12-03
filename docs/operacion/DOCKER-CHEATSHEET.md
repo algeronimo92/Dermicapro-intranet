@@ -52,9 +52,6 @@ make clean-all         # Limpiar TODO (imágenes también)
 
 make build             # Construir imágenes
 make build-no-cache    # Construir sin caché
-
-make prod-build        # Build para producción
-make prod-up           # Iniciar en producción
 ```
 
 ## Docker Compose (Comandos Directos)
@@ -367,18 +364,12 @@ docker compose build --progress=plain
 
 ## Producción
 
+Producción la despliega el CI con `scripts/deploy-prod.sh` (blue/green). En el VPS:
+
 ```bash
-# Build de producción
-make prod-build
-
-# Iniciar en producción
-make prod-up
-
-# O manualmente
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-
-# Ver logs
-docker compose -f docker-compose.yml -f docker-compose.prod.yml logs -f
+cat /docker/dermicapro-intranet/active-color.txt        # color activo
+docker logs -f dermicapro-backend-$(cat /docker/dermicapro-intranet/active-color.txt)
+docker ps --format '{{.Names}}	{{.Status}}'            # qué está corriendo
 ```
 
 ## URLs de Acceso
@@ -403,7 +394,8 @@ Backend:       http://localhost:5000
 ```bash
 # Configuración
 docker-compose.yml          # Servicios (desarrollo)
-docker-compose.prod.yml     # Override de producción
+docker-compose.prod-app.yml # Producción: app de un color (deploy-prod.sh)
+docker-compose.prod-db.yml  # Producción: base de datos
 .env                        # Variables de entorno
 .env.example                # Ejemplo de variables
 

@@ -188,19 +188,6 @@ clean-all: ## Limpiar todo (contenedores, volúmenes, imágenes)
 stats: ## Ver uso de recursos
 	@docker stats --no-stream
 
-prod-build: ## Build para producción
-	@echo "$(GREEN)Construyendo para producción...$(NC)"
-	@docker compose -f docker-compose.yml -f docker-compose.prod.yml build
-	@echo "$(GREEN)Build de producción completado!$(NC)"
-
-prod-up: ## Iniciar en modo producción
-	@echo "$(GREEN)Iniciando en modo producción...$(NC)"
-	@docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-	@echo "$(GREEN)Servicios de producción iniciados!$(NC)"
-
-prod-down: ## Detener modo producción
-	@docker compose -f docker-compose.yml -f docker-compose.prod.yml down
-
 # ================================
 # Observabilidad (Grafana + Loki + Prometheus)
 # ================================

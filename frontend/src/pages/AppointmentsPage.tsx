@@ -1,34 +1,72 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { appointmentsService, GetAppointmentsParams } from '../services/appointments.service';
-import { Appointment, AppointmentStatus, type PackageWithoutAppointment } from '../types';
+import { Appointment, AppointmentStatus, Role, type PackageWithoutAppointment } from '../types';
 import { Button } from '../components/Button';
 import { Select } from '../components/Select';
 import { Pagination } from '../components/Pagination';
 import { TableSkeleton, Skeleton, SkeletonRegion } from '../components/ui/Skeleton';
 import { DatePicker } from '../components/DatePicker';
-import { Calendar } from '../components/Calendar';
+import { Calendar } from '../components/calendar/Calendar';
+import { CalendarMoveModal, type AppliedChange } from '../components/calendar/CalendarMoveModal';
+import type { ScheduleChange } from '../components/calendar/TimeGrid';
+import { AppointmentRescheduleModal } from '../components/AppointmentRescheduleModal';
+import { AppointmentNoShowModal } from '../components/AppointmentNoShowModal';
+import type { AppointmentActionTarget } from '../components/AppointmentActionSummary';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { useCalendarAppointments } from '../hooks/useCalendarAppointments';
+import { type CalendarFilters, DEFAULT_FILTERS, toActionTarget } from '../utils/calendarAppointments';
+import { type CalendarView, dayKey, startOfDay, visibleRange } from '../utils/calendarGrid';
+import { clock, shortDate } from '../utils/calendarTexts';
+import { apiErrorMessage } from '../utils/apiError';
 import { KanbanBoard } from '../components/KanbanBoard';
 import { PackagesWithoutAppointmentPrompt } from '../components/PackagesWithoutAppointmentPrompt';
-import { getLocalDateString, addDays } from '../utils/dateUtils';
+import { getLocalDateString, addDays, isValidDate, parseLocalDate } from '../utils/dateUtils';
 import '../styles/appointments-page.css';
 
 type ViewMode = 'list' | 'calendar' | 'kanban';
+
+const CALENDAR_VIEWS: CalendarView[] = ['day', 'week', 'month'];
+const FILTERS_KEY = 'dermicapro.calendar.filters';
+/** Cuánto se ofrece «Deshacer» después de mover una cita. */
+const UNDO_MS = 10_000;
+
+/** Los filtros de la agenda se conservan al entrar a una cita y volver (misma pestaña). */
+function readStoredFilters(): CalendarFilters {
+  try {
+    const stored = JSON.parse(window.sessionStorage.getItem(FILTERS_KEY) ?? 'null') as Partial<CalendarFilters> | null;
+    if (!stored) return DEFAULT_FILTERS;
+    const statuses = Object.values(AppointmentStatus) as string[];
+    return {
+      search: typeof stored.search === 'string' ? stored.search : '',
+      hiddenStatuses: Array.isArray(stored.hiddenStatuses)
+        ? stored.hiddenStatuses.filter((status) => statuses.includes(status))
+        : DEFAULT_FILTERS.hiddenStatuses,
+      staffId: typeof stored.staffId === 'string' ? stored.staffId : '',
+      sellerId: typeof stored.sellerId === 'string' ? stored.sellerId : '',
+      serviceId: typeof stored.serviceId === 'string' ? stored.serviceId : '',
+    };
+  } catch {
+    return DEFAULT_FILTERS;
+  }
+}
 
 export const AppointmentsPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const { user } = useAuth();
+  const role = (typeof user?.role === 'object' ? user.role.name : user?.role) as Role | undefined;
+  const toast = useToast();
+
   const [appointments, setAppointments] = useState<Appointment[]>([]);
-  const [allAppointments, setAllAppointments] = useState<Appointment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Tratamientos que una cancelación dejó sin ninguna cita: se pregunta por ellos.
   const [leftWithoutAppointment, setLeftWithoutAppointment] = useState<PackageWithoutAppointment[] | null>(null);
 
   const [kanbanAppointments, setKanbanAppointments] = useState<Appointment[]>([]);
-  // Tras la primera carga del calendario se mantiene visible al navegar entre fechas
-  const [calendarLoaded, setCalendarLoaded] = useState(false);
 
   // Inicializar estados desde URL
   const [viewMode, setViewMode] = useState<ViewMode>((searchParams.get('view') as ViewMode) || 'calendar');
@@ -42,15 +80,33 @@ export const AppointmentsPage: React.FC = () => {
   const [dateTo, setDateTo] = useState(searchParams.get('dateTo') || oneWeekLater);
   const [currentPage, setCurrentPage] = useState(Number(searchParams.get('page')) || 1);
   const [showCancelled, setShowCancelled] = useState(searchParams.get('showCancelled') === 'true');
-  const [calendarView, setCalendarView] = useState<'month' | 'week' | 'day'>(
-    (searchParams.get('calendarView') as 'month' | 'week' | 'day') || 'week'
-  );
+  const [calendarView, setCalendarView] = useState<CalendarView>(() => {
+    const requested = searchParams.get('calendarView') as CalendarView | null;
+    return requested && CALENDAR_VIEWS.includes(requested) ? requested : 'week';
+  });
 
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
 
-  // Estado del calendario
-  const [calendarDate, setCalendarDate] = useState(new Date());
+  // La agenda abre en la fecha del enlace (`date`, o el «desde» de un enlace anterior); sin ella, hoy.
+  const [calendarDate, setCalendarDate] = useState(() => {
+    const requested = searchParams.get('date') || searchParams.get('dateFrom');
+    return requested && isValidDate(requested) ? parseLocalDate(requested) : startOfDay(new Date());
+  });
+  const [calendarFilters, setCalendarFilters] = useState<CalendarFilters>(readStoredFilters);
+  // Cambio de hora o duración hecho en la agenda, esperando confirmación.
+  const [pendingChange, setPendingChange] = useState<ScheduleChange | null>(null);
+  const [lastChange, setLastChange] = useState<AppliedChange | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const [calendarAction, setCalendarAction] = useState<{ kind: 'reschedule' | 'no_show'; target: AppointmentActionTarget } | null>(null);
+
+  const calendarRange = useMemo(() => visibleRange(calendarView, calendarDate), [calendarView, calendarDate]);
+  const calendar = useCalendarAppointments({
+    from: calendarRange.from,
+    to: calendarRange.to,
+    enabled: viewMode === 'calendar',
+    paused: pendingChange !== null || calendarAction !== null,
+  });
 
   const [limit, setLimit] = useState(10);
 
@@ -100,57 +156,48 @@ export const AppointmentsPage: React.FC = () => {
     }
   };
 
-  const loadCalendarAppointments = async (date: Date) => {
-    try {
-      setIsLoading(true);
-      setError(null);
-
-      // ✅ Obtener citas del mes actual usando dateUtils
-      const firstDay = new Date(date.getFullYear(), date.getMonth(), 1);
-      const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0);
-
-      const params: GetAppointmentsParams = {
-        limit: 1000,
-        dateFrom: getLocalDateString(firstDay),
-        dateTo: getLocalDateString(lastDay),
-        status: statusFilter || undefined,
-        showCancelled: showCancelled,
-      };
-
-      const response = await appointmentsService.getAppointments(params);
-      setAllAppointments(response.data);
-      setCalendarLoaded(true);
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Error al cargar citas del calendario');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   // Sincronizar filtros con URL
   useEffect(() => {
     const params: Record<string, string> = {};
 
     if (viewMode !== 'calendar') params.view = viewMode;
     if (statusFilter) params.status = statusFilter;
-    if (dateFrom) params.dateFrom = dateFrom;
-    if (dateTo) params.dateTo = dateTo;
-    if (currentPage > 1) params.page = currentPage.toString();
-    if (showCancelled) params.showCancelled = 'true';
-    if (viewMode === 'calendar' && calendarView !== 'week') params.calendarView = calendarView;
+    if (viewMode === 'calendar') {
+      // La agenda tiene su propia fecha: el enlace abre el mismo día, semana o mes.
+      if (dayKey(calendarDate) !== getLocalDateString()) params.date = dayKey(calendarDate);
+      if (calendarView !== 'week') params.calendarView = calendarView;
+    } else {
+      if (dateFrom) params.dateFrom = dateFrom;
+      if (dateTo) params.dateTo = dateTo;
+      if (currentPage > 1) params.page = currentPage.toString();
+      if (showCancelled) params.showCancelled = 'true';
+    }
 
     setSearchParams(params, { replace: true });
-  }, [viewMode, statusFilter, dateFrom, dateTo, currentPage, showCancelled, calendarView]);
+  }, [viewMode, statusFilter, dateFrom, dateTo, currentPage, showCancelled, calendarView, calendarDate]);
 
   useEffect(() => {
     if (viewMode === 'list') {
       loadAppointments();
     } else if (viewMode === 'kanban') {
       loadKanbanAppointments();
-    } else {
-      loadCalendarAppointments(calendarDate);
     }
-  }, [currentPage, limit, statusFilter, dateFrom, dateTo, viewMode, calendarDate, showCancelled]);
+  }, [currentPage, limit, statusFilter, dateFrom, dateTo, viewMode, showCancelled]);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(FILTERS_KEY, JSON.stringify(calendarFilters));
+    } catch {
+      // Sin almacenamiento: los filtros duran lo que la pantalla.
+    }
+  }, [calendarFilters]);
+
+  // «Deshacer» se ofrece unos segundos después de mover una cita.
+  useEffect(() => {
+    if (!lastChange || undoing) return;
+    const timer = window.setTimeout(() => setLastChange(null), UNDO_MS);
+    return () => window.clearTimeout(timer);
+  }, [lastChange, undoing]);
 
   const handleClearFilters = () => {
     setStatusFilter('');
@@ -159,37 +206,54 @@ export const AppointmentsPage: React.FC = () => {
     setCurrentPage(1);
   };
 
-  const handleCreateAppointment = () => {
-    navigate('/appointments/new');
-  };
+  const handleCreateAppointment = useCallback(() => navigate('/appointments/new'), [navigate]);
 
   const handleCardClick = (appointment: Appointment) => {
     navigate(`/appointments/${appointment.id}`);
   };
 
-  const handleCalendarDateChange = (date: Date) => {
-    setCalendarDate(date);
+  const handleAppointmentClick = useCallback(
+    (appointment: Appointment) => navigate(`/appointments/${appointment.id}`),
+    [navigate],
+  );
+
+  const reloadCalendar = calendar.reload;
+
+  const handleChangeSaved = (applied: AppliedChange) => {
+    setPendingChange(null);
+    setLastChange(applied);
+    reloadCalendar();
   };
 
-  const handleAppointmentClick = (appointment: Appointment) => {
-    navigate(`/appointments/${appointment.id}`);
-  };
-
-  const handleAppointmentUpdate = async (appointmentId: string, newDate: Date, durationMinutes?: number) => {
+  /** Devuelve la cita a la hora y duración que tenía antes del último cambio. */
+  const handleUndoChange = async () => {
+    if (!lastChange) return;
     try {
-      const updateData: any = {
-        scheduledDate: newDate.toISOString()
-      };
-
-      if (durationMinutes !== undefined) {
-        updateData.durationMinutes = durationMinutes;
-      }
-
-      await appointmentsService.updateAppointment(appointmentId, updateData);
-      loadCalendarAppointments(calendarDate);
-    } catch (err: any) {
-      setError(err.response?.data?.error || err.response?.data?.message || 'Error al actualizar cita');
+      setUndoing(true);
+      await appointmentsService.updateAppointment(lastChange.appointmentId, {
+        scheduledDate: lastChange.previousDate,
+        durationMinutes: lastChange.previousDuration,
+        changeReason: 'Se deshizo el cambio hecho en la agenda',
+        expectedStatus: lastChange.status,
+        expectedScheduledDate: lastChange.newDate,
+      });
+      toast.success(`La cita de ${lastChange.patientName} volvió a su horario anterior`);
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'No se pudo deshacer el cambio. Revisa cómo quedó la cita.'));
+    } finally {
+      setUndoing(false);
+      setLastChange(null);
+      reloadCalendar();
     }
+  };
+
+  const openCalendarAction = (kind: 'reschedule' | 'no_show') => (appointment: Appointment) => {
+    const target = toActionTarget(appointment);
+    if (target) setCalendarAction({ kind, target });
+  };
+  const closeCalendarAction = (reload: boolean) => {
+    setCalendarAction(null);
+    if (reload) reloadCalendar();
   };
 
   const handleKanbanStatusChange = async (appointmentId: string, newStatus: AppointmentStatus) => {
@@ -205,12 +269,11 @@ export const AppointmentsPage: React.FC = () => {
     loadKanbanAppointments();
   };
 
-  const handleTimeSlotClick = (date: Date, hour: number, minute: number, durationMinutes: number) => {
-    const selectedDateTime = new Date(date);
-    selectedDateTime.setHours(hour, minute, 0, 0);
-    const dateParam = selectedDateTime.toISOString();
-    navigate(`/appointments/new?scheduledDate=${encodeURIComponent(dateParam)}&durationMinutes=${durationMinutes}`);
-  };
+  const handleCreateAt = useCallback(
+    (start: Date, durationMinutes: number) =>
+      navigate(`/appointments/new?scheduledDate=${encodeURIComponent(start.toISOString())}&durationMinutes=${durationMinutes}`),
+    [navigate],
+  );
 
   const statusConfig: Record<AppointmentStatus, { label: string }> = {
     reserved: { label: 'Reservada' },
@@ -296,24 +359,21 @@ export const AppointmentsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Barra de filtros: una sola fila alineada para las tres vistas */}
+      {/* Barra de filtros de Lista y Tablero (la agenda trae los suyos, a la vista) */}
+      {viewMode !== 'calendar' && (
       <div className="appt-toolbar">
-        {viewMode !== 'calendar' && (
-          <>
-            <div className="appt-toolbar__field">
-              <span className="appt-toolbar__label">Desde</span>
-              <DatePicker value={dateFrom} onChange={setDateFrom} />
-            </div>
-            <div className="appt-toolbar__field">
-              <span className="appt-toolbar__label">Hasta</span>
-              <DatePicker
-                value={dateTo}
-                onChange={setDateTo}
-                minDate={dateFrom ? new Date(dateFrom + 'T12:00:00') : undefined}
-              />
-            </div>
-          </>
-        )}
+        <div className="appt-toolbar__field">
+          <span className="appt-toolbar__label">Desde</span>
+          <DatePicker value={dateFrom} onChange={setDateFrom} />
+        </div>
+        <div className="appt-toolbar__field">
+          <span className="appt-toolbar__label">Hasta</span>
+          <DatePicker
+            value={dateTo}
+            onChange={setDateTo}
+            minDate={dateFrom ? new Date(dateFrom + 'T12:00:00') : undefined}
+          />
+        </div>
 
         {viewMode === 'list' && (
           <div className="appt-toolbar__field appt-toolbar__field--status">
@@ -353,15 +413,21 @@ export const AppointmentsPage: React.FC = () => {
           </button>
         )}
       </div>
+      )}
 
-      {error && (
+      {(viewMode === 'calendar' ? calendar.error : error) && (
         <div className="error-alert">
           <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
             <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="2"/>
             <line x1="10" y1="6" x2="10" y2="10" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
             <circle cx="10" cy="13" r="0.5" fill="currentColor"/>
           </svg>
-          {error}
+          {viewMode === 'calendar' ? calendar.error : error}
+          {viewMode === 'calendar' && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => reloadCalendar()}>
+              Reintentar
+            </button>
+          )}
         </div>
       )}
 
@@ -538,22 +604,50 @@ export const AppointmentsPage: React.FC = () => {
 
       {viewMode === 'calendar' && (
         <>
-          {isLoading && !calendarLoaded ? (
-            <SkeletonRegion label="Cargando calendario…">
+          {!calendar.loaded && !calendar.error ? (
+            <SkeletonRegion label="Cargando la agenda…">
               <Skeleton height={44} radius={10} style={{ marginBottom: 12 }} />
               <Skeleton height={560} radius={14} />
             </SkeletonRegion>
           ) : (
             <Calendar
-              appointments={allAppointments}
-              currentDate={calendarDate}
-              onDateChange={handleCalendarDateChange}
-              onAppointmentClick={handleAppointmentClick}
-              onAppointmentUpdate={handleAppointmentUpdate}
-              onTimeSlotClick={handleTimeSlotClick}
-              showCancelled={showCancelled}
+              appointments={calendar.appointments}
+              date={calendarDate}
               view={calendarView}
+              onDateChange={setCalendarDate}
               onViewChange={setCalendarView}
+              filters={calendarFilters}
+              onFiltersChange={setCalendarFilters}
+              refreshing={calendar.loading}
+              role={role}
+              pendingChange={pendingChange}
+              onOpen={handleAppointmentClick}
+              onNew={handleCreateAppointment}
+              onCreate={handleCreateAt}
+              onChangeRequest={setPendingChange}
+              onReschedule={openCalendarAction('reschedule')}
+              onNoShow={openCalendarAction('no_show')}
+              onRefresh={reloadCalendar}
+              notice={
+                <>
+                  {calendar.truncated && (
+                    <p className="cal-notice cal-notice--warning" role="status">
+                      Hay más citas de las que la agenda puede mostrar en estas fechas. Usa la vista de semana o de día para verlas todas.
+                    </p>
+                  )}
+                  {lastChange && (
+                    <p className="cal-notice" role="status">
+                      <span>
+                        La cita de <strong>{lastChange.patientName}</strong> quedó para el{' '}
+                        {shortDate(new Date(lastChange.newDate))} a las {clock(new Date(lastChange.newDate))}
+                      </span>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={handleUndoChange} disabled={undoing}>
+                        {undoing ? 'Deshaciendo…' : 'Deshacer'}
+                      </button>
+                    </p>
+                  )}
+                </>
+              }
             />
           )}
         </>
@@ -566,6 +660,46 @@ export const AppointmentsPage: React.FC = () => {
           onAttended={handleKanbanAttended}
           showCancelled={showCancelled}
           isLoading={isLoading}
+        />
+      )}
+
+      {pendingChange && (
+        <CalendarMoveModal
+          change={pendingChange}
+          onClose={() => setPendingChange(null)}
+          onSaved={handleChangeSaved}
+          onStale={() => {
+            setPendingChange(null);
+            reloadCalendar();
+          }}
+        />
+      )}
+
+      {calendarAction?.kind === 'reschedule' && (
+        <AppointmentRescheduleModal
+          target={calendarAction.target}
+          onClose={() => closeCalendarAction(false)}
+          onRescheduled={(result) => {
+            toast.success(
+              result.created
+                ? `Se creó una cita nueva para el ${shortDate(new Date(result.appointment.scheduledDate))}`
+                : `La cita pasó al ${shortDate(new Date(result.appointment.scheduledDate))}, ${clock(new Date(result.appointment.scheduledDate))}`,
+            );
+            closeCalendarAction(true);
+          }}
+          onStale={() => closeCalendarAction(true)}
+        />
+      )}
+
+      {calendarAction?.kind === 'no_show' && (
+        <AppointmentNoShowModal
+          target={calendarAction.target}
+          onClose={() => closeCalendarAction(false)}
+          onMarked={() => {
+            toast.success(`Se registró que ${calendarAction.target.patientName} no asistió`);
+            closeCalendarAction(true);
+          }}
+          onStale={() => closeCalendarAction(true)}
         />
       )}
 

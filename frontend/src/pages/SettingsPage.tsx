@@ -6,6 +6,8 @@ import { useSystemSettings } from '../contexts/SystemSettingsContext';
 import { ShieldCheck, Save } from 'lucide-react';
 import { MailSettingsSection } from '../components/settings/MailSettingsSection';
 import { IntegrationsSection } from '../components/settings/IntegrationsSection';
+import { ProductCommissionSetting } from '../components/settings/ProductCommissionSetting';
+import { LeadTierSetting } from '../components/settings/LeadTierSetting';
 
 const SettingsPage: React.FC = () => {
   const { mode, resolvedTheme, setMode } = useTheme();
@@ -277,6 +279,9 @@ const SettingsPage: React.FC = () => {
                 <p style={{ fontSize: 12, color: 'var(--color-error)', marginTop: 4 }}>{timeoutError}</p>
               )}
             </div>
+
+            <ProductCommissionSetting />
+            <LeadTierSetting />
           </section>
         )}
 

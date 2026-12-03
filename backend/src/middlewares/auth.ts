@@ -10,7 +10,7 @@ import { ModuleAction, ModuleKey } from '../constants/modules';
 import { isTokenRevoked } from '../utils/sessionRevocation';
 
 /** Rutas de la API de los módulos manejados por privilegios. */
-const MODULE_BASE_URLS = ['/api/invoices', '/api/inventory'];
+const MODULE_BASE_URLS = ['/api/invoices', '/api/inventory', '/api/product-sales'];
 
 export const authenticate = async (
   req: Request,

@@ -90,6 +90,37 @@ export const MODULES = {
       ['inventory_movements', 'INSERT'],
     ],
   },
+  // Venta de productos: aparte de los servicios (no usa payments ni commissions).
+  // Por defecto vende el personal de cabina; anular es de administración.
+  productSales: {
+    view: [
+      ['product_sales', 'SELECT'],
+      ['product_sale_items', 'SELECT'],
+      ['product_sale_payments', 'SELECT'],
+      ['product_sale_commissions', 'SELECT'],
+    ],
+    // Vender: la venta, sus líneas, pagos y comisión; baja el stock
+    // (SELECT ... FOR UPDATE y UPDATE en products) y deja la salida «Venta».
+    sell: [
+      ['product_sales', 'INSERT'],
+      ['product_sale_items', 'INSERT'],
+      ['product_sale_payments', 'INSERT'],
+      ['product_sale_commissions', 'INSERT'],
+      ['products', 'SELECT'],
+      ['products', 'UPDATE'],
+      ['inventory_movements', 'SELECT'],
+      ['inventory_movements', 'INSERT'],
+    ],
+    // Anular: devuelve el stock y cancela la comisión pendiente.
+    void: [
+      ['product_sales', 'UPDATE'],
+      ['product_sale_commissions', 'UPDATE'],
+      ['products', 'SELECT'],
+      ['products', 'UPDATE'],
+      ['inventory_movements', 'SELECT'],
+      ['inventory_movements', 'INSERT'],
+    ],
+  },
 } as const satisfies Record<string, Record<string, readonly TablePrivilege[]>>;
 
 export type ModuleKey = keyof typeof MODULES;
