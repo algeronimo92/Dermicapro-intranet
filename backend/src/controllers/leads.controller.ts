@@ -125,6 +125,7 @@ async function exportContext(req: Request): Promise<{ leads: Lead[]; title: stri
     query.absence ? absenceText(query.absence) : '',
     query.recency ? LEAD_RECENCY_LABELS[query.recency].toLowerCase() : '',
     query.tier ? `categoría ${SPEND_TIER_LABELS[query.tier]}` : '',
+    query.debt ? (query.debt === 'with' ? 'con deuda pendiente' : 'sin deuda pendiente') : '',
   ].filter(Boolean);
   const totals = leadTotals(leads);
   const title = [
@@ -133,7 +134,8 @@ async function exportContext(req: Request): Promise<{ leads: Lead[]; title: stri
       `${plural(totals.requestedTreatments, 'tratamiento pedido', 'tratamientos pedidos')} · ` +
       `${plural(totals.completedTreatments, 'concluido', 'concluidos')} · ` +
       `${plural(totals.requestedTreatments - totals.completedTreatments, 'pendiente', 'pendientes')} · ` +
-      `gastado ${soles(totals.spent)}`,
+      `gastado ${soles(totals.spent)} · ` +
+      `${plural(totals.debtors, 'con deuda pendiente', 'con deuda pendiente')} (${soles(totals.debt)})`,
     filters.length > 0 ? `Filtros: ${filters.join(' · ')}` : 'Sin filtros: todos los pacientes registrados',
     `Orden: ${SORT_LABELS[query.sort]}`,
     `Categorías: ${tierRangesText(tiers)}`,
@@ -193,6 +195,7 @@ export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): Exc
     { header: 'Gastado en productos', width: 14, numFmt: MONEY },
     { header: 'Gastado últimos 12 meses', width: 14, numFmt: MONEY },
     { header: 'Ticket promedio por visita', width: 14, numFmt: MONEY },
+    { header: 'Deuda pendiente', width: 14, numFmt: MONEY },
     { header: 'Tratamientos realizados', width: 70 },
     { header: 'Comprados sin sesiones hechas', width: 40 },
   ], leads.map((l, i) => [
@@ -217,6 +220,7 @@ export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): Exc
     l.spent.products,
     l.spent.last12Months,
     l.averageTicket ?? '',
+    l.debt,
     doneTreatments(l).map(doneTreatmentText).join('\n'),
     notStartedTreatments(l).map(treatmentLabel).join('\n'),
   ]));

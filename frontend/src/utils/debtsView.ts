@@ -7,6 +7,7 @@ import type {
   PatientDebt,
 } from '../services/debts.service';
 import { pendingLines } from './debtTexts';
+import { hasAbsence, readAbsence, type AbsenceValue } from './leadTexts';
 
 /**
  * Lo que «Deudas» recuerda en la dirección de la página (búsqueda, aviso,
@@ -20,6 +21,8 @@ export interface DebtsView {
   attention: DebtAttention | '';
   situation: DebtSituation | '';
   age: DebtAgeBucket | '';
+  /** Clientes antiguos: por su última visita. */
+  absence: AbsenceValue;
   sort: DebtSort;
   page: number;
   limit: number;
@@ -65,6 +68,7 @@ export function readDebtsView(params: URLSearchParams): DebtsView {
     attention: oneOf(params.get('attention'), ATTENTIONS),
     situation: oneOf(params.get('situation'), SITUATIONS),
     age: oneOf(params.get('age'), AGES),
+    absence: readAbsence(params),
     sort: oneOf(params.get('sort'), SORTS) || 'debt',
     page: Number.isInteger(page) && page > 0 ? page : 1,
     limit: DEBT_PAGE_SIZES.includes(limit) ? limit : DEBT_DEFAULT_LIMIT,
@@ -81,6 +85,8 @@ export function writeDebtsView(view: DebtsView): URLSearchParams {
   if (view.attention) params.set('attention', view.attention);
   if (view.situation) params.set('situation', view.situation);
   if (view.age) params.set('age', view.age);
+  if (view.absence.months !== null) params.set('months', String(view.absence.months));
+  if (view.absence.from) { params.set('from', view.absence.from); params.set('to', view.absence.to); }
   if (view.sort !== 'debt') params.set('sort', view.sort);
   if (view.page > 1) params.set('page', String(view.page));
   if (view.limit !== DEBT_DEFAULT_LIMIT) params.set('limit', String(view.limit));
@@ -118,7 +124,13 @@ export function toggleRow(view: DebtsView, patientId: string): DebtsView {
 
 /** Lo que identifica la lista que se está viendo (sin las filas abiertas). */
 export const listScope = (view: DebtsView): string =>
-  JSON.stringify([view.search, view.situation, view.age, view.attention, view.sort, view.page, view.limit]);
+  JSON.stringify([view.search, view.situation, view.age, view.attention, view.absence, view.sort, view.page, view.limit]);
+
+/** Los filtros que deciden quién está en la lista (sin orden ni página): al cambiar, la selección se olvida. */
+export const filterScope = (view: DebtsView): string =>
+  JSON.stringify([view.search, view.situation, view.age, view.attention, view.absence]);
+
+export const viewHasAbsence = (view: DebtsView): boolean => hasAbsence(view.absence);
 
 /** Una cita que se acaba de resolver desde la lista. */
 export interface DoneAction {

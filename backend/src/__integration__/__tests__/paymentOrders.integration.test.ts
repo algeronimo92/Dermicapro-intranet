@@ -12,6 +12,8 @@ import {
 } from '../../services/payments.service';
 import { setNegotiatedPrice } from '../../services/serviceInstancePricing.service';
 import { paymentOrderService } from '../../services/paymentOrder.service';
+import { previewSettlement, settleDebts } from '../../services/debtSettlement.service';
+import { AppError } from '../../middlewares/errorHandler';
 
 /**
  * Órdenes de pago y pagos contra PostgreSQL real: el recálculo único, las
@@ -781,5 +783,71 @@ describe('generar la orden de pago con precios pactados', () => {
 
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(await db.paymentOrder.count({ where: { patientId } })).toBe(1);
+  });
+});
+
+describe('marcar como pagado desde Deudas', () => {
+  const settle = (db: PrismaClient, ids: string[], expectedTotal: number, note: string | null = null) =>
+    settleDebts(db, { patientIds: ids, paymentMethod: 'cash', note, expectedTotal: new Prisma.Decimal(expectedTotal) }, userId);
+  const failure = async (run: () => Promise<unknown>): Promise<{ status: number; message: string } | null> => {
+    try { await run(); return null; } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      return { status: error.statusCode, message: error.message };
+    }
+  };
+
+  dbIt('paga lo que falta de cada orden, crea la orden de lo que no tenía y deja a todos sin deuda', async (db) => {
+    const partial = await billed(db, [400]);
+    await pay(db, { patientId: partial.patientId, paymentOrderId: partial.orderId, amountPaid: 150 });
+    const twoOrders = await billed(db, [400]);
+    const second = await sell(db, twoOrders.patientId, 300);
+    const secondOrder = await paymentOrderService.createPaymentOrder({
+      serviceInstanceIds: [second.id], patientId: twoOrders.patientId, createdById: userId,
+    });
+    const unbilledPatient = await newPatient(db);
+    await sell(db, unbilledPatient, 250);
+    const ids = [partial.patientId, twoOrders.patientId, unbilledPatient];
+
+    const preview = await previewSettlement(db, ids);
+    expect(preview).toMatchObject({ total: 250 + 700 + 250, payments: 4, withoutDebt: 0 });
+    expect(preview.patients.find((p) => p.patient.id === unbilledPatient)).toMatchObject({ debt: 250, createsOrder: true });
+
+    const result = await settle(db, ids, preview.total, 'Limpieza de deudas antiguas');
+    expect(result).toEqual({ patients: 3, payments: 4, total: 1200, ordersCreated: 1 });
+
+    for (const id of [partial.orderId, twoOrders.orderId, secondOrder.id]) {
+      expect((await orderOf(db, id)).status).toBe('paid');
+    }
+    const created = await db.payment.findMany({ where: { patientId: { in: ids }, notes: { startsWith: 'Marcado como pagado' } } });
+    expect(created.map((p) => p.amountPaid.toNumber()).sort((a, b) => a - b)).toEqual([250, 250, 300, 400]);
+    expect(created.every((p) => p.paymentMethod === 'cash' && p.paymentType === 'payment_order_payment' && p.voidedAt === null)).toBe(true);
+    expect(created[0].notes).toBe('Marcado como pagado desde Deudas: Limpieza de deudas antiguas');
+    const newOrder = await db.paymentOrder.findFirstOrThrow({ where: { patientId: unbilledPatient } });
+    expect([newOrder.totalAmount.toNumber(), newOrder.status]).toEqual([250, 'paid']);
+    expect((await previewSettlement(db, ids)).patients).toEqual([]);
+  });
+
+  dbIt('si el total ya no es el confirmado no guarda nada; repetirlo tampoco cobra dos veces', async (db) => {
+    const { patientId, orderId } = await billed(db, [400]);
+    const stale = await failure(() => settle(db, [patientId], 350));
+    expect(stale).toMatchObject({ status: 409 });
+    expect(stale?.message).toContain('S/ 400.00');
+    expect(await db.payment.count({ where: { patientId } })).toBe(0);
+    expect((await orderOf(db, orderId)).status).toBe('pending');
+
+    await settle(db, [patientId], 400);
+    expect(await failure(() => settle(db, [patientId], 400))).toMatchObject({ status: 409 });
+    expect(await db.payment.count({ where: { patientId } })).toBe(1);
+  });
+
+  dbIt('una orden cancelada no se paga y un paciente sin deuda no recibe pagos', async (db) => {
+    const cancelled = await billed(db, [400]);
+    await db.paymentOrder.update({ where: { id: cancelled.orderId }, data: { status: 'cancelled' } });
+    const clean = await newPatient(db);
+    const owing = await billed(db, [120]);
+    const preview = await previewSettlement(db, [cancelled.patientId, clean, owing.patientId]);
+    expect(preview).toMatchObject({ total: 120, payments: 1, withoutDebt: 2 });
+    await settle(db, [cancelled.patientId, clean, owing.patientId], 120);
+    expect(await db.payment.count({ where: { patientId: { in: [cancelled.patientId, clean] } } })).toBe(0);
   });
 });

@@ -92,3 +92,19 @@ export function countByTier(spends: readonly number[], patients: number, tiers: 
   counts.none += Math.max(0, patients - spends.filter((v) => v > 0).length);
   return counts;
 }
+
+/** La antigüedad elegida: `months` (no viene hace N meses o más) o `from` + `to` (última visita entre fechas). */
+export interface AbsenceValue { months: number | null; from: string; to: string }
+
+export const NO_ABSENCE: AbsenceValue = { months: null, from: '', to: '' };
+
+export const hasAbsence = (value: AbsenceValue): boolean => value.months !== null || value.from !== '';
+
+/** Lee la antigüedad de la dirección de la página; lo que no se reconoce se ignora (la API lo rechazaría). */
+export function readAbsence(params: URLSearchParams): AbsenceValue {
+  const from = params.get('from') ?? '';
+  const to = params.get('to') ?? '';
+  if (isDateKey(from) && isDateKey(to) && from <= to) return { months: null, from, to };
+  const months = Number(params.get('months'));
+  return Number.isInteger(months) && months >= 1 && months <= ABSENCE_MONTHS_MAX ? { ...NO_ABSENCE, months } : NO_ABSENCE;
+}

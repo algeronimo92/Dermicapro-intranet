@@ -56,7 +56,11 @@ export interface Lead {
   /** Gastado entre citas atendidas; null si nunca vino. */
   averageTicket: number | null;
   tier: SpendTier;
+  /** Deuda pendiente hoy (la misma cuenta que «Deudas»); 0 si no debe. */
+  debt: number;
 }
+
+export type LeadDebtFilter = 'with' | 'without';
 
 /**
  * Antigüedad de la última visita (reactivación). `months`: no viene hace N meses o más (última visita
@@ -74,6 +78,8 @@ export interface LeadFilters {
   serviceId?: string;
   recency?: LeadRecency | '';
   tier?: SpendTier | '';
+  /** Con deuda pendiente o sin ella. */
+  debt?: LeadDebtFilter | '';
   sort?: LeadSort;
 }
 
@@ -82,7 +88,11 @@ export interface LeadListResponse {
   /** Pacientes que cumplen los filtros: los mismos que trae la descarga. */
   total: number;
   /** Totales de todo lo que cumple los filtros (no sólo de la página). */
-  filtered: { patients: number; requestedTreatments: number; completedTreatments: number; spent: number };
+  filtered: {
+    patients: number; requestedTreatments: number; completedTreatments: number; spent: number;
+    /** Cuántos deben y cuánto suman. */
+    debtors: number; debt: number;
+  };
   /** Pacientes registrados en toda la clínica, sin filtros. */
   allPatients: number;
   page: number;

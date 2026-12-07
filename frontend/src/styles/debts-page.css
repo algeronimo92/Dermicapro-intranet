@@ -791,3 +791,129 @@
   .debts-chip,
   .debts-table-wrap { transition: none; }
 }
+
+/* ── Marcar como pagado: casillas, barra de elegidos y ventana ── */
+.debts-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
+}
+
+.debts-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--color-primary); cursor: pointer; }
+.debts-check--all { margin-right: 2px; }
+.debts-row--selected > td { background: var(--color-primary-alpha-10); }
+
+.debts-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm) var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-lg);
+  background: var(--color-primary-alpha-10);
+  border-bottom: 1px solid var(--color-border-secondary);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.debts-selection__text strong { color: var(--color-text-primary); }
+.debts-selection__action { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.debts-selection__limit { flex: 1 1 100%; margin: 0; font-size: var(--font-size-xs); color: var(--color-error); }
+
+.debts-settle__note { margin: 0; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+
+.debts-settle__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--radius-md);
+}
+
+.debts-settle__list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--spacing-md);
+  padding: 8px var(--spacing-md);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+}
+
+.debts-settle__list li + li { border-top: 1px solid var(--color-border-secondary); }
+.debts-settle__who { display: flex; flex-direction: column; min-width: 0; }
+.debts-settle__dni { font-size: var(--font-size-xs); color: var(--color-text-secondary); }
+.debts-settle__amount { flex: none; font-variant-numeric: tabular-nums; font-weight: var(--font-weight-semibold); }
+
+.debts-settle__total {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding: 0 var(--spacing-md);
+  font-size: var(--font-size-base);
+  color: var(--color-text-primary);
+}
+
+.debts-settle__field { display: flex; flex-direction: column; }
+
+.debts-settle__textarea {
+  width: 100%;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  font-family: inherit;
+  resize: vertical;
+}
+
+.debts-settle__textarea:focus-visible { outline: none; border-color: var(--color-border-focus); }
+
+.debts-settle__warning {
+  display: flex;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-alpha-10);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-normal);
+}
+
+.debts-settle__warning svg { flex: none; margin-top: 2px; color: var(--color-warning); }
+.debts-settle__warning p { margin: 0; }
+
+.debts-settle__sure {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.debts-settle__sure input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--color-primary); }
+
+.debts-settle__error {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-error);
+}
+
+@media (max-width: 640px) {
+  .debts-check { width: 44px; height: 44px; }
+  .debts-selection__action { margin-left: 0; flex: 1 1 100%; justify-content: center; min-height: 44px; }
+}

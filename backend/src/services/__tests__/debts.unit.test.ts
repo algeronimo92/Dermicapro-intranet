@@ -14,6 +14,7 @@ import {
   type DebtSources,
   type PatientDebt,
 } from '../debts.service';
+import { parseSettleInput } from '../debtSettlement.service';
 
 /**
  * Deudas pendientes, sin base de datos: qué cuenta como deuda, cómo se agrupa
@@ -779,5 +780,37 @@ describe('vienen hoy o mañana y orden por próxima cita', () => {
     const same = list([['p1', next('n1', '2026-12-02T15:00:00Z')], ['p2', next('n2', '2026-12-02T15:00:00Z')]]);
     expect(names(sortDebtors(same, 'nextAppointment'))).toEqual(['Lucía', 'María', 'José']);
     expect(names(sortDebtors(list([]), 'nextAppointment'))).toEqual(['José', 'Lucía', 'María']);
+  });
+});
+
+describe('clientes antiguos y marcar como pagado', () => {
+  const NOW_DAY = new Date('2026-12-07T15:00:00Z');
+  const debtors = () => buildDebtors(sources({
+    orders: [order('o1', 'p1', 300, []), order('o2', 'p2', 500, []), order('o3', 'p3', 100, [])],
+    lastVisits: new Map([['p1', new Date('2026-11-20T15:00:00Z')], ['p2', new Date('2026-08-01T15:00:00Z')]]),
+  }), NOW_DAY);
+
+  it('cada deudor trae su última visita y se filtra por antigüedad, como en Leads', () => {
+    const list = debtors();
+    expect(list.find((d) => d.patient.id === 'p3')?.lastVisitAt).toBeNull();
+    const absence = parseDebtQuery({ months: '3' }, NOW_DAY).absence;
+    expect(absence).toEqual({ fromKey: null, toKey: '2026-09-07', months: 3 });
+    // Sólo quien no viene hace 3 meses o más; quien nunca vino no entra.
+    expect(filterDebtors(list, { absence }, NOW_DAY).map((d) => d.patient.id)).toEqual(['p2']);
+    expect(() => parseDebtQuery({ months: '3', from: '2026-01-01', to: '2026-02-01' }, NOW_DAY)).toThrow(AppError);
+  });
+
+  it('valida lo que se manda al marcar como pagado', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    expect(parseSettleInput({ patientIds: [id, id], paymentMethod: 'yape', note: '  ', expectedTotal: '120.50' }))
+      .toMatchObject({ patientIds: [id], paymentMethod: 'yape', note: null });
+    for (const body of [
+      { patientIds: [], paymentMethod: 'cash', expectedTotal: 10 },
+      { patientIds: ['x'], paymentMethod: 'cash', expectedTotal: 10 },
+      { patientIds: [id], paymentMethod: 'account_credit', expectedTotal: 10 }, // con saldo no: no es dinero que entra
+      { patientIds: [id], paymentMethod: 'cash' },
+      { patientIds: [id], paymentMethod: 'cash', expectedTotal: 0 },
+      { patientIds: [id], paymentMethod: 'cash', expectedTotal: 10, note: 'x'.repeat(501) },
+    ]) expect(() => parseSettleInput(body)).toThrow(AppError);
   });
 });
