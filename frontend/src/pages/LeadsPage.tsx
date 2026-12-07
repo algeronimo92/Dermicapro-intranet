@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Contact, FileDown, FileSpreadsheet, Search } from 'lucide-react';
+import { AlertTriangle, Contact, FileDown, FileSpreadsheet, History, Search } from 'lucide-react';
 import { leadsService, type LeadListResponse, type LeadRecency, type LeadSort, type SpendTier } from '../services/leads.service';
 import { Pagination } from '../components/Pagination';
 import { Select } from '../components/Select';
 import { TableSkeleton } from '../components/ui/Skeleton';
-import { formatDate } from '../utils/dateUtils';
+import { formatDate, getLocalDateString } from '../utils/dateUtils';
 import { plural } from '../utils/debtTexts';
 import { formatSoles } from '../utils/money';
 import {
-  agoPhrase, RECENCY_LABELS, RECENCY_ORDER, TIER_LABELS, TIER_ORDER, tierRangeText, timeAgoText, treatmentLabel,
+  ABSENCE_MONTH_PRESETS, ABSENCE_MONTHS_MAX, agoPhrase, dateKeyText, isDateKey, monthsAgoKey, monthsText,
+  RECENCY_LABELS, RECENCY_ORDER, TIER_LABELS, TIER_ORDER, tierRangeText, timeAgoText, treatmentLabel,
 } from '../utils/leadTexts';
 import '../styles/leads-page.css';
 
@@ -21,15 +22,16 @@ const SORT_OPTIONS = [
   { value: 'spent', label: 'Más gastado primero' },
 ];
 
-const RECENCY_OPTIONS = [
-  { value: '', label: 'Cualquier última visita' },
-  ...RECENCY_ORDER.map((value) => ({ value, label: RECENCY_LABELS[value] })),
-];
-
 const TIER_OPTIONS = [
   { value: '', label: 'Cualquier gasto' },
   ...TIER_ORDER.map((value) => ({ value, label: `Gasto: ${TIER_LABELS[value]}` })),
 ];
+
+const ABSENCE_ANY = '';
+const ABSENCE_CUSTOM = 'custom';
+/** Al pasar a «Personalizado» sin antigüedad previa: última visita hasta hace 3 meses, un año hacia atrás. */
+const CUSTOM_START_MONTHS = 3;
+const CUSTOM_SPAN_MONTHS = 12;
 
 const SORTS: LeadSort[] = ['recent', 'oldest', 'name', 'registered', 'spent'];
 const PAGE_SIZES = [25, 50, 100];
@@ -51,6 +53,18 @@ export function LeadsPage() {
   const recency: LeadRecency | '' = (RECENCY_ORDER as string[]).includes(recencyParam) ? (recencyParam as LeadRecency) : '';
   const tierParam = params.get('tier') ?? '';
   const tier: SpendTier | '' = (TIER_ORDER as string[]).includes(tierParam) ? (tierParam as SpendTier) : '';
+  // Antigüedad (reactivación): `months` (no viene hace N meses o más, se mueve con el calendario)
+  // o `from` + `to` (última visita entre fechas fijas).
+  const monthsParam = Number(params.get('months'));
+  const fromParam = params.get('from') ?? '';
+  const toParam = params.get('to') ?? '';
+  const customAbsence = isDateKey(fromParam) && isDateKey(toParam) && fromParam <= toParam;
+  const months = !customAbsence && Number.isInteger(monthsParam) && monthsParam >= 1 && monthsParam <= ABSENCE_MONTHS_MAX
+    ? monthsParam
+    : null;
+  const from = customAbsence ? fromParam : '';
+  const to = customAbsence ? toParam : '';
+  const hasAbsence = customAbsence || months !== null;
   const sortParam = params.get('sort') ?? '';
   const sort: LeadSort = (SORTS as string[]).includes(sortParam) ? (sortParam as LeadSort) : 'recent';
   const page = Math.max(1, Number(params.get('page')) || 1);
@@ -85,7 +99,10 @@ export function LeadsPage() {
     return () => clearTimeout(timer);
   }, [searchText, search, setView]);
 
-  const filters = useMemo(() => ({ search, serviceId, recency, tier, sort }), [search, serviceId, recency, tier, sort]);
+  const filters = useMemo(
+    () => ({ months: months ?? '' as const, from, to, search, serviceId, recency, tier, sort }),
+    [months, from, to, search, serviceId, recency, tier, sort],
+  );
 
   const requestKey = JSON.stringify({ filters, page, limit, reloadKey });
   useEffect(() => {
@@ -117,11 +134,46 @@ export function LeadsPage() {
     ...(result?.services ?? []).map((s) => ({ value: s.id, label: `Se hizo ${s.name}` })),
   ], [result?.services]);
 
-  const hasFilters = Boolean(search || serviceId || recency || tier);
+  const hasFilters = Boolean(hasAbsence || search || serviceId || recency || tier);
   const clearFilters = () => {
     setSearchText('');
-    setView({ search: '', serviceId: '', recency: '', tier: '' });
+    setView({ months: '', from: '', to: '', search: '', serviceId: '', recency: '', tier: '' });
   };
+
+  const today = getLocalDateString();
+  const absenceOptions = useMemo(() => {
+    const presets = months === null || (ABSENCE_MONTH_PRESETS as readonly number[]).includes(months)
+      ? [...ABSENCE_MONTH_PRESETS]
+      : [...ABSENCE_MONTH_PRESETS, months].sort((a, b) => a - b); // un enlace con otro número de meses
+    return [
+      { value: ABSENCE_ANY, label: 'Cualquier antigüedad' },
+      ...presets.map((m) => ({ value: String(m), label: `Hace ${monthsText(m)} o más` })),
+      { value: ABSENCE_CUSTOM, label: 'Personalizado…' },
+    ];
+  }, [months]);
+  const absenceValue = customAbsence ? ABSENCE_CUSTOM : months !== null ? String(months) : ABSENCE_ANY;
+  // La fecha límite que aplica el servidor (hora de la clínica); mientras llega la respuesta, la de este equipo.
+  const limitKey = months !== null ? (result?.absence?.months === months ? result.absence.toKey : monthsAgoKey(today, months)) : '';
+  // La antigüedad y los grupos de «Última visita» filtran lo mismo: al elegir uno se quita el otro.
+  const changeAbsence = (value: string) => {
+    if (value === ABSENCE_ANY) setView({ months: '', from: '', to: '' });
+    else if (value === ABSENCE_CUSTOM) {
+      // Parte de lo que ya se estaba viendo: nunca quedan fechas a medias.
+      const end = limitKey || monthsAgoKey(today, CUSTOM_START_MONTHS);
+      setView({ months: '', from: monthsAgoKey(end, CUSTOM_SPAN_MONTHS), to: end, recency: '' });
+    } else setView({ months: value, from: '', to: '', recency: '' });
+  };
+  // Una fecha borrada o al revés no se aplica: se queda la anterior.
+  const changeCustomDate = (key: 'from' | 'to', value: string) => {
+    if (!isDateKey(value)) return;
+    const next = { from, to, [key]: value };
+    if (next.from <= next.to) setView({ months: '', ...next, recency: '' });
+  };
+  const absenceHint = customAbsence
+    ? `Pacientes cuya última visita fue entre el ${dateKeyText(from)} y el ${dateKeyText(to)}.`
+    : months !== null
+      ? `Pacientes que no vienen desde el ${dateKeyText(limitKey)} o antes. Quien nunca asistió no entra: está en «Nunca asistió».`
+      : 'Para una campaña de reactivación: elige desde hace cuánto no vienen y descarga la lista.';
   const summary = result?.summary;
   const rows = result?.data ?? [];
   const nothingToDownload = !result || result.total === 0;
@@ -176,6 +228,46 @@ export function LeadsPage() {
         </div>
       </div>
 
+      <div className={`leads-absence${hasAbsence ? ' leads-absence--active' : ''}`}>
+        <div className="leads-absence__controls">
+          <Select
+            label="No vienen desde"
+            icon={<History size={16} strokeWidth={2} aria-hidden="true" />}
+            options={absenceOptions}
+            value={absenceValue}
+            onChange={(e) => changeAbsence(e.target.value)}
+          />
+          {customAbsence && (
+            <>
+              <label htmlFor="leads-from" className="leads-absence__date">
+                <span className="field-label">Última visita desde</span>
+                <input
+                  id="leads-from"
+                  type="date"
+                  className="leads-absence__input"
+                  value={from}
+                  max={to}
+                  onChange={(e) => changeCustomDate('from', e.target.value)}
+                />
+              </label>
+              <label htmlFor="leads-to" className="leads-absence__date">
+                <span className="field-label">Hasta</span>
+                <input
+                  id="leads-to"
+                  type="date"
+                  className="leads-absence__input"
+                  value={to}
+                  min={from}
+                  max={today}
+                  onChange={(e) => changeCustomDate('to', e.target.value)}
+                />
+              </label>
+            </>
+          )}
+        </div>
+        <p className="leads-absence__hint" aria-live="polite">{absenceHint}</p>
+      </div>
+
       <div className="leads-chips" role="group" aria-label="Última visita">
         {RECENCY_ORDER.map((value) => {
           const active = recency === value;
@@ -186,7 +278,7 @@ export function LeadsPage() {
               type="button"
               className={`leads-chip${active ? ' leads-chip--active' : ''}`}
               aria-pressed={active}
-              onClick={() => setView({ recency: active ? '' : value })}
+              onClick={() => setView(active ? { recency: '' } : { recency: value, months: '', from: '', to: '' })}
             >
               {RECENCY_LABELS[value]}
               <span className="leads-chip__count">{count ?? '—'}</span>
@@ -233,12 +325,6 @@ export function LeadsPage() {
           options={serviceOptions}
           value={serviceId}
           onChange={(e) => setView({ serviceId: e.target.value })}
-        />
-        <Select
-          aria-label="Última visita"
-          options={RECENCY_OPTIONS}
-          value={recency}
-          onChange={(e) => setView({ recency: e.target.value })}
         />
         <Select
           aria-label="Categoría por lo gastado"

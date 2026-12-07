@@ -6,6 +6,9 @@ import {
   filterLeads,
   leadTotals,
   parseLeadQuery,
+  monthsAgoKey,
+  matchesAbsence,
+  absenceText,
   recencyOf,
   serviceOptions,
   sortLeads,
@@ -270,5 +273,61 @@ describe('montos en texto', () => {
     expect(tierRangesText(DEFAULT_SPEND_TIERS)).toBe(
       'VIP desde S/ 3,000.00 · Alto desde S/ 1,000.00 · Medio desde S/ 300.00 · Bajo menos de S/ 300.00 · Sin compras: S/ 0',
     );
+  });
+});
+
+describe('antigüedad de la última visita (reactivación)', () => {
+  // Ana vino el 23/11/2026, Beto el 01/06/2025, Carla nunca. Hoy: 03/12/2026.
+  const leads = buildLeads(sources(), NOW);
+  const ids = (query: Parameters<typeof filterLeads>[1]) => filterLeads(leads, query).map((l) => l.patient.id);
+
+  it('«hace N meses o más» llega hasta hoy menos N meses de calendario', () => {
+    expect(parseLeadQuery({ months: '3' }, NOW).absence).toEqual({ fromKey: null, toKey: '2026-09-03', months: 3 });
+    expect(parseLeadQuery({ months: '4' }, NOW).absence).toMatchObject({ toKey: '2026-08-03', months: 4 });
+    expect(monthsAgoKey('2026-05-31', 3)).toBe('2026-02-28');
+    expect(monthsAgoKey('2026-01-15', 2)).toBe('2025-11-15');
+    expect(parseLeadQuery({}, NOW).absence).toBeUndefined();
+  });
+
+  it('acepta fechas a mano y rechaza lo inválido', () => {
+    expect(parseLeadQuery({ from: '2025-01-01', to: '2025-12-31' }, NOW).absence)
+      .toEqual({ fromKey: '2025-01-01', toKey: '2025-12-31', months: null });
+    for (const raw of [
+      { months: '0' }, { months: '61' }, { months: 'x' }, { months: '3', from: '2026-01-01', to: '2026-02-01' },
+      { from: '2026-01-01' }, { to: '2026-01-01' }, { from: '2026-02-31', to: '2026-03-01' },
+      { from: '2026-03-02', to: '2026-03-01' },
+    ]) expect(() => parseLeadQuery(raw, NOW)).toThrow(AppError);
+  });
+
+  it('trae a quien no viene hace N meses o más; quien nunca asistió no entra', () => {
+    expect(ids({ absence: parseLeadQuery({ months: '3' }, NOW).absence })).toEqual(['p2']);
+    expect(ids({ absence: parseLeadQuery({ months: '24' }, NOW).absence })).toEqual([]);
+    // El día límite cuenta: última visita justo hace N meses entra.
+    expect(matchesAbsence(new Date('2026-09-03T15:00:00Z'), { fromKey: null, toKey: '2026-09-03', months: 3 })).toBe(true);
+    expect(matchesAbsence(new Date('2026-09-04T15:00:00Z'), { fromKey: null, toKey: '2026-09-03', months: 3 })).toBe(false);
+    // Una visita de las 8 p. m. en la clínica (01:00 UTC del día siguiente) es de su día en la clínica.
+    expect(matchesAbsence(new Date('2026-09-04T01:00:00Z'), { fromKey: null, toKey: '2026-09-03', months: 3 })).toBe(true);
+    expect(matchesAbsence(null, { fromKey: null, toKey: '2026-09-03', months: 3 })).toBe(false);
+  });
+
+  it('con fechas a mano, la última visita debe caer entre las dos (incluidas)', () => {
+    expect(ids({ absence: { fromKey: '2025-06-01', toKey: '2025-06-01', months: null } })).toEqual(['p2']);
+    expect(ids({ absence: { fromKey: '2026-11-01', toKey: '2026-11-30', months: null } })).toEqual(['p1']);
+    expect(ids({ absence: { fromKey: '2026-01-01', toKey: '2026-06-30', months: null } })).toEqual([]);
+  });
+
+  it('los grupos de última visita no miran la antigüedad; los de categoría sí', () => {
+    const absence = parseLeadQuery({ months: '3' }, NOW).absence;
+    const summary = summarizeLeads(leads, { absence });
+    expect(summary.byRecency).toMatchObject({ '0-30': 1, '365+': 1, never: 1 });
+    expect(Object.values(summary.byTier).reduce((a, b) => a + b, 0)).toBe(1);
+  });
+
+  it('lo dice en palabras (va en el Excel y el PDF)', () => {
+    expect(absenceText({ fromKey: null, toKey: '2026-09-03', months: 3 }))
+      .toBe('no vienen hace 3 meses o más (última visita hasta el 03/09/2026)');
+    expect(absenceText({ fromKey: null, toKey: '2025-12-03', months: 12 })).toContain('hace 1 año o más');
+    expect(absenceText({ fromKey: '2025-01-01', toKey: '2025-12-31', months: null }))
+      .toBe('última visita del 01/01/2025 al 31/12/2025');
   });
 });
