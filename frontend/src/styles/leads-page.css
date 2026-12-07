@@ -35,8 +35,8 @@
 .leads-download__hint { margin: 0; font-size: var(--font-size-xs); color: var(--color-text-tertiary); }
 .leads-download__error { margin: 0; font-size: var(--font-size-xs); color: var(--leads-danger); }
 
-/* ── Período del reporte: acota toda la pantalla y las descargas ── */
-.leads-period {
+/* ── Antigüedad de la última visita: para campañas de reactivación ── */
+.leads-absence {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-sm);
@@ -46,13 +46,13 @@
   background: var(--color-bg-primary);
 }
 
-.leads-period--active { border-color: var(--color-primary); }
+.leads-absence--active { border-color: var(--color-primary); }
 
-.leads-period__controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--spacing-sm) var(--spacing-md); }
-.leads-period__controls > * { flex: 0 1 240px; min-width: 0; }
-.leads-period__controls > .leads-period__date { flex: 0 1 170px; display: flex; flex-direction: column; }
+.leads-absence__controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--spacing-sm) var(--spacing-md); }
+.leads-absence__controls > * { flex: 0 1 260px; min-width: 0; }
+.leads-absence__controls > .leads-absence__date { flex: 0 1 180px; display: flex; flex-direction: column; }
 
-.leads-period__input {
+.leads-absence__input {
   width: 100%;
   height: var(--control-height);
   padding: 0 var(--spacing-md);
@@ -64,26 +64,13 @@
   font-family: inherit;
 }
 
-.leads-period__input:focus-visible { outline: none; border-color: var(--color-border-focus); }
+.leads-absence__input:focus-visible { outline: none; border-color: var(--color-border-focus); }
 
-.leads-period__hint { margin: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
-
-.leads-new {
-  display: inline-block;
-  margin-top: 2px;
-  padding: 1px 8px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-secondary);
-  color: var(--color-text-primary);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-}
-
-.leads-sub--period { color: var(--color-text-primary); font-weight: var(--font-weight-medium); }
+.leads-absence__hint { margin: 0; font-size: var(--font-size-xs); color: var(--color-text-secondary); }
 
 @media (max-width: 640px) {
-  .leads-period__controls > *,
-  .leads-period__controls > .leads-period__date { flex: 1 1 100%; }
+  .leads-absence__controls > *,
+  .leads-absence__controls > .leads-absence__date { flex: 1 1 100%; }
 }
 
 /* ── Chips de última visita: cada uno filtra la lista ── */

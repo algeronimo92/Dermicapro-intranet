@@ -27,13 +27,13 @@ export const RECENCY_LABELS: Record<LeadRecency, string> = {
   never: 'Nunca asistió',
 };
 
-/** «Últimos N meses» que ofrece el desplegable de período (el servidor acepta de 1 a 24). */
-export const PERIOD_MONTH_PRESETS = [1, 3, 4, 6, 12] as const;
-export const PERIOD_MONTHS_MAX = 24;
+/** «No viene hace N meses o más» que ofrece el desplegable (el servidor acepta de 1 a 60). */
+export const ABSENCE_MONTH_PRESETS = [2, 3, 4, 6, 12] as const;
+export const ABSENCE_MONTHS_MAX = 60;
 
-/** «Último mes», «Últimos 3 meses», «Último año» (mismas palabras que el Excel y el PDF). */
-export const periodMonthsLabel = (months: number): string =>
-  (months === 1 ? 'Último mes' : months === 12 ? 'Último año' : `Últimos ${months} meses`);
+/** «3 meses», «1 año» (mismas palabras que el Excel y el PDF). */
+export const monthsText = (months: number): string =>
+  (months === 1 ? '1 mes' : months === 12 ? '1 año' : `${months} meses`);
 
 /** «07/09/2026» de una clave YYYY-MM-DD. */
 export const dateKeyText = (key: string): string => `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.slice(0, 4)}`;
