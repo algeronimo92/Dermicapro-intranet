@@ -114,6 +114,8 @@ export interface PatientDebt {
   attendedUnpaid: number;
   /** La cita más reciente (ya pasada) de alguno de los tratamientos que debe; nunca una cancelada. */
   lastAppointment: DebtAppointment | null;
+  /** Última vez que asistió a la clínica (a cualquier cita); null si nunca asistió. */
+  lastVisitAt: string | null;
   nextAppointment: { id: string; scheduledDate: string } | null;
   /** Informativo: el saldo a favor no reduce la deuda. */
   accountBalance: number;
@@ -141,6 +143,11 @@ export interface DebtFilters {
   situation?: DebtSituation | '';
   age?: DebtAgeBucket | '';
   attention?: DebtAttention | '';
+  /** Clientes antiguos: no viene hace N meses o más. No va junto con `from`/`to`. */
+  months?: number | '';
+  /** Última visita entre estas fechas, YYYY-MM-DD, las dos incluidas. */
+  from?: string;
+  to?: string;
   sort?: DebtSort;
 }
 
@@ -154,7 +161,32 @@ export interface DebtListResponse {
   summary: DebtSummary;
   /** De lo que cumple los filtros (todas las páginas). */
   filtered: { patients: number; debt: number };
+  /** Todos los que cumplen los filtros (no sólo la página), para seleccionarlos. */
+  filteredPatients: { id: string; debt: number }[];
+  /** La antigüedad aplicada, con sus fechas ya resueltas. */
+  absence: { fromKey: string | null; toKey: string; months: number | null } | null;
 }
+
+export type SettleMethod = 'cash' | 'card' | 'transfer' | 'yape' | 'plin';
+
+/** Lo que se registraría al marcar como pagados a los pacientes elegidos. */
+export interface SettlementPreview {
+  patients: {
+    patient: PatientDebt['patient'];
+    debt: number;
+    /** Pagos que se registrarán (uno por orden de pago con deuda). */
+    payments: number;
+    /** Tiene tratamientos sin orden de pago: se le crea una para poder registrar el pago. */
+    createsOrder: boolean;
+  }[];
+  total: number;
+  payments: number;
+  /** Elegidos que ya no deben nada. */
+  withoutDebt: number;
+}
+
+export interface SettlementResult { patients: number; payments: number; total: number; ordersCreated: number }
+
 
 /** Sin valores vacíos: la API rechaza un filtro que no reconoce. */
 function cleanParams(params: object): Record<string, unknown> {
@@ -164,6 +196,20 @@ function cleanParams(params: object): Record<string, unknown> {
 export const debtsService = {
   async list(filters: DebtFilters & { page?: number; limit?: number } = {}): Promise<DebtListResponse> {
     const response = await api.get<DebtListResponse>('/debts', { params: cleanParams(filters) });
+    return response.data;
+  },
+
+  /** Qué pagos se registrarían; no guarda nada. */
+  async previewSettle(patientIds: string[]): Promise<SettlementPreview> {
+    const response = await api.post<SettlementPreview>('/debts/settle/preview', { patientIds });
+    return response.data;
+  },
+
+  /** Registra el pago completo de lo que deben (todo o nada). `expectedTotal`: el total que se confirmó. */
+  async settle(input: {
+    patientIds: string[]; paymentMethod: SettleMethod; note: string; expectedTotal: number;
+  }): Promise<SettlementResult> {
+    const response = await api.post<SettlementResult>('/debts/settle', input);
     return response.data;
   },
 

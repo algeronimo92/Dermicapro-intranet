@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Download, HandCoins, Search } from 'lucide-react';
+import { AlertTriangle, CircleCheck, Download, HandCoins, Search } from 'lucide-react';
 import {
   debtsService,
   type DebtAgeBucket,
@@ -8,14 +8,18 @@ import {
   type DebtListResponse,
   type DebtSituation,
   type DebtSort,
+  type SettlementResult,
 } from '../services/debts.service';
 import type { RescheduleAppointmentResult } from '../services/appointments.service';
 import { AppointmentCancelModal } from '../components/AppointmentCancelModal';
 import { AppointmentNoShowModal } from '../components/AppointmentNoShowModal';
 import { AppointmentRescheduleModal } from '../components/AppointmentRescheduleModal';
+import { AbsenceFilter } from '../components/AbsenceFilter';
+import { NO_ABSENCE } from '../utils/leadTexts';
 import { DebtAttentionChips } from '../components/debts/DebtAttentionChips';
 import { DEBT_COLUMNS, DebtorRow } from '../components/debts/DebtorRow';
 import type { DebtActionRequest } from '../components/debts/DebtorDetail';
+import { SettleDebtsModal } from '../components/debts/SettleDebtsModal';
 import { Pagination } from '../components/Pagination';
 import { Select } from '../components/Select';
 import { TableSkeleton } from '../components/ui/Skeleton';
@@ -26,10 +30,12 @@ import {
   DEBT_PAGE_SIZES,
   displayRows,
   dropPendingAgain,
+  filterScope,
   isRowOpen,
   listScope,
   readDebtsView,
   toggleRow,
+  viewHasAbsence,
   withAttention,
   withNewList,
   writeDebtsView,
@@ -45,7 +51,7 @@ const SITUATION_OPTIONS = [
 ];
 
 const AGE_OPTIONS = [
-  { value: '', label: 'Cualquier antigüedad' },
+  { value: '', label: 'Deuda de cualquier antigüedad' },
   { value: '0-30', label: 'Hasta 30 días' },
   { value: '31-60', label: '31 a 60 días' },
   { value: '61-90', label: '61 a 90 días' },
@@ -61,6 +67,8 @@ const SORT_OPTIONS = [
 ];
 
 const SEARCH_DELAY_MS = 350;
+/** Cuántos pacientes se pueden marcar como pagados de una vez (lo mismo que acepta la API). */
+const SETTLE_MAX = 200;
 
 interface ListError { text: string; retryLabel: string }
 
@@ -85,7 +93,8 @@ export function DebtsPage() {
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const view = useMemo(() => readDebtsView(params), [params]);
-  const { search, attention, situation, age, sort, page, limit } = view;
+  const { search, attention, situation, age, absence, sort, page, limit } = view;
+  const { months, from, to } = absence;
 
   const update = useCallback((change: (current: DebtsView) => DebtsView) => {
     setParams((previous) => writeDebtsView(change(readDebtsView(previous))), { replace: true });
@@ -132,14 +141,14 @@ export function DebtsPage() {
   }, [searchText, search]);
 
   // Está cargando mientras lo último que llegó no sea lo que se pide ahora.
-  const queryKey = JSON.stringify([search, situation, age, attention, sort, page, limit, attempt]);
+  const queryKey = JSON.stringify([search, situation, age, attention, months, from, to, sort, page, limit, attempt]);
   const [settledKey, setSettledKey] = useState<string | null>(null);
   const loading = settledKey !== queryKey;
 
   useEffect(() => {
     // Sólo cuenta la respuesta de la última consulta: una lenta no pisa a una nueva.
     let cancelled = false;
-    debtsService.list({ search, situation, age, attention, sort, page, limit })
+    debtsService.list({ search, situation, age, attention, months: months ?? '', from, to, sort, page, limit })
       .then((response) => {
         if (cancelled) return;
         afterAction.current = false;
@@ -161,7 +170,7 @@ export function DebtsPage() {
         setSettledKey(queryKey);
       });
     return () => { cancelled = true; };
-  }, [search, situation, age, attention, sort, page, limit, queryKey]);
+  }, [search, situation, age, attention, months, from, to, sort, page, limit, queryKey]);
 
   const scope = listScope(view);
   // Los «Listo» son de la lista en la que se resolvieron: al cambiar de página, aviso,
@@ -197,11 +206,49 @@ export function DebtsPage() {
 
   const retry = () => setAttempt((n) => n + 1);
 
+  // ── Marcar como pagado: los pacientes elegidos con sus casillas ──
+  // La selección vale para los filtros con los que se hizo (aguanta cambiar de página o de orden).
+  const selectionScope = filterScope(view);
+  const [selection, setSelection] = useState<{ scope: string; ids: string[] }>({ scope: selectionScope, ids: [] });
+  const [settling, setSettling] = useState<string[] | null>(null);
+  const debtById = useMemo(
+    () => new Map((result?.filteredPatients ?? []).map((p) => [p.id, p.debt])),
+    [result],
+  );
+  // Sólo cuentan los que siguen debiendo con estos filtros.
+  const selectedIds = useMemo(
+    () => (selection.scope === selectionScope ? selection.ids.filter((id) => debtById.has(id)) : []),
+    [selection, selectionScope, debtById],
+  );
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedDebt = selectedIds.reduce((cents, id) => cents + Math.round((debtById.get(id) ?? 0) * 100), 0) / 100;
+  const setSelected = (ids: string[]) => setSelection({ scope: selectionScope, ids });
+  const pageIds = rows.filter((row) => !row.resolved).map((row) => row.debtor.patient.id);
+  const pageSelected = pageIds.length > 0 && pageIds.every((id) => selectedSet.has(id));
+  const allIds = result?.filteredPatients.map((p) => p.id) ?? [];
+  const togglePage = (checked: boolean) => setSelected(checked
+    ? [...new Set([...selectedIds, ...pageIds])]
+    : selectedIds.filter((id) => !pageIds.includes(id)));
+  const toggleOne = (patientId: string, checked: boolean) => setSelected(checked
+    ? [...selectedIds, patientId]
+    : selectedIds.filter((id) => id !== patientId));
+
+  const settled = (outcome: SettlementResult) => {
+    setSettling(null);
+    setSelected([]);
+    setDone([]);
+    toast.success(
+      `Listo: ${plural(outcome.patients, 'paciente marcado', 'pacientes marcados')} como pagado. `
+      + `Se ${outcome.payments === 1 ? 'registró' : 'registraron'} ${plural(outcome.payments, 'pago', 'pagos')} por ${money(outcome.total)}.`,
+    );
+    retry();
+  };
+
   const download = async () => {
     setDownloading(true);
     setDownloadFailed(false);
     try {
-      await debtsService.downloadExcel({ search, situation, age, attention, sort });
+      await debtsService.downloadExcel({ search, situation, age, attention, months: months ?? '', from, to, sort });
     } catch {
       setDownloadFailed(true);
     } finally {
@@ -216,7 +263,7 @@ export function DebtsPage() {
 
   const clearFilters = () => {
     setSearchText('');
-    update((current) => withAttention({ ...current, search: '', situation: '', age: '' }, ''));
+    update((current) => withAttention({ ...current, search: '', situation: '', age: '', absence: NO_ABSENCE }, ''));
   };
 
   // La fila en la que se está trabajando: a ella se vuelve al regresar a la lista.
@@ -271,9 +318,9 @@ export function DebtsPage() {
   };
 
   const summary = result?.summary;
-  const hasFilters = Boolean(search || situation || age || attention);
+  const hasFilters = Boolean(search || situation || age || attention || viewHasAbsence(view));
   const empty = result && rows.length === 0 && summary
-    ? emptyState({ search, attention, otherFilters: Boolean(situation || age) }, summary)
+    ? emptyState({ search, attention, otherFilters: Boolean(situation || age || viewHasAbsence(view)) }, summary)
     : null;
 
   const runEmptyAction = () => {
@@ -369,6 +416,15 @@ export function DebtsPage() {
         />
       </div>
 
+      <AbsenceFilter
+        idPrefix="debts"
+        value={absence}
+        onChange={(next) => update((current) => withNewList(current, { absence: next }))}
+        serverLimitKey={months !== null && result?.absence?.months === months ? result.absence.toKey : null}
+        idleHint="Para clientes antiguos: elige desde hace cuánto no vienen. Después puedes elegirlos con las casillas y marcarlos como pagados."
+        monthsNote="Quien nunca asistió no entra."
+      />
+
       {error && (
         <p className="debts-error" role="alert">
           <AlertTriangle size={16} strokeWidth={2} aria-hidden="true" />
@@ -379,6 +435,16 @@ export function DebtsPage() {
 
       <div className="debts-sheet">
         <div className="debts-sheet__header">
+          {rows.length > 0 && (
+            <label className="debts-check debts-check--all" title="Elegir a todos los de esta página">
+              <input
+                type="checkbox"
+                checked={pageSelected}
+                onChange={(event) => togglePage(event.target.checked)}
+                aria-label="Elegir a todos los pacientes de esta página"
+              />
+            </label>
+          )}
           <span aria-live="polite">
             {loading && !result ? 'Cargando…' : result && (
               <>
@@ -391,6 +457,35 @@ export function DebtsPage() {
             <button type="button" className="debts-sheet__clear" onClick={clearFilters}>Quitar filtros</button>
           )}
         </div>
+
+        {selectedIds.length > 0 && (
+          <div className="debts-selection" role="region" aria-label="Pacientes elegidos">
+            <span className="debts-selection__text" aria-live="polite">
+              <strong>{plural(selectedIds.length, 'paciente elegido', 'pacientes elegidos')}</strong>
+              {' · '}{selectedIds.length === 1 ? 'debe' : 'deben'} {money(selectedDebt)}
+            </span>
+            {selectedIds.length < allIds.length && (
+              <button type="button" className="debts-link" onClick={() => setSelected(allIds)}>
+                Elegir a los {allIds.length} que cumplen los filtros
+              </button>
+            )}
+            <button type="button" className="debts-link" onClick={() => setSelected([])}>Quitar selección</button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm debts-selection__action"
+              onClick={() => setSettling(selectedIds)}
+              disabled={selectedIds.length > SETTLE_MAX}
+            >
+              <CircleCheck size={16} strokeWidth={2} aria-hidden="true" />
+              Marcar como pagado
+            </button>
+            {selectedIds.length > SETTLE_MAX && (
+              <p className="debts-selection__limit" role="alert">
+                Se pueden marcar hasta {SETTLE_MAX} pacientes por vez. Quita algunos o usa un filtro.
+              </p>
+            )}
+          </div>
+        )}
 
         {loading && !result && <TableSkeleton rows={8} columns={DEBT_COLUMNS} />}
 
@@ -430,6 +525,8 @@ export function DebtsPage() {
                       onToggle={() => update((current) => toggleRow(current, patientId))}
                       onAction={(request) => { setAction(request); remember(patientId); }}
                       onLeave={() => remember(patientId)}
+                      selected={selectedSet.has(patientId)}
+                      onSelect={(checked) => toggleOne(patientId, checked)}
                     />
                   );
                 })}
@@ -452,6 +549,9 @@ export function DebtsPage() {
         />
       )}
 
+      {settling && (
+        <SettleDebtsModal patientIds={settling} onClose={() => setSettling(null)} onSettled={settled} />
+      )}
       {action?.kind === 'noShow' && (
         <AppointmentNoShowModal
           target={action.target}

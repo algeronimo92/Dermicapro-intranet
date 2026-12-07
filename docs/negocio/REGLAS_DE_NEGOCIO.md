@@ -2,7 +2,7 @@
 
 ## Documento de Reglas de Negocio Completas
 
-**Última actualización:** 2 de diciembre de 2026 (secciones 9, Inventario, Tratamientos y Deudas pendientes; el resto es de diciembre de 2025 y puede usar nombres antiguos)
+**Última actualización:** 7 de diciembre de 2026 (secciones 9, Inventario, Tratamientos y Deudas pendientes; el resto es de diciembre de 2025 y puede usar nombres antiguos)
 **Autor:** Análisis exhaustivo del código base
 **Fuentes:** Backend controllers, Schema Prisma, Rutas, Middleware
 
@@ -1995,6 +1995,28 @@ lo que permite contar «Cambios de fecha»; de los cambios anteriores no hay reg
   usa para contar «Cambios de fecha»).
 
 ---
+
+### Marcar como pagado (regla del dueño, 7 de diciembre de 2026)
+
+Sólo administración. En **Deudas** cada paciente tiene una casilla; con uno o
+varios elegidos aparece **Marcar como pagado**, que registra de una vez el pago
+completo de todo lo que deben.
+
+- Se confirma dos veces: primero se revisa a quiénes y cuánto (y se elige el
+  método: efectivo, tarjeta, transferencia, Yape o Plin), después hay que marcar
+  una casilla de «revisé la lista» antes de guardar.
+- Son **pagos normales** con fecha de hoy: entran en la caja del día, en Pagos y
+  en Analíticas, y liberan las comisiones como cualquier pago. Su nota empieza
+  con «Marcado como pagado desde Deudas».
+- Todo o nada: si mientras se confirmaba cambió lo que debían, no se guarda nada
+  y se vuelve a revisar. Máximo 200 pacientes por vez.
+- Un tratamiento sin orden de pago recibe una orden para poder registrar el pago.
+- Para corregir un error, cada pago se anula desde Pagos (uno por uno).
+- El filtro **No vienen desde** (hace 2, 3, 4, 6 meses, 1 año o un rango de
+  fechas de la última visita; el mismo de Leads) facilita elegir a los clientes
+  antiguos, pero no restringe: se puede marcar a cualquier paciente con deuda.
+- En **Leads** se puede filtrar «Con deuda pendiente» / «Sin deuda pendiente» y
+  cada paciente muestra cuánto debe.
 
 ## Venta de productos
 

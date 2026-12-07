@@ -37,7 +37,7 @@ const doneAction = (overrides: Partial<DoneAction> = {}): DoneAction => ({
 describe('la vista en la URL', () => {
   it('sin nada escrito, es la lista por defecto', () => {
     expect(read('')).toEqual({
-      search: '', attention: '', situation: '', age: '', sort: 'debt', page: 1, limit: 20, open: [], closed: [], focus: null,
+      search: '', attention: '', situation: '', age: '', absence: { months: null, from: '', to: '' }, sort: 'debt', page: 1, limit: 20, open: [], closed: [], focus: null,
     });
     expect(writeDebtsView(read('')).toString()).toBe('');
   });
@@ -49,6 +49,16 @@ describe('la vista en la URL', () => {
       closed: ['p1', 'p2'], focus: 'p2',
     });
     expect(readDebtsView(writeDebtsView(view))).toEqual(view);
+  });
+
+  it('clientes antiguos: meses o un rango de fechas, nunca los dos', () => {
+    expect(read('months=3').absence).toEqual({ months: 3, from: '', to: '' });
+    expect(read('months=3&from=2026-01-01&to=2026-03-31').absence).toEqual({ months: null, from: '2026-01-01', to: '2026-03-31' });
+    expect(read('months=0').absence.months).toBeNull();
+    expect(read('from=2026-05-01&to=2026-01-01').absence.from).toBe('');
+    const view = read('from=2026-01-01&to=2026-03-31');
+    expect(readDebtsView(writeDebtsView(view))).toEqual(view);
+    expect(writeDebtsView(read('months=6')).toString()).toBe('months=6');
   });
 
   it('ignora lo que la API rechazaría', () => {

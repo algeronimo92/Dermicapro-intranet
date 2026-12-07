@@ -1,8 +1,13 @@
 import type { PrismaClient } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
-import { clinicDaysBetween } from './debts.service';
+import { clinicDaysBetween, getDebtors } from './debts.service';
 import { ORDER_PAYMENTS } from './paymentOrderBalance.service';
-import { clinicDateKey, clinicTodayKey, isValidDateString } from '../utils/dateUtils';
+import { matchesAbsence, parseLeadAbsence, type LeadAbsence } from './lastVisitAbsence';
+
+export {
+  LEAD_ABSENCE_MONTHS_MAX, absenceText, dateKeyText, matchesAbsence, monthsAgoKey, monthsText, parseLeadAbsence,
+  type LeadAbsence,
+} from './lastVisitAbsence';
 
 /**
  * Leads: todas las personas registradas como pacientes, qué tratamientos se
@@ -99,19 +104,13 @@ export interface Lead {
   /** Total gastado entre citas atendidas; null si nunca vino. */
   averageTicket: number | null;
   tier: SpendTier;
+  /** Deuda pendiente hoy: la misma cuenta que Deudas (`getDebtors`). 0 si no debe. */
+  debt: number;
 }
 
-/**
- * Antigüedad de la última visita, para campañas de reactivación (días de la clínica, incluidos).
- * - `months`: «no viene hace N meses o más» = última visita hasta `toKey` (hoy menos N meses), sin `fromKey`;
- *   se recalcula cada día.
- * - a mano: última visita entre `fromKey` y `toKey` (`months` null).
- * Quien nunca asistió no tiene última visita y no entra.
- */
-export interface LeadAbsence { fromKey: string | null; toKey: string; months: number | null }
-
-/** «Hace N meses o más»: de 1 a 60. */
-export const LEAD_ABSENCE_MONTHS_MAX = 60;
+/** Filtro por deuda pendiente: `with` debe algo, `without` no debe nada. */
+export const LEAD_DEBT_FILTERS = ['with', 'without'] as const;
+export type LeadDebtFilter = (typeof LEAD_DEBT_FILTERS)[number];
 
 export interface LeadQuery {
   /** Sólo quienes vinieron por última vez en estas fechas. */
@@ -120,12 +119,17 @@ export interface LeadQuery {
   serviceId?: string;
   recency?: LeadRecency;
   tier?: SpendTier;
+  debt?: LeadDebtFilter;
   sort: LeadSort;
   page: number;
   limit: number;
 }
 
-export interface LeadTotals { patients: number; requestedTreatments: number; completedTreatments: number; spent: number }
+export interface LeadTotals {
+  patients: number; requestedTreatments: number; completedTreatments: number; spent: number;
+  /** Cuántos deben algo y cuánto suman. */
+  debtors: number; debt: number;
+}
 
 export interface LeadServiceOption { id: string; name: string }
 
@@ -171,6 +175,8 @@ export interface LeadSources {
   /** Ventas de productos no anuladas, a nombre del paciente. */
   productSales: MoneyMovement[];
   tiers: SpendTierThresholds;
+  /** Deuda pendiente por paciente (sólo quienes deben), de `getDebtors`. */
+  debtByPatient?: ReadonlyMap<string, number>;
 }
 
 export interface MoneyMovement { patientId: string; amount: number | string | { toString(): string }; date: Date }
@@ -204,21 +210,6 @@ export function recencyOf(days: number | null): LeadRecency {
   if (days <= 180) return '91-180';
   if (days <= 365) return '181-365';
   return '365+';
-}
-
-/** Clave YYYY-MM-DD de hace `months` meses de calendario (el 31 de un mes corto queda en su último día). */
-export function monthsAgoKey(dateKey: string, months: number): string {
-  const [year, month, day] = dateKey.split('-').map(Number);
-  const first = new Date(Date.UTC(year, month - 1 - months, 1));
-  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(day, lastDay))).toISOString().slice(0, 10);
-}
-
-/** ¿Su última visita cae en la antigüedad pedida? Quien nunca asistió, no. */
-export function matchesAbsence(lastVisitAt: Date | null, absence: LeadAbsence): boolean {
-  if (!lastVisitAt) return false;
-  const key = clinicDateKey(lastVisitAt);
-  return key <= absence.toKey && (absence.fromKey === null || key >= absence.fromKey);
 }
 
 const maxDate = (a: Date | null, b: Date): Date => (a && a.getTime() >= b.getTime() ? a : b);
@@ -321,6 +312,7 @@ export function buildLeads(sources: LeadSources, now: Date): Lead[] {
       spent,
       averageTicket: visitCount > 0 ? Math.round((spent.total / visitCount) * 100) / 100 : null,
       tier: tierOf(spent.total, sources.tiers),
+      debt: sources.debtByPatient?.get(p.id) ?? 0,
     };
   });
 }
@@ -332,7 +324,7 @@ const searchKey = (text: string): string =>
 
 export const leadName = (l: Lead): string => `${l.patient.firstName} ${l.patient.lastName}`.trim();
 
-type LeadFilterQuery = Pick<LeadQuery, 'absence' | 'search' | 'serviceId' | 'recency' | 'tier'>;
+type LeadFilterQuery = Pick<LeadQuery, 'absence' | 'search' | 'serviceId' | 'recency' | 'tier' | 'debt'>;
 
 export function filterLeads(leads: readonly Lead[], query: LeadFilterQuery): Lead[] {
   const words = query.search ? searchKey(query.search).split(' ').filter(Boolean) : [];
@@ -340,6 +332,7 @@ export function filterLeads(leads: readonly Lead[], query: LeadFilterQuery): Lea
     if (query.absence && !matchesAbsence(l.lastVisitAt, query.absence)) return false;
     if (query.recency && l.recency !== query.recency) return false;
     if (query.tier && l.tier !== query.tier) return false;
+    if (query.debt && (l.debt > 0) !== (query.debt === 'with')) return false;
     // Por servicio: quien tiene al menos una sesión hecha de ese servicio.
     if (query.serviceId && !l.treatments.some((t) => t.serviceId === query.serviceId && t.attendedSessions > 0)) {
       return false;
@@ -388,7 +381,7 @@ export function summarizeLeads(
 ): LeadListResponse['summary'] {
   const byRecency = Object.fromEntries(LEAD_RECENCY.map((r) => [r, 0])) as Record<LeadRecency, number>;
   const byTier = Object.fromEntries(SPEND_TIERS.map((t) => [t, 0])) as Record<SpendTier, number>;
-  const base = { search: query.search, serviceId: query.serviceId };
+  const base = { search: query.search, serviceId: query.serviceId, debt: query.debt };
   for (const l of filterLeads(leads, { ...base, tier: query.tier })) byRecency[l.recency] += 1;
   for (const l of filterLeads(leads, { ...base, recency: query.recency, absence: query.absence })) byTier[l.tier] += 1;
   return { patients: filterLeads(leads, base).length, byRecency, byTier };
@@ -399,12 +392,18 @@ export function leadTotals(leads: readonly Lead[]): LeadTotals {
   let requestedTreatments = 0;
   let completedTreatments = 0;
   let spentCents = 0;
+  let debtors = 0;
+  let debtCents = 0;
   for (const l of leads) {
     requestedTreatments += l.requestedTreatments;
     completedTreatments += l.completedTreatments;
     spentCents += Math.round(l.spent.total * 100);
+    if (l.debt > 0) { debtors += 1; debtCents += Math.round(l.debt * 100); }
   }
-  return { patients: leads.length, requestedTreatments, completedTreatments, spent: spentCents / 100 };
+  return {
+    patients: leads.length, requestedTreatments, completedTreatments, spent: spentCents / 100,
+    debtors, debt: debtCents / 100,
+  };
 }
 
 export function serviceOptions(leads: readonly Lead[]): LeadServiceOption[] {
@@ -432,33 +431,6 @@ function positiveInt(value: unknown, fallback: number, label: string): number {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const isDateKey = (value: unknown): value is string =>
-  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && isValidDateString(value) && monthsAgoKey(value, 0) === value;
-
-/**
- * Antigüedad del query string: `months` (no viene hace N meses o más) o `from` y `to`
- * (última visita entre esas fechas, YYYY-MM-DD, las dos incluidas). Ninguno: sin filtro.
- */
-export function parseLeadAbsence(raw: Record<string, unknown>, now: Date = new Date()): LeadAbsence | undefined {
-  const given = (v: unknown) => v !== undefined && v !== null && v !== '';
-  const hasMonths = given(raw.months);
-  const hasDates = given(raw.from) || given(raw.to);
-  if (hasMonths && hasDates) throw new AppError('Elige «hace N meses o más» o fechas, no los dos', 400);
-  if (hasMonths) {
-    const months = typeof raw.months === 'string' && /^\d+$/.test(raw.months) ? Number(raw.months) : NaN;
-    if (!Number.isInteger(months) || months < 1 || months > LEAD_ABSENCE_MONTHS_MAX) {
-      throw new AppError(`Antigüedad no válida: de 1 a ${LEAD_ABSENCE_MONTHS_MAX} meses`, 400);
-    }
-    return { fromKey: null, toKey: monthsAgoKey(clinicTodayKey(now), months), months };
-  }
-  if (!hasDates) return undefined;
-  if (!given(raw.from) || !given(raw.to)) throw new AppError('Indica las dos fechas: desde y hasta', 400);
-  if (!isDateKey(raw.from)) throw new AppError('Fecha «desde» no válida', 400);
-  if (!isDateKey(raw.to)) throw new AppError('Fecha «hasta» no válida', 400);
-  if (raw.from > raw.to) throw new AppError('La fecha «desde» debe ser anterior o igual a «hasta»', 400);
-  return { fromKey: raw.from, toKey: raw.to, months: null };
-}
-
 export function parseLeadQuery(raw: Record<string, unknown>, now: Date = new Date()): LeadQuery {
   const search = typeof raw.search === 'string' ? raw.search.trim().slice(0, 100) : '';
   let serviceId: string | undefined;
@@ -472,6 +444,7 @@ export function parseLeadQuery(raw: Record<string, unknown>, now: Date = new Dat
     serviceId,
     recency: oneOf(raw.recency, LEAD_RECENCY, 'Última visita'),
     tier: oneOf(raw.tier, SPEND_TIERS, 'Categoría'),
+    debt: oneOf(raw.debt, LEAD_DEBT_FILTERS, 'Filtro de deuda'),
     sort: oneOf(raw.sort, LEAD_SORTS, 'Orden') ?? 'recent',
     page: positiveInt(raw.page, 1, 'Página'),
     limit: Math.min(positiveInt(raw.limit, LEAD_PAGE_DEFAULT, 'Límite'), LEAD_PAGE_MAX),
@@ -482,7 +455,8 @@ export function parseLeadQuery(raw: Record<string, unknown>, now: Date = new Dat
 
 type LeadDb = Pick<
   PrismaClient,
-  'patient' | 'serviceInstance' | 'session' | 'appointment' | 'payment' | 'serviceInstanceAdjustment' | 'productSale' | 'systemSetting'
+  | 'patient' | 'serviceInstance' | 'session' | 'appointment' | 'payment' | 'serviceInstanceAdjustment' | 'productSale'
+  | 'systemSetting' | 'paymentOrder' | 'appointmentChange'
 >;
 
 /** Un monto guardado en system_settings; si falta o no se lee, el de por defecto. */
@@ -545,8 +519,8 @@ export async function saveSpendTiers(
   return tiers;
 }
 
-export async function loadLeadSources(db: LeadDb): Promise<LeadSources> {
-  const [patients, packages, sessions, appointments, payments, adjustments, sales, tiers] = await Promise.all([
+export async function loadLeadSources(db: LeadDb, now: Date = new Date()): Promise<LeadSources> {
+  const [patients, packages, sessions, appointments, payments, adjustments, sales, tiers, debtors] = await Promise.all([
     db.patient.findMany({
       select: {
         id: true, firstName: true, lastName: true, dni: true, phone: true, email: true,
@@ -582,6 +556,8 @@ export async function loadLeadSources(db: LeadDb): Promise<LeadSources> {
       select: { patientId: true, total: true, createdAt: true },
     }),
     loadSpendTiers(db),
+    // La deuda de Leads es la de Deudas: una sola cuenta.
+    getDebtors(db, now),
   ]);
   return {
     patients,
@@ -592,12 +568,13 @@ export async function loadLeadSources(db: LeadDb): Promise<LeadSources> {
     refunds: adjustments.map((a) => ({ patientId: a.patientId, amount: a.balanceDelta, date: a.createdAt })),
     productSales: sales.map((s) => ({ patientId: s.patientId as string, amount: s.total, date: s.createdAt })),
     tiers,
+    debtByPatient: new Map(debtors.map((d) => [d.patient.id, d.debt])),
   };
 }
 
 /** Para la pantalla de Configuración: los montos y lo gastado por cada paciente (para ver cuántos caen en cada rango). */
 export async function spendTiersOverview(db: LeadDb, now: Date = new Date()) {
-  const sources = await loadLeadSources(db);
+  const sources = await loadLeadSources(db, now);
   const leads = buildLeads(sources, now);
   return {
     tiers: sources.tiers,
@@ -614,13 +591,13 @@ export async function listLeadsForExport(
   query: LeadQuery,
   now: Date = new Date(),
 ): Promise<{ leads: Lead[]; tiers: SpendTierThresholds }> {
-  const sources = await loadLeadSources(db);
+  const sources = await loadLeadSources(db, now);
   const leads = buildLeads(sources, now);
   return { leads: sortLeads(filterLeads(leads, query), query.sort), tiers: sources.tiers };
 }
 
 export async function listLeads(db: LeadDb, query: LeadQuery, now: Date = new Date()): Promise<LeadListResponse> {
-  const sources = await loadLeadSources(db);
+  const sources = await loadLeadSources(db, now);
   const leads = buildLeads(sources, now);
   const matching = sortLeads(filterLeads(leads, query), query.sort);
   const totalPages = Math.max(1, Math.ceil(matching.length / query.limit));
@@ -671,21 +648,6 @@ export const LEAD_RECENCY_LABELS: Record<LeadRecency, string> = {
   '365+': 'Hace más de 1 año',
   never: 'Nunca asistió',
 };
-
-/** «12/03/2026» de una clave YYYY-MM-DD. */
-export const dateKeyText = (key: string): string => `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.slice(0, 4)}`;
-
-/** «3 meses», «1 año», «18 meses». */
-export const monthsText = (months: number): string =>
-  (months === 1 ? '1 mes' : months === 12 ? '1 año' : `${months} meses`);
-
-/** «no vienen hace 3 meses o más (última visita hasta el 07/09/2026)» o «última visita del 01/01/2026 al 31/03/2026». */
-export function absenceText(absence: LeadAbsence): string {
-  if (absence.months !== null) {
-    return `no vienen hace ${monthsText(absence.months)} o más (última visita hasta el ${dateKeyText(absence.toKey)})`;
-  }
-  return `última visita del ${dateKeyText(absence.fromKey ?? absence.toKey)} al ${dateKeyText(absence.toKey)}`;
-}
 
 export const treatmentLabel = (t: Pick<LeadTreatment, 'serviceName' | 'packageLabel'>): string =>
   (t.packageLabel ? `${t.serviceName} ${t.packageLabel}` : t.serviceName);
