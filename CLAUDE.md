@@ -668,6 +668,16 @@ single instance, a consolidated order, creation from a list of
 - Filters `search` (name, DNI, phone, email), `serviceId` (patients with at least one session done of that service),
   `recency` (`0-30`, `31-90`, `91-180`, `181-365`, `365+`, `never`), `sort` (`recent`, `oldest`, `name`,
   `registered`), pagination in memory. `summary.byRecency` ignores the recency filter (the screen chips).
+- Reactivation filter (owner's request 2026-12-07: campaigns for old clients; `parseLeadAbsence`, `matchesAbsence`):
+  `months` (1–60, «no viene hace N meses o más» = clinic day of the last visit ≤ today minus N calendar months,
+  recalculated every day) **or** `from` + `to` (last visit between both days, YYYY-MM-DD, included); both kinds
+  together, one date alone or `from > to` are 400. Whoever never attended has no last visit and never matches (chip
+  «Nunca asistió»). It filters the same thing as `recency`, so the screen keeps only one of them (choosing one clears
+  the other) and `summary.byRecency` ignores both; `byTier` respects it. The response returns `absence` with the
+  resolved dates; Excel/PDF say it in the filters line (`absenceText`). Screen: «No vienen desde», a `Select`
+  (Cualquier antigüedad, Hace 2, 3, 4, 6 meses o más, Hace 1 año o más, Personalizado…; `ABSENCE_MONTH_PRESETS`) that
+  shows the two dates only for Personalizado, prefilled from what was being viewed; URL `months` or `from`/`to`. It
+  replaced the «Última visita» Select of the filters row (the chips already do that).
 - Each patient has `requestedTreatments` (packages sold) and `completedTreatments` (`completed`: every session done or
   concluded early); `leadTotals` sums them. `GET /leads` returns `total`/`filtered` (what matches the filters = exactly
   what the downloads bring) and `allPatients`; the screen shows on the buttons and under them how many will be

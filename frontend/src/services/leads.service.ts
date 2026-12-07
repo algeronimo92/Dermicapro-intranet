@@ -58,7 +58,18 @@ export interface Lead {
   tier: SpendTier;
 }
 
+/**
+ * Antigüedad de la última visita (reactivación). `months`: no viene hace N meses o más (última visita
+ * hasta `toKey`, sin `fromKey`); a mano: última visita entre `fromKey` y `toKey`. Nunca incluye a quien no asistió.
+ */
+export interface LeadAbsence { fromKey: string | null; toKey: string; months: number | null }
+
 export interface LeadFilters {
+  /** No viene hace N meses o más. No va junto con `from`/`to`. */
+  months?: number | '';
+  /** Última visita entre estas fechas, YYYY-MM-DD, las dos incluidas. */
+  from?: string;
+  to?: string;
   search?: string;
   serviceId?: string;
   recency?: LeadRecency | '';
@@ -80,6 +91,8 @@ export interface LeadListResponse {
   /** Cada grupo cuenta lo que cumple los demás filtros (los de última visita no miran ese filtro; los de categoría tampoco el suyo). */
   summary: { patients: number; byRecency: Record<LeadRecency, number>; byTier: Record<SpendTier, number> };
   tiers: SpendTierThresholds;
+  /** Antigüedad aplicada, con las fechas ya resueltas por el servidor (hora de la clínica). */
+  absence: LeadAbsence | null;
   services: { id: string; name: string }[];
 }
 

@@ -5,6 +5,7 @@ import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import {
   LEAD_RECENCY_LABELS,
+  absenceText,
   SPEND_TIER_LABELS,
   type SpendTierThresholds,
   doneTreatmentText,
@@ -121,6 +122,7 @@ async function exportContext(req: Request): Promise<{ leads: Lead[]; title: stri
   const filters = [
     query.search ? `búsqueda «${query.search}»` : '',
     serviceName ? `se hicieron ${serviceName}` : '',
+    query.absence ? absenceText(query.absence) : '',
     query.recency ? LEAD_RECENCY_LABELS[query.recency].toLowerCase() : '',
     query.tier ? `categoría ${SPEND_TIER_LABELS[query.tier]}` : '',
   ].filter(Boolean);
