@@ -131,11 +131,6 @@ const PackageHeader: React.FC<{
       setPriceError('Ingrese un precio de 0 o más');
       return;
     }
-    // El precio pactado es un descuento: nunca más que el de lista (el API lo rechaza).
-    if (basePrice !== undefined && val > basePrice) {
-      setPriceError(`No puede ser mayor que el de lista (S/. ${basePrice.toFixed(2)})`);
-      return;
-    }
     if (tempPackageId && onUpdatePrice) {
       onUpdatePrice(tempPackageId, val);
       setPriceError(null);
@@ -167,7 +162,6 @@ const PackageHeader: React.FC<{
               onChange={(e) => { setEditedPrice(e.target.value); setPriceError(null); }}
               step="0.01"
               min="0"
-              max={basePrice}
               aria-invalid={priceError ? true : undefined}
               title={priceError ?? undefined}
               autoFocus

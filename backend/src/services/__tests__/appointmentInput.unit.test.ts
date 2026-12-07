@@ -1,4 +1,3 @@
-import { Prisma } from '@prisma/client';
 import {
   parseAppointmentStatus,
   parseNegotiatedPrice,
@@ -44,15 +43,14 @@ describe('estado', () => {
 });
 
 describe('precio pactado', () => {
-  const list = new Prisma.Decimal(1200);
-
-  it('de 0 al precio de lista', () => {
-    expect(parseNegotiatedPrice(1000, list).toNumber()).toBe(1000);
-    expect(parseNegotiatedPrice('0', list).toNumber()).toBe(0);
-    expect(parseNegotiatedPrice(1200, list).toNumber()).toBe(1200);
+  it('de 0 en adelante, también por encima del de lista', () => {
+    expect(parseNegotiatedPrice(1000).toNumber()).toBe(1000);
+    expect(parseNegotiatedPrice('0').toNumber()).toBe(0);
+    expect(parseNegotiatedPrice(1200).toNumber()).toBe(1200);
+    expect(parseNegotiatedPrice(1700).toNumber()).toBe(1700);
   });
 
-  it.each([1700, -50, 'abc', 10.555])('rechaza %p', (price) => {
-    expect(status(() => parseNegotiatedPrice(price, list))).toBe(400);
+  it.each([100000, -50, 'abc', 10.555])('rechaza %p', (price) => {
+    expect(status(() => parseNegotiatedPrice(price))).toBe(400);
   });
 });
