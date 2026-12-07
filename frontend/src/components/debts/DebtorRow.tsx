@@ -35,7 +35,7 @@ const SIGNAL_HELP: Partial<Record<DebtSignalKind, string>> = {
 
 /** La fila no se abre ni se cierra si se estaba seleccionando texto o si el clic fue en un enlace o un botón. */
 function isPlainRowClick(event: MouseEvent<HTMLElement>): boolean {
-  if ((event.target as HTMLElement).closest('a, button')) return false;
+  if ((event.target as HTMLElement).closest('a, button, input, label')) return false;
   return !window.getSelection()?.toString();
 }
 
@@ -43,13 +43,16 @@ function isPlainRowClick(event: MouseEvent<HTMLElement>): boolean {
  * Un paciente que debe. Cerrada, la fila da una sola señal (la más urgente);
  * todo lo demás está en el detalle.
  */
-export function DebtorRow({ row, open, onToggle, onAction, onLeave }: {
+export function DebtorRow({ row, open, onToggle, onAction, onLeave, selected, onSelect }: {
   row: DebtDisplayRow;
   open: boolean;
   onToggle: () => void;
   onAction: (request: DebtActionRequest) => void;
   /** Se va a salir de la lista por un enlace de este paciente: recordar la fila para la vuelta. */
   onLeave: () => void;
+  /** Elegido para «Marcar como pagado». */
+  selected: boolean;
+  onSelect: (selected: boolean) => void;
 }) {
   const { debtor, resolved } = row;
   const { patient, counters } = debtor;
@@ -68,6 +71,7 @@ export function DebtorRow({ row, open, onToggle, onAction, onLeave }: {
   const classes = ['debts-row'];
   if (showDetail) classes.push('debts-row--open');
   if (resolved) classes.push('debts-row--resolved');
+  if (selected) classes.push('debts-row--selected');
 
   return (
     <Fragment>
@@ -79,6 +83,16 @@ export function DebtorRow({ row, open, onToggle, onAction, onLeave }: {
       >
         <td className="debts-cell debts-cell--patient">
           <div className="debts-row__patient">
+            {!resolved && (
+              <label className="debts-check">
+                <input
+                  type="checkbox"
+                  checked={selected}
+                  onChange={(event) => onSelect(event.target.checked)}
+                  aria-label={`Elegir a ${name} para marcar como pagado`}
+                />
+              </label>
+            )}
             {resolved ? (
               <span className="debts-row__toggle debts-row__toggle--done">
                 <CheckCircle2 size={16} strokeWidth={2} aria-hidden="true" />

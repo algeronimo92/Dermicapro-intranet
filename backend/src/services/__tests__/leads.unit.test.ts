@@ -95,7 +95,9 @@ describe('buildLeads', () => {
     const beto = built.find((l) => l.patient.id === 'p2')!;
     expect([ana.requestedTreatments, ana.completedTreatments]).toEqual([2, 0]); // 2 de 6 y 0 de 6
     expect([beto.requestedTreatments, beto.completedTreatments]).toEqual([2, 2]); // 1 de 1, y uno concluido antes
-    expect(leadTotals(built)).toEqual({ patients: 3, requestedTreatments: 4, completedTreatments: 2, spent: 0 });
+    expect(leadTotals(built)).toEqual({
+      patients: 3, requestedTreatments: 4, completedTreatments: 2, spent: 0, debtors: 0, debt: 0,
+    });
   });
 
   it('calcula la edad', () => {
@@ -329,5 +331,22 @@ describe('antigüedad de la última visita (reactivación)', () => {
     expect(absenceText({ fromKey: null, toKey: '2025-12-03', months: 12 })).toContain('hace 1 año o más');
     expect(absenceText({ fromKey: '2025-01-01', toKey: '2025-12-31', months: null }))
       .toBe('última visita del 01/01/2025 al 31/12/2025');
+  });
+});
+
+describe('deuda pendiente', () => {
+  const leads = buildLeads({ ...sources(), debtByPatient: new Map([['p1', 350.5]]) }, NOW);
+
+  it('cada paciente trae su deuda (0 si no debe) y los totales la suman', () => {
+    expect(leads.map((l) => [l.patient.id, l.debt])).toEqual([['p1', 350.5], ['p2', 0], ['p3', 0]]);
+    expect(leadTotals(leads)).toMatchObject({ debtors: 1, debt: 350.5 });
+  });
+
+  it('filtra con deuda y sin deuda; los grupos cuentan sobre ese filtro', () => {
+    expect(filterLeads(leads, { debt: 'with' }).map((l) => l.patient.id)).toEqual(['p1']);
+    expect(filterLeads(leads, { debt: 'without' }).map((l) => l.patient.id)).toEqual(['p2', 'p3']);
+    expect(summarizeLeads(leads, { debt: 'with' })).toMatchObject({ patients: 1, byRecency: { '0-30': 1, never: 0 } });
+    expect(parseLeadQuery({ debt: 'with' }, NOW).debt).toBe('with');
+    expect(() => parseLeadQuery({ debt: 'x' }, NOW)).toThrow(AppError);
   });
 });

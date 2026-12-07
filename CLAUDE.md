@@ -653,6 +653,21 @@ single instance, a consolidated order, creation from a list of
   (`AppointmentRescheduleModal`, disabled while `in_progress`) and «Cancelar cita» (`PUT { status: 'cancelled',
   changeReason }`, reason required by the modal, `AppointmentCancelModal`); on a `missed` one only «Reagendar».
   Attending is not offered here (it needs the appointment screen). Texts live in `frontend/src/utils/debtTexts.ts`.
+- Old clients (`months` or `from`+`to`, the same «No vienen desde» as Leads: `services/lastVisitAbsence.ts`
+  `parseLeadAbsence`/`matchesAbsence`, frontend `components/AbsenceFilter.tsx` shared by both screens): filters by
+  `lastVisitAt` (latest `attended` appointment of the patient, any treatment; never attended = never matches). `GET /debts`
+  also returns `filteredPatients` (`{ id, debt }` of everyone matching the filters, all pages: what the checkboxes can
+  select) and `absence`. The Excel says the filter in its filters line.
+- «Marcar como pagado» (owner's request 2026-12-07, admin only, `services/debtSettlement.service.ts`): checkboxes on the
+  rows (page checkbox in the sheet header, «Elegir a los N que cumplen los filtros»; the selection survives page and
+  sort changes and is dropped when a filter changes) → `SettleDebtsModal`, two steps: review (patients, total, method,
+  optional note) and re-confirmation (a checkbox must be ticked). `POST /debts/settle/preview` `{ patientIds }` saves
+  nothing; `POST /debts/settle` `{ patientIds (max 200), paymentMethod (cash/card/transfer/yape/plin), note?,
+  expectedTotal }` registers, in one transaction (all or nothing), a real `payment_order_payment` dated now for the
+  whole debt of every order of those patients (notes start with «Marcado como pagado desde Deudas»); unbilled packages
+  first get one payment order per patient. If the total no longer equals `expectedTotal` → 409 «Los montos cambiaron»
+  and nothing is saved. They are ordinary payments: today's cash box, Pagos, Analíticas, commission release; undone
+  one by one with «Anular pago». Any debtor can be selected: the antiquity filter only makes old clients easy to pick.
 - Cancelling an appointment never removes its debt from this list. `releaseOrphanedServiceInstanceDebt` unlinks the
   package from its order only when the package has no session left in any appointment, is not concluded, has no
   adjustment and the order has no payment row (voided ones count); the package then becomes a package without payment
@@ -691,6 +706,9 @@ single instance, a consolidated order, creation from a list of
   balance; a reverted conclusion adds back), `products` = non-voided product sales with that `patientId`, `total`, and
   `last12Months` (same, only movements of the last 365 days); none goes below 0. Reservations and top-ups count only
   when the balance pays an order. `averageTicket` = total / attended appointments (null without visits).
+- Pending debt: each lead carries `debt` (from `getDebtors`, the same figure as Deudas; 0 = owes nothing). Filter
+  `debt=with|without` (Select «Con o sin deuda»), `filtered.debtors`/`filtered.debt`, Excel column «Deuda pendiente»;
+  the row shows «Debe S/ X» linking to `/debts?q=<dni>`.
 - Tiers by fixed amounts (`tier`: `vip`, `high`, `medium`, `low` = spent something below medium, `none`), «from» amount
   included. Thresholds in `system_settings` `lead_tier_vip_min` / `lead_tier_high_min` / `lead_tier_medium_min`
   (defaults 3000 / 1000 / 300; unreadable or out of order → defaults, `loadSpendTiers`). `GET /leads/tiers` returns

@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
 import ExcelJS from 'exceljs';
 import prisma from '../config/database';
+import { absenceText } from '../services/lastVisitAbsence';
+import { parsePatientIds, parseSettleInput, previewSettlement, settleDebts } from '../services/debtSettlement.service';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import {
   listDebts,
@@ -274,6 +276,7 @@ export const exportDebts = async (req: Request, res: Response): Promise<void> =>
     const query = parseDebtQuery(req.query);
     const debtors = await listDebtsForExport(prisma, query);
     const filters = [
+      query.absence ? absenceText(query.absence) : '',
       query.search ? `búsqueda «${query.search}»` : '',
       query.situation ? SITUATION_LABELS[query.situation].toLowerCase() : '',
       query.age ? `antigüedad ${AGE_LABELS[query.age]}` : '',
@@ -288,5 +291,24 @@ export const exportDebts = async (req: Request, res: Response): Promise<void> =>
     res.send(Buffer.from(buffer as ArrayBuffer));
   } catch (error) {
     handleError(req, res, error, 'Error al descargar las deudas pendientes');
+  }
+};
+
+/** POST /debts/settle/preview — qué pagos se registrarían al marcar como pagados a estos pacientes. No guarda nada. */
+export const previewSettle = async (req: Request, res: Response): Promise<void> => {
+  try {
+    res.json(await previewSettlement(prisma, parsePatientIds(req.body?.patientIds)));
+  } catch (error) {
+    handleError(req, res, error, 'Error al calcular los pagos');
+  }
+};
+
+/** POST /debts/settle — registra los pagos (todo o nada). */
+export const settle = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const result = await settleDebts(prisma, parseSettleInput(req.body), req.user!.id);
+    res.status(201).json({ ...result, message: 'Deudas marcadas como pagadas' });
+  } catch (error) {
+    handleError(req, res, error, 'Error al marcar las deudas como pagadas');
   }
 };

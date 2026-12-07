@@ -9,6 +9,7 @@ import {
 } from './appointmentSessions.service';
 import { PENDING_BILLING } from './paymentOrder.service';
 import { orderBalance, type OrderPaymentLike } from './paymentOrderBalance.service';
+import { matchesAbsence, parseLeadAbsence, type LeadAbsence } from './lastVisitAbsence';
 
 /**
  * Deudas pendientes: quién debe, cuánto y de qué tratamiento.
@@ -211,6 +212,8 @@ export interface PatientDebt {
   /** La cita más reciente (ya pasada) de alguno de los tratamientos que debe; nunca una cancelada. */
   lastAppointment: DebtAppointment | null;
   nextAppointment: { id: string; scheduledDate: Date } | null;
+  /** Última cita atendida del paciente, de cualquier tratamiento (la misma «última visita» de Leads). */
+  lastVisitAt: Date | null;
   /** Saldo a favor: informativo, no reduce la deuda. */
   accountBalance: number;
   /** Quiénes vendieron los tratamientos que debe. */
@@ -286,6 +289,8 @@ export interface DebtSources {
   patients: readonly PatientRow[];
   /** Próxima cita vigente de cada paciente. */
   nextAppointments: ReadonlyMap<string, { id: string; scheduledDate: Date }>;
+  /** Última cita atendida de cada paciente (de cualquier tratamiento). */
+  lastVisits?: ReadonlyMap<string, Date>;
 }
 
 const money = (value: Decimal): number => value.toDecimalPlaces(2).toNumber();
@@ -558,6 +563,7 @@ export function buildDebtors(sources: DebtSources, now: Date = new Date()): Pati
         ? { id: past.appointmentId, scheduledDate: past.date, status: past.status }
         : null,
       nextAppointment: sources.nextAppointments.get(patientId) ?? null,
+      lastVisitAt: sources.lastVisits?.get(patientId) ?? null,
       accountBalance: money(new Prisma.Decimal(patient.accountBalance)),
       soldBy: [...new Set(treatments.map((t) => t.soldBy))].sort(),
       items,
@@ -629,6 +635,8 @@ export function summarizeDebtors(debtors: readonly PatientDebt[], now: Date = ne
 // ─── Filtros y orden ────────────────────────────────────────────────────────
 
 export interface DebtQuery {
+  /** Clientes antiguos: sólo quien vino por última vez en esas fechas (mismo filtro que Leads). */
+  absence?: LeadAbsence;
   search?: string;
   situation?: DebtSituation;
   age?: DebtAgeBucket;
@@ -651,11 +659,12 @@ export function ageBucketOf(daysOwing: number): DebtAgeBucket {
 
 export function filterDebtors(
   debtors: readonly PatientDebt[],
-  query: Pick<DebtQuery, 'search' | 'situation' | 'age' | 'attention'>,
+  query: Pick<DebtQuery, 'absence' | 'search' | 'situation' | 'age' | 'attention'>,
   now: Date = new Date(),
 ): PatientDebt[] {
   const words = query.search ? searchKey(query.search).split(' ').filter(Boolean) : [];
   return debtors.filter((d) => {
+    if (query.absence && !matchesAbsence(d.lastVisitAt, query.absence)) return false;
     if (query.situation && d.situation !== query.situation) return false;
     if (query.age && ageBucketOf(d.daysOwing) !== query.age) return false;
     if (query.attention && !needsAttention(d, query.attention, now)) return false;
@@ -697,9 +706,10 @@ function positiveInt(value: unknown, fallback: number, label: string): number {
   return parsed;
 }
 
-export function parseDebtQuery(raw: Record<string, unknown>): DebtQuery {
+export function parseDebtQuery(raw: Record<string, unknown>, now: Date = new Date()): DebtQuery {
   const search = typeof raw.search === 'string' ? raw.search.trim().slice(0, 100) : '';
   return {
+    absence: parseLeadAbsence(raw, now),
     search: search || undefined,
     situation: oneOf(raw.situation, DEBT_SITUATIONS, 'Situación'),
     age: oneOf(raw.age, DEBT_AGE_BUCKETS, 'Antigüedad'),
@@ -918,7 +928,17 @@ export async function loadDebtSources(db: Db, now: Date = new Date()): Promise<D
     }
   }
 
-  return { orders, refundedByOrder, packages, sessionsByPackage, dateChangesByAppointment, patients, nextAppointments };
+  const visits = patientIds.length === 0 ? [] : await db.appointment.groupBy({
+    by: ['patientId'],
+    where: { patientId: { in: patientIds }, status: 'attended' },
+    _max: { scheduledDate: true },
+  });
+  const lastVisits = new Map<string, Date>();
+  for (const row of visits) if (row._max.scheduledDate) lastVisits.set(row.patientId, row._max.scheduledDate);
+
+  return {
+    orders, refundedByOrder, packages, sessionsByPackage, dateChangesByAppointment, patients, nextAppointments, lastVisits,
+  };
 }
 
 /** Todos los pacientes que deben, sin filtrar ni ordenar. */
@@ -936,6 +956,10 @@ export interface DebtListResult {
   summary: DebtSummary;
   /** De lo que cumple los filtros (todas las páginas). */
   filtered: { patients: number; debt: number };
+  /** Todos los pacientes que cumplen los filtros, en orden (para «seleccionar todos» al marcar como pagado). */
+  filteredPatients: { id: string; debt: number }[];
+  /** Antigüedad aplicada, con las fechas ya resueltas, o null. */
+  absence: LeadAbsence | null;
 }
 
 export async function listDebts(db: Db, query: DebtQuery, now: Date = new Date()): Promise<DebtListResult> {
@@ -951,13 +975,15 @@ export async function listDebts(db: Db, query: DebtQuery, now: Date = new Date()
     limit: query.limit,
     summary: summarizeDebtors(all, now),
     filtered: { patients: matching.length, debt: summarizeDebtors(matching, now).totalDebt },
+    filteredPatients: matching.map((d) => ({ id: d.patient.id, debt: d.debt })),
+    absence: query.absence ?? null,
   };
 }
 
 /** La lista completa que cumple los filtros, para la descarga. */
 export async function listDebtsForExport(
   db: Db,
-  query: Pick<DebtQuery, 'search' | 'situation' | 'age' | 'attention' | 'sort'>,
+  query: Pick<DebtQuery, 'absence' | 'search' | 'situation' | 'age' | 'attention' | 'sort'>,
   now: Date = new Date(),
 ): Promise<PatientDebt[]> {
   return sortDebtors(filterDebtors(await getDebtors(db, now), query, now), query.sort);
