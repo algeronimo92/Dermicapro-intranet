@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Contact, FileDown, FileSpreadsheet, Search } from 'lucide-react';
+import { AlertTriangle, CalendarRange, Contact, FileDown, FileSpreadsheet, Search } from 'lucide-react';
 import { leadsService, type LeadListResponse, type LeadRecency, type LeadSort, type SpendTier } from '../services/leads.service';
 import { Pagination } from '../components/Pagination';
 import { Select } from '../components/Select';
 import { TableSkeleton } from '../components/ui/Skeleton';
-import { formatDate } from '../utils/dateUtils';
+import { formatDate, getLocalDateString } from '../utils/dateUtils';
 import { plural } from '../utils/debtTexts';
 import { formatSoles } from '../utils/money';
 import {
-  agoPhrase, RECENCY_LABELS, RECENCY_ORDER, TIER_LABELS, TIER_ORDER, tierRangeText, timeAgoText, treatmentLabel,
+  agoPhrase, dateKeyText, isDateKey, monthsAgoKey, PERIOD_MONTH_PRESETS, PERIOD_MONTHS_MAX, periodMonthsLabel,
+  RECENCY_LABELS, RECENCY_ORDER, TIER_LABELS, TIER_ORDER, tierRangeText, timeAgoText, treatmentLabel,
 } from '../utils/leadTexts';
 import '../styles/leads-page.css';
 
@@ -31,6 +32,11 @@ const TIER_OPTIONS = [
   ...TIER_ORDER.map((value) => ({ value, label: `Gasto: ${TIER_LABELS[value]}` })),
 ];
 
+const PERIOD_ALL = '';
+const PERIOD_CUSTOM = 'custom';
+/** Al pasar a «Personalizado» sin período previo se parte de los últimos 3 meses. */
+const CUSTOM_START_MONTHS = 3;
+
 const SORTS: LeadSort[] = ['recent', 'oldest', 'name', 'registered', 'spent'];
 const PAGE_SIZES = [25, 50, 100];
 const SEARCH_DELAY_MS = 350;
@@ -51,6 +57,17 @@ export function LeadsPage() {
   const recency: LeadRecency | '' = (RECENCY_ORDER as string[]).includes(recencyParam) ? (recencyParam as LeadRecency) : '';
   const tierParam = params.get('tier') ?? '';
   const tier: SpendTier | '' = (TIER_ORDER as string[]).includes(tierParam) ? (tierParam as SpendTier) : '';
+  // Período: `months` (últimos N meses, se mueve con el calendario) o `from` + `to` (fechas fijas).
+  const monthsParam = Number(params.get('months'));
+  const fromParam = params.get('from') ?? '';
+  const toParam = params.get('to') ?? '';
+  const customPeriod = isDateKey(fromParam) && isDateKey(toParam) && fromParam <= toParam;
+  const months = !customPeriod && Number.isInteger(monthsParam) && monthsParam >= 1 && monthsParam <= PERIOD_MONTHS_MAX
+    ? monthsParam
+    : null;
+  const from = customPeriod ? fromParam : '';
+  const to = customPeriod ? toParam : '';
+  const hasPeriod = customPeriod || months !== null;
   const sortParam = params.get('sort') ?? '';
   const sort: LeadSort = (SORTS as string[]).includes(sortParam) ? (sortParam as LeadSort) : 'recent';
   const page = Math.max(1, Number(params.get('page')) || 1);
@@ -85,7 +102,10 @@ export function LeadsPage() {
     return () => clearTimeout(timer);
   }, [searchText, search, setView]);
 
-  const filters = useMemo(() => ({ search, serviceId, recency, tier, sort }), [search, serviceId, recency, tier, sort]);
+  const filters = useMemo(
+    () => ({ months: months ?? '' as const, from, to, search, serviceId, recency, tier, sort }),
+    [months, from, to, search, serviceId, recency, tier, sort],
+  );
 
   const requestKey = JSON.stringify({ filters, page, limit, reloadKey });
   useEffect(() => {
@@ -117,10 +137,40 @@ export function LeadsPage() {
     ...(result?.services ?? []).map((s) => ({ value: s.id, label: `Se hizo ${s.name}` })),
   ], [result?.services]);
 
-  const hasFilters = Boolean(search || serviceId || recency || tier);
+  const hasFilters = Boolean(hasPeriod || search || serviceId || recency || tier);
   const clearFilters = () => {
     setSearchText('');
-    setView({ search: '', serviceId: '', recency: '', tier: '' });
+    setView({ months: '', from: '', to: '', search: '', serviceId: '', recency: '', tier: '' });
+  };
+
+  const today = getLocalDateString();
+  const periodOptions = useMemo(() => {
+    const presets = (PERIOD_MONTH_PRESETS as readonly number[]).includes(months ?? 1)
+      ? [...PERIOD_MONTH_PRESETS]
+      : [...PERIOD_MONTH_PRESETS, months as number].sort((a, b) => a - b); // un enlace con otro número de meses
+    return [
+      { value: PERIOD_ALL, label: 'Toda la historia' },
+      ...presets.map((m) => ({ value: String(m), label: periodMonthsLabel(m) })),
+      { value: PERIOD_CUSTOM, label: 'Personalizado…' },
+    ];
+  }, [months]);
+  const periodValue = customPeriod ? PERIOD_CUSTOM : months !== null ? String(months) : PERIOD_ALL;
+  // Las fechas que aplica el servidor (hora de la clínica); mientras llega la respuesta, las de este equipo.
+  const appliedPeriod = result?.period ?? null;
+  const periodFrom = customPeriod ? from : months !== null ? (appliedPeriod?.fromKey ?? monthsAgoKey(today, months)) : '';
+  const periodTo = customPeriod ? to : months !== null ? (appliedPeriod?.toKey ?? today) : '';
+  const changePeriod = (value: string) => {
+    if (value === PERIOD_ALL) setView({ months: '', from: '', to: '' });
+    else if (value === PERIOD_CUSTOM) {
+      // Parte de las fechas que ya se estaban viendo: nunca queda un período a medias.
+      setView({ months: '', from: periodFrom || monthsAgoKey(today, CUSTOM_START_MONTHS), to: periodTo || today });
+    } else setView({ months: value, from: '', to: '' });
+  };
+  // Una fecha borrada o al revés no se aplica: se queda la anterior.
+  const changeCustomDate = (key: 'from' | 'to', value: string) => {
+    if (!isDateKey(value)) return;
+    const next = { from, to, [key]: value };
+    if (next.from <= next.to) setView({ months: '', ...next });
   };
   const summary = result?.summary;
   const rows = result?.data ?? [];
@@ -132,6 +182,10 @@ export function LeadsPage() {
     : hasFilters
       ? `Se descargarán ${result.total} de ${result.allPatients} pacientes: sólo los que cumplen los filtros.`
       : `Se descargarán los ${plural(result.allPatients, 'paciente registrado', 'pacientes registrados')} (sin filtros).`;
+  const periodHint = hasPeriod
+    ? `Del ${dateKeyText(periodFrom)} al ${dateKeyText(periodTo)}: pacientes que en esas fechas se registraron, `
+      + 'tuvieron una cita, compraron un tratamiento o pagaron algo.'
+    : 'Todos los pacientes registrados, sin importar la fecha.';
   const firstIndex = result ? (result.page - 1) * result.limit : 0;
 
   return (
@@ -174,6 +228,45 @@ export function LeadsPage() {
             {exportHint}
           </p>
         </div>
+      </div>
+
+      <div className={`leads-period${hasPeriod ? ' leads-period--active' : ''}`}>
+        <div className="leads-period__controls">
+          <Select
+            label="Período del reporte"
+            icon={<CalendarRange size={16} strokeWidth={2} aria-hidden="true" />}
+            options={periodOptions}
+            value={periodValue}
+            onChange={(e) => changePeriod(e.target.value)}
+          />
+          {customPeriod && (
+            <>
+              <label htmlFor="leads-from" className="leads-period__date">
+                <span className="field-label">Desde</span>
+                <input
+                  id="leads-from"
+                  type="date"
+                  className="leads-period__input"
+                  value={from}
+                  max={to}
+                  onChange={(e) => changeCustomDate('from', e.target.value)}
+                />
+              </label>
+              <label htmlFor="leads-to" className="leads-period__date">
+                <span className="field-label">Hasta</span>
+                <input
+                  id="leads-to"
+                  type="date"
+                  className="leads-period__input"
+                  value={to}
+                  min={from}
+                  onChange={(e) => changeCustomDate('to', e.target.value)}
+                />
+              </label>
+            </>
+          )}
+        </div>
+        <p className="leads-period__hint" aria-live="polite">{periodHint}</p>
       </div>
 
       <div className="leads-chips" role="group" aria-label="Última visita">
@@ -275,6 +368,12 @@ export function LeadsPage() {
                 {' · '}{plural(result.filtered.completedTreatments, 'concluido', 'concluidos')}
                 {' · '}{plural(result.filtered.requestedTreatments - result.filtered.completedTreatments, 'pendiente', 'pendientes')}
                 {' · gastado '}<strong>{formatSoles(result.filtered.spent)}</strong>
+                {result.filtered.spentInPeriod !== null && (
+                  <>
+                    {' · en el período: gastado '}<strong>{formatSoles(result.filtered.spentInPeriod)}</strong>
+                    {`, ${plural(result.filtered.newInPeriod ?? 0, 'paciente nuevo', 'pacientes nuevos')}`}
+                  </>
+                )}
               </>
             )}
           </span>
@@ -319,6 +418,7 @@ export function LeadsPage() {
                         <Link to={`/patients/${lead.patient.id}`} className="leads-name">
                           {lead.patient.firstName} {lead.patient.lastName}
                         </Link>
+                        {lead.inPeriod?.registered && <span className="leads-new">Nuevo en el período</span>}
                         <span className="leads-sub">
                           DNI {lead.patient.dni}
                           {lead.patient.age !== null && ` · ${lead.patient.age} años`}
@@ -344,9 +444,19 @@ export function LeadsPage() {
                             <span className="leads-sub">Registrado {formatDate(lead.registeredAt, SHORT_DAY)}</span>
                           </>
                         )}
+                        {lead.inPeriod && (
+                          <span className="leads-sub leads-sub--period">
+                            En el período: {lead.inPeriod.appointments === 0
+                              ? 'sin citas'
+                              : `${plural(lead.inPeriod.appointments, 'cita', 'citas')} (${plural(lead.inPeriod.visits, 'atendida', 'atendidas')})`}
+                          </span>
+                        )}
                       </td>
                       <td className="leads-cell leads-cell--spent">
                         <span className={`leads-badge leads-badge--${lead.tier}`}>{TIER_LABELS[lead.tier]}</span>
+                        {lead.inPeriod && (
+                          <span className="leads-sub leads-sub--period">En el período: {formatSoles(lead.inPeriod.spent)}</span>
+                        )}
                         {lead.spent.total > 0 && (
                           <>
                             <span className="leads-main leads-money">{formatSoles(lead.spent.total)}</span>

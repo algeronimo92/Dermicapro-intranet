@@ -27,6 +27,28 @@ export const RECENCY_LABELS: Record<LeadRecency, string> = {
   never: 'Nunca asistió',
 };
 
+/** «Últimos N meses» que ofrece el desplegable de período (el servidor acepta de 1 a 24). */
+export const PERIOD_MONTH_PRESETS = [1, 3, 4, 6, 12] as const;
+export const PERIOD_MONTHS_MAX = 24;
+
+/** «Último mes», «Últimos 3 meses», «Último año» (mismas palabras que el Excel y el PDF). */
+export const periodMonthsLabel = (months: number): string =>
+  (months === 1 ? 'Último mes' : months === 12 ? 'Último año' : `Últimos ${months} meses`);
+
+/** «07/09/2026» de una clave YYYY-MM-DD. */
+export const dateKeyText = (key: string): string => `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.slice(0, 4)}`;
+
+/** Clave YYYY-MM-DD de hace `months` meses de calendario (misma regla que el backend). */
+export function monthsAgoKey(dateKey: string, months: number): string {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const first = new Date(Date.UTC(year, month - 1 - months, 1));
+  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(day, lastDay))).toISOString().slice(0, 10);
+}
+
+export const isDateKey = (value: string): boolean =>
+  /^\d{4}-\d{2}-\d{2}$/.test(value) && monthsAgoKey(value, 0) === value;
+
 export const RECENCY_ORDER: LeadRecency[] = ['0-30', '31-90', '91-180', '181-365', '365+', 'never'];
 
 export const treatmentLabel = (t: Pick<LeadTreatment, 'serviceName' | 'packageLabel'>): string =>

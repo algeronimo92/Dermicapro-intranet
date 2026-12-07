@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { clinicDaysBetween } from './debts.service';
 import { ORDER_PAYMENTS } from './paymentOrderBalance.service';
+import { clinicDayStartUtc, clinicTodayKey, isValidDateString, shiftDateKey } from '../utils/dateUtils';
 
 /**
  * Leads: todas las personas registradas como pacientes, qué tratamientos se
@@ -71,6 +72,35 @@ export const SPEND_TIER_MAX = 10_000_000;
  */
 export interface LeadSpend { treatments: number; products: number; total: number; last12Months: number }
 
+/**
+ * Período del reporte (días de la clínica, los dos incluidos). `months`: «últimos N meses»
+ * (se recalcula cada día); null si se eligieron las fechas a mano.
+ */
+export interface LeadPeriod { fromKey: string; toKey: string; months: number | null }
+
+/** Presets de «últimos N meses» que se aceptan: de 1 a 24. */
+export const LEAD_PERIOD_MONTHS_MAX = 24;
+/** Un período a mano puede abarcar hasta 10 años. */
+export const LEAD_PERIOD_MAX_DAYS = 3660;
+
+/**
+ * Lo que hizo el paciente dentro del período. Entra al reporte (`active`) si en esas
+ * fechas se registró, tuvo una cita (no cancelada), compró un tratamiento o pagó algo.
+ */
+export interface LeadPeriodActivity {
+  active: boolean;
+  /** Se registró en el período (lead nuevo). */
+  registered: boolean;
+  /** Citas no canceladas con fecha en el período (asistió, no asistió o por venir). */
+  appointments: number;
+  /** Citas atendidas en el período. */
+  visits: number;
+  /** Tratamientos (paquetes) comprados en el período. */
+  boughtTreatments: number;
+  /** Gastado en el período: misma regla que `spent`, contando sólo movimientos con fecha en el período. */
+  spent: number;
+}
+
 export interface Lead {
   patient: {
     id: string;
@@ -98,9 +128,13 @@ export interface Lead {
   /** Total gastado entre citas atendidas; null si nunca vino. */
   averageTicket: number | null;
   tier: SpendTier;
+  /** Lo que hizo en el período elegido; null si no se eligió período. */
+  inPeriod: LeadPeriodActivity | null;
 }
 
 export interface LeadQuery {
+  /** Sólo los pacientes con movimiento en estas fechas. */
+  period?: LeadPeriod;
   search?: string;
   serviceId?: string;
   recency?: LeadRecency;
@@ -110,7 +144,16 @@ export interface LeadQuery {
   limit: number;
 }
 
-export interface LeadTotals { patients: number; requestedTreatments: number; completedTreatments: number; spent: number }
+export interface LeadTotals {
+  patients: number;
+  requestedTreatments: number;
+  completedTreatments: number;
+  spent: number;
+  /** Suma de lo gastado en el período; null si no se eligió período. */
+  spentInPeriod: number | null;
+  /** Pacientes que se registraron en el período; null si no se eligió período. */
+  newInPeriod: number | null;
+}
 
 export interface LeadServiceOption { id: string; name: string }
 
@@ -128,6 +171,8 @@ export interface LeadListResponse {
   summary: { patients: number; byRecency: Record<LeadRecency, number>; byTier: Record<SpendTier, number> };
   /** Montos con que se calcularon las categorías. */
   tiers: SpendTierThresholds;
+  /** Período aplicado (fechas ya resueltas), o null. */
+  period: LeadPeriod | null;
   /** Servicios que alguien se hizo (para el filtro). */
   services: LeadServiceOption[];
 }
@@ -147,6 +192,8 @@ export interface LeadSources {
   attendedSessions: { serviceInstanceId: string; appointmentDate: Date }[];
   /** Citas atendidas del paciente (con o sin sesiones). */
   attendedAppointments: { patientId: string; scheduledDate: Date }[];
+  /** Citas no canceladas (cualquier otro estado), para saber quién tuvo una cita en el período. */
+  bookedAppointments?: { patientId: string; scheduledDate: Date }[];
   /** Pagos de orden no anulados (paymentDate). */
   orderPayments: MoneyMovement[];
   /** Devoluciones a saldo de sus órdenes (ajustes: positivo = devuelto, negativo = conclusión deshecha). */
@@ -189,10 +236,27 @@ export function recencyOf(days: number | null): LeadRecency {
   return '365+';
 }
 
+/** Clave YYYY-MM-DD de hace `months` meses de calendario (el 31 de un mes corto queda en su último día). */
+export function monthsAgoKey(dateKey: string, months: number): string {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const first = new Date(Date.UTC(year, month - 1 - months, 1));
+  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(day, lastDay))).toISOString().slice(0, 10);
+}
+
+/** Instantes [desde, hasta) del período. */
+export function periodBounds(period: LeadPeriod): { gte: Date; lt: Date } {
+  return { gte: clinicDayStartUtc(period.fromKey), lt: clinicDayStartUtc(shiftDateKey(period.toKey, 1)) };
+}
+
 const maxDate = (a: Date | null, b: Date): Date => (a && a.getTime() >= b.getTime() ? a : b);
 const minDate = (a: Date | null, b: Date): Date => (a && a.getTime() <= b.getTime() ? a : b);
 
-export function buildLeads(sources: LeadSources, now: Date): Lead[] {
+export function buildLeads(sources: LeadSources, now: Date, period?: LeadPeriod): Lead[] {
+  const bounds = period ? periodBounds(period) : null;
+  const inRange = (date: Date): boolean =>
+    bounds !== null && date.getTime() >= bounds.gte.getTime() && date.getTime() < bounds.lt.getTime();
+
   const sessionsByPackage = new Map<string, Date[]>();
   for (const s of sources.attendedSessions) {
     const list = sessionsByPackage.get(s.serviceInstanceId) ?? [];
@@ -224,15 +288,21 @@ export function buildLeads(sources: LeadSources, now: Date): Lead[] {
     treatmentsByPatient.set(p.patientId, list);
   }
 
-  // Gasto en céntimos, por paciente: [tratamientos, productos, últimos 12 meses].
+  // Gasto en céntimos, por paciente: [tratamientos, productos, últimos 12 meses, en el período].
   const yearAgo = now.getTime() - 365 * DAY_MS;
-  const spend = new Map<string, [number, number, number]>();
+  const spend = new Map<string, [number, number, number, number]>();
+  // Quién pagó algo en el período (una devolución sola no cuenta como movimiento suyo).
+  const paidInPeriod = new Set<string>();
   const add = (list: readonly MoneyMovement[], slot: 0 | 1, sign: 1 | -1) => {
     for (const m of list) {
-      const row = spend.get(m.patientId) ?? [0, 0, 0];
+      const row = spend.get(m.patientId) ?? [0, 0, 0, 0];
       const cents = sign * toCents(m.amount);
       row[slot] += cents;
       if (m.date.getTime() >= yearAgo) row[2] += cents;
+      if (inRange(m.date)) {
+        row[3] += cents;
+        if (sign === 1) paidInPeriod.add(m.patientId);
+      }
       spend.set(m.patientId, row);
     }
   };
@@ -240,12 +310,20 @@ export function buildLeads(sources: LeadSources, now: Date): Lead[] {
   add(sources.refunds, 0, -1);
   add(sources.productSales, 1, 1);
 
-  const visitsByPatient = new Map<string, { count: number; last: Date | null }>();
+  const visitsByPatient = new Map<string, { count: number; last: Date | null; inPeriod: number }>();
   for (const a of sources.attendedAppointments) {
-    const v = visitsByPatient.get(a.patientId) ?? { count: 0, last: null };
+    const v = visitsByPatient.get(a.patientId) ?? { count: 0, last: null, inPeriod: 0 };
     v.count += 1;
     v.last = maxDate(v.last, a.scheduledDate);
+    if (inRange(a.scheduledDate)) v.inPeriod += 1;
     visitsByPatient.set(a.patientId, v);
+  }
+
+  const appointmentsInPeriod = new Map<string, number>();
+  if (bounds) {
+    for (const a of sources.bookedAppointments ?? sources.attendedAppointments) {
+      if (inRange(a.scheduledDate)) appointmentsInPeriod.set(a.patientId, (appointmentsInPeriod.get(a.patientId) ?? 0) + 1);
+    }
   }
 
   return sources.patients.map((p) => {
@@ -258,7 +336,7 @@ export function buildLeads(sources: LeadSources, now: Date): Lead[] {
       if (at !== bt) return bt - at;
       return b.soldAt.getTime() - a.soldAt.getTime();
     });
-    const [treatmentCents, productCents, yearCents] = spend.get(p.id) ?? [0, 0, 0];
+    const [treatmentCents, productCents, yearCents, periodCents] = spend.get(p.id) ?? [0, 0, 0, 0];
     // Nunca negativo: una devolución de un pago anterior al período no lo deja «debiendo».
     const spent: LeadSpend = {
       treatments: fromCents(Math.max(0, treatmentCents)),
@@ -267,6 +345,20 @@ export function buildLeads(sources: LeadSources, now: Date): Lead[] {
       last12Months: fromCents(Math.max(0, yearCents)),
     };
     const visitCount = visits?.count ?? 0;
+    let inPeriod: LeadPeriodActivity | null = null;
+    if (bounds) {
+      const registered = inRange(p.createdAt);
+      const appointments = appointmentsInPeriod.get(p.id) ?? 0;
+      const boughtTreatments = treatments.filter((t) => inRange(t.soldAt)).length;
+      inPeriod = {
+        active: registered || appointments > 0 || boughtTreatments > 0 || paidInPeriod.has(p.id),
+        registered,
+        appointments,
+        visits: visits?.inPeriod ?? 0,
+        boughtTreatments,
+        spent: fromCents(Math.max(0, periodCents)),
+      };
+    }
     return {
       patient: {
         id: p.id,
@@ -289,6 +381,7 @@ export function buildLeads(sources: LeadSources, now: Date): Lead[] {
       spent,
       averageTicket: visitCount > 0 ? Math.round((spent.total / visitCount) * 100) / 100 : null,
       tier: tierOf(spent.total, sources.tiers),
+      inPeriod,
     };
   });
 }
@@ -300,12 +393,13 @@ const searchKey = (text: string): string =>
 
 export const leadName = (l: Lead): string => `${l.patient.firstName} ${l.patient.lastName}`.trim();
 
-export function filterLeads(
-  leads: readonly Lead[],
-  query: Pick<LeadQuery, 'search' | 'serviceId' | 'recency' | 'tier'>,
-): Lead[] {
+type LeadFilterQuery = Pick<LeadQuery, 'period' | 'search' | 'serviceId' | 'recency' | 'tier'>;
+
+export function filterLeads(leads: readonly Lead[], query: LeadFilterQuery): Lead[] {
   const words = query.search ? searchKey(query.search).split(' ').filter(Boolean) : [];
   return leads.filter((l) => {
+    // Con período: sólo quien tuvo movimiento en esas fechas (`buildLeads` lo calculó con ese período).
+    if (query.period && !l.inPeriod?.active) return false;
     if (query.recency && l.recency !== query.recency) return false;
     if (query.tier && l.tier !== query.tier) return false;
     // Por servicio: quien tiene al menos una sesión hecha de ese servicio.
@@ -351,11 +445,11 @@ export function sortLeads(leads: readonly Lead[], sort: LeadSort): Lead[] {
  */
 export function summarizeLeads(
   leads: readonly Lead[],
-  query: Pick<LeadQuery, 'search' | 'serviceId' | 'recency' | 'tier'> = {},
+  query: LeadFilterQuery = {},
 ): LeadListResponse['summary'] {
   const byRecency = Object.fromEntries(LEAD_RECENCY.map((r) => [r, 0])) as Record<LeadRecency, number>;
   const byTier = Object.fromEntries(SPEND_TIERS.map((t) => [t, 0])) as Record<SpendTier, number>;
-  const base = { search: query.search, serviceId: query.serviceId };
+  const base = { period: query.period, search: query.search, serviceId: query.serviceId };
   for (const l of filterLeads(leads, { ...base, tier: query.tier })) byRecency[l.recency] += 1;
   for (const l of filterLeads(leads, { ...base, recency: query.recency })) byTier[l.tier] += 1;
   return { patients: filterLeads(leads, base).length, byRecency, byTier };
@@ -366,12 +460,25 @@ export function leadTotals(leads: readonly Lead[]): LeadTotals {
   let requestedTreatments = 0;
   let completedTreatments = 0;
   let spentCents = 0;
+  let periodCents: number | null = null;
+  let newInPeriod: number | null = null;
   for (const l of leads) {
     requestedTreatments += l.requestedTreatments;
     completedTreatments += l.completedTreatments;
     spentCents += Math.round(l.spent.total * 100);
+    if (l.inPeriod) {
+      periodCents = (periodCents ?? 0) + Math.round(l.inPeriod.spent * 100);
+      newInPeriod = (newInPeriod ?? 0) + (l.inPeriod.registered ? 1 : 0);
+    }
   }
-  return { patients: leads.length, requestedTreatments, completedTreatments, spent: spentCents / 100 };
+  return {
+    patients: leads.length,
+    requestedTreatments,
+    completedTreatments,
+    spent: spentCents / 100,
+    spentInPeriod: periodCents === null ? null : periodCents / 100,
+    newInPeriod,
+  };
 }
 
 export function serviceOptions(leads: readonly Lead[]): LeadServiceOption[] {
@@ -399,7 +506,40 @@ function positiveInt(value: unknown, fallback: number, label: string): number {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function parseLeadQuery(raw: Record<string, unknown>): LeadQuery {
+/**
+ * Período del query string: `months` (últimos N meses, hasta hoy) o `from` y `to`
+ * (YYYY-MM-DD, días de la clínica, los dos incluidos). Ninguno: sin período.
+ */
+export function parseLeadPeriod(raw: Record<string, unknown>, now: Date = new Date()): LeadPeriod | undefined {
+  const given = (v: unknown) => v !== undefined && v !== null && v !== '';
+  const hasMonths = given(raw.months);
+  const hasDates = given(raw.from) || given(raw.to);
+  if (hasMonths && hasDates) throw new AppError('Elige «últimos meses» o fechas, no los dos', 400);
+  const todayKey = clinicTodayKey(now);
+  if (hasMonths) {
+    const months = typeof raw.months === 'string' && /^\d+$/.test(raw.months) ? Number(raw.months) : NaN;
+    if (!Number.isInteger(months) || months < 1 || months > LEAD_PERIOD_MONTHS_MAX) {
+      throw new AppError(`Período no válido: de 1 a ${LEAD_PERIOD_MONTHS_MAX} meses`, 400);
+    }
+    return { fromKey: monthsAgoKey(todayKey, months), toKey: todayKey, months };
+  }
+  if (!hasDates) return undefined;
+  const fromKey = typeof raw.from === 'string' ? raw.from : '';
+  const toKey = typeof raw.to === 'string' ? raw.to : '';
+  if (!fromKey || !toKey) throw new AppError('Indica las dos fechas del período: desde y hasta', 400);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fromKey) || !isValidDateString(fromKey) || monthsAgoKey(fromKey, 0) !== fromKey) {
+    throw new AppError('Fecha «desde» no válida', 400);
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(toKey) || !isValidDateString(toKey) || monthsAgoKey(toKey, 0) !== toKey) {
+    throw new AppError('Fecha «hasta» no válida', 400);
+  }
+  if (fromKey > toKey) throw new AppError('La fecha «desde» debe ser anterior o igual a «hasta»', 400);
+  const days = (clinicDayStartUtc(toKey).getTime() - clinicDayStartUtc(fromKey).getTime()) / DAY_MS;
+  if (days > LEAD_PERIOD_MAX_DAYS) throw new AppError('El período puede abarcar hasta 10 años', 400);
+  return { fromKey, toKey, months: null };
+}
+
+export function parseLeadQuery(raw: Record<string, unknown>, now: Date = new Date()): LeadQuery {
   const search = typeof raw.search === 'string' ? raw.search.trim().slice(0, 100) : '';
   let serviceId: string | undefined;
   if (raw.serviceId !== undefined && raw.serviceId !== '') {
@@ -407,6 +547,7 @@ export function parseLeadQuery(raw: Record<string, unknown>): LeadQuery {
     serviceId = raw.serviceId;
   }
   return {
+    period: parseLeadPeriod(raw, now),
     search: search || undefined,
     serviceId,
     recency: oneOf(raw.recency, LEAD_RECENCY, 'Última visita'),
@@ -504,8 +645,8 @@ export async function loadLeadSources(db: LeadDb): Promise<LeadSources> {
       select: { serviceInstanceId: true, appointment: { select: { scheduledDate: true } } },
     }),
     db.appointment.findMany({
-      where: { status: 'attended' },
-      select: { patientId: true, scheduledDate: true },
+      where: { status: { not: 'cancelled' } },
+      select: { patientId: true, scheduledDate: true, status: true },
     }),
     // Misma regla que «pagado» de una orden (ORDER_PAYMENTS): pagos de orden no anulados.
     db.payment.findMany({
@@ -526,7 +667,10 @@ export async function loadLeadSources(db: LeadDb): Promise<LeadSources> {
     patients,
     packages,
     attendedSessions: sessions.map((s) => ({ serviceInstanceId: s.serviceInstanceId, appointmentDate: s.appointment.scheduledDate })),
-    attendedAppointments: appointments,
+    attendedAppointments: appointments
+      .filter((a) => a.status === 'attended')
+      .map((a) => ({ patientId: a.patientId, scheduledDate: a.scheduledDate })),
+    bookedAppointments: appointments.map((a) => ({ patientId: a.patientId, scheduledDate: a.scheduledDate })),
     orderPayments: payments.map((p) => ({ patientId: p.patientId, amount: p.amountPaid, date: p.paymentDate })),
     refunds: adjustments.map((a) => ({ patientId: a.patientId, amount: a.balanceDelta, date: a.createdAt })),
     productSales: sales.map((s) => ({ patientId: s.patientId as string, amount: s.total, date: s.createdAt })),
@@ -554,13 +698,13 @@ export async function listLeadsForExport(
   now: Date = new Date(),
 ): Promise<{ leads: Lead[]; tiers: SpendTierThresholds }> {
   const sources = await loadLeadSources(db);
-  const leads = buildLeads(sources, now);
+  const leads = buildLeads(sources, now, query.period);
   return { leads: sortLeads(filterLeads(leads, query), query.sort), tiers: sources.tiers };
 }
 
 export async function listLeads(db: LeadDb, query: LeadQuery, now: Date = new Date()): Promise<LeadListResponse> {
   const sources = await loadLeadSources(db);
-  const leads = buildLeads(sources, now);
+  const leads = buildLeads(sources, now, query.period);
   const matching = sortLeads(filterLeads(leads, query), query.sort);
   const totalPages = Math.max(1, Math.ceil(matching.length / query.limit));
   const start = (query.page - 1) * query.limit;
@@ -574,6 +718,7 @@ export async function listLeads(db: LeadDb, query: LeadQuery, now: Date = new Da
     totalPages,
     summary: summarizeLeads(leads, query),
     tiers: sources.tiers,
+    period: query.period ?? null,
     services: serviceOptions(leads),
   };
 }
@@ -609,6 +754,17 @@ export const LEAD_RECENCY_LABELS: Record<LeadRecency, string> = {
   '365+': 'Hace más de 1 año',
   never: 'Nunca asistió',
 };
+
+/** «12/03/2026» de una clave YYYY-MM-DD. */
+export const dateKeyText = (key: string): string => `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.slice(0, 4)}`;
+
+/** «Últimos 3 meses (del 07/09/2026 al 07/12/2026)» o «Del 01/01/2026 al 31/03/2026». */
+export function periodText(period: LeadPeriod): string {
+  const range = `del ${dateKeyText(period.fromKey)} al ${dateKeyText(period.toKey)}`;
+  if (period.months === null) return `${range.charAt(0).toUpperCase()}${range.slice(1)}`;
+  const label = period.months === 1 ? 'Último mes' : period.months === 12 ? 'Último año' : `Últimos ${period.months} meses`;
+  return `${label} (${range})`;
+}
 
 export const treatmentLabel = (t: Pick<LeadTreatment, 'serviceName' | 'packageLabel'>): string =>
   (t.packageLabel ? `${t.serviceName} ${t.packageLabel}` : t.serviceName);

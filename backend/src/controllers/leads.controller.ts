@@ -16,11 +16,13 @@ import {
   notStartedTreatments,
   parseLeadQuery,
   parseSpendTiers,
+  periodText,
   saveSpendTiers,
   spendTiersOverview,
   timeAgoText,
   treatmentLabel,
   type Lead,
+  type LeadPeriod,
   type LeadQuery,
   type LeadSort,
 } from '../services/leads.service';
@@ -78,6 +80,12 @@ const COMPLETED_NOTE =
   'Gastado: lo pagado de sus tratamientos (sin pagos anulados y descontando lo devuelto a saldo) ' +
   'más sus compras de productos no anuladas.';
 
+/** Quién entra con un período; va en el Excel y el PDF. */
+const PERIOD_NOTE =
+  'Con período, el reporte trae a quien en esas fechas se registró, tuvo una cita (no cancelada), ' +
+  'compró un tratamiento o pagó algo. «En el período» cuenta sólo lo de esas fechas; ' +
+  'última visita, categoría y total gastado son de toda su historia.';
+
 const dayText = (date: Date | null): string => (date ? clinicDateTimeText(date).display.slice(0, 10) : '');
 
 /** GET /leads — lista paginada con filtros. */
@@ -109,7 +117,9 @@ export const updateSpendTiers = async (req: Request, res: Response): Promise<voi
   }
 };
 
-async function exportContext(req: Request): Promise<{ leads: Lead[]; title: string[]; day: string }> {
+interface ExportContext { leads: Lead[]; title: string[]; fileName: string; period: LeadPeriod | null }
+
+async function exportContext(req: Request): Promise<ExportContext> {
   const query: LeadQuery = parseLeadQuery(req.query);
   const { leads, tiers } = await listLeadsForExport(prisma, query);
   const at = clinicDateTimeText(new Date());
@@ -131,12 +141,19 @@ async function exportContext(req: Request): Promise<{ leads: Lead[]; title: stri
       `${plural(totals.requestedTreatments, 'tratamiento pedido', 'tratamientos pedidos')} · ` +
       `${plural(totals.completedTreatments, 'concluido', 'concluidos')} · ` +
       `${plural(totals.requestedTreatments - totals.completedTreatments, 'pendiente', 'pendientes')} · ` +
-      `gastado ${soles(totals.spent)}`,
-    filters.length > 0 ? `Filtros: ${filters.join(' · ')}` : 'Sin filtros: todos los pacientes registrados',
+      `gastado ${soles(totals.spent)}` +
+      (totals.spentInPeriod !== null
+        ? ` · en el período: gastado ${soles(totals.spentInPeriod)}, ${plural(totals.newInPeriod ?? 0, 'paciente nuevo', 'pacientes nuevos')}`
+        : ''),
+    query.period ? `Período: ${periodText(query.period)}` : 'Período: toda la historia',
+    filters.length > 0
+      ? `Filtros: ${filters.join(' · ')}`
+      : query.period ? 'Sin más filtros' : 'Sin filtros: todos los pacientes registrados',
     `Orden: ${SORT_LABELS[query.sort]}`,
     `Categorías: ${tierRangesText(tiers)}`,
   ];
-  return { leads, title, day: at.day };
+  const fileName = query.period ? `leads-${query.period.fromKey}-a-${query.period.toKey}` : `leads-${at.day}`;
+  return { leads, title, fileName, period: query.period ?? null };
 }
 
 // ─── Excel ──────────────────────────────────────────────────────────────────
@@ -166,8 +183,27 @@ function addSheet(workbook: ExcelJS.Workbook, name: string, title: string[], col
 
 const excelDay = (date: Date | null) => (date ? excelClinicDate(date) : '');
 
-export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): ExcelJS.Workbook {
+export function buildLeadsWorkbook(
+  leads: readonly Lead[],
+  title: string[],
+  period: LeadPeriod | null = null,
+): ExcelJS.Workbook {
   const workbook = new ExcelJS.Workbook();
+  // Columnas del período: sólo cuando se eligió uno.
+  const periodColumns: Column[] = period ? [
+    { header: 'Nuevo en el período', width: 11 },
+    { header: 'Citas en el período', width: 11, numFmt: '0' },
+    { header: 'Citas atendidas en el período', width: 13, numFmt: '0' },
+    { header: 'Tratamientos comprados en el período', width: 14, numFmt: '0' },
+    { header: 'Gastado en el período', width: 14, numFmt: MONEY },
+  ] : [];
+  const periodCells = (l: Lead): unknown[] => (period ? [
+    l.inPeriod?.registered ? 'Sí' : 'No',
+    l.inPeriod?.appointments ?? 0,
+    l.inPeriod?.visits ?? 0,
+    l.inPeriod?.boughtTreatments ?? 0,
+    l.inPeriod?.spent ?? 0,
+  ] : []);
 
   const leadsSheet = addSheet(workbook, 'Leads', title, [
     { header: 'N°', width: 6, numFmt: '0' },
@@ -191,6 +227,7 @@ export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): Exc
     { header: 'Gastado en productos', width: 14, numFmt: MONEY },
     { header: 'Gastado últimos 12 meses', width: 14, numFmt: MONEY },
     { header: 'Ticket promedio por visita', width: 14, numFmt: MONEY },
+    ...periodColumns,
     { header: 'Tratamientos realizados', width: 70 },
     { header: 'Comprados sin sesiones hechas', width: 40 },
   ], leads.map((l, i) => [
@@ -215,11 +252,13 @@ export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): Exc
     l.spent.products,
     l.spent.last12Months,
     l.averageTicket ?? '',
+    ...periodCells(l),
     doneTreatments(l).map(doneTreatmentText).join('\n'),
     notStartedTreatments(l).map(treatmentLabel).join('\n'),
   ]));
   leadsSheet.addRow([]);
   leadsSheet.addRow([COMPLETED_NOTE]).font = { italic: true, color: { argb: 'FF555555' } };
+  if (period) leadsSheet.addRow([PERIOD_NOTE]).font = { italic: true, color: { argb: 'FF555555' } };
 
   // Una fila por tratamiento: sirve para filtrar en Excel por servicio o por tiempo.
   addSheet(workbook, 'Tratamientos', title, [
@@ -260,9 +299,9 @@ export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): Exc
 /** GET /leads/export — la lista filtrada completa, en Excel. */
 export const exportLeadsExcel = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { leads, title, day } = await exportContext(req);
-    const buffer = await buildLeadsWorkbook(leads, title).xlsx.writeBuffer();
-    res.attachment(`leads-${day}.xlsx`);
+    const { leads, title, fileName, period } = await exportContext(req);
+    const buffer = await buildLeadsWorkbook(leads, title, period).xlsx.writeBuffer();
+    res.attachment(`${fileName}.xlsx`);
     res.type(XLSX_TYPE);
     res.send(Buffer.from(buffer as ArrayBuffer));
   } catch (error) {
@@ -273,7 +312,8 @@ export const exportLeadsExcel = async (req: Request, res: Response): Promise<voi
 // ─── PDF ────────────────────────────────────────────────────────────────────
 
 const PDF_MARGIN = 30;
-const PDF_COLUMNS: { header: string; width: number }[] = [
+type PdfColumn = { header: string; width: number };
+const PDF_COLUMNS: PdfColumn[] = [
   { header: 'N°', width: 26 },
   { header: 'Paciente', width: 120 },
   { header: 'DNI', width: 54 },
@@ -287,10 +327,29 @@ const PDF_COLUMNS: { header: string; width: number }[] = [
   { header: 'Gastado', width: 54 },
   { header: 'Tratamientos realizados', width: 200 },
 ];
+/** Con período se agrega su columna, a costa del ancho de «Tratamientos realizados» (la hoja no crece). */
+const PDF_PERIOD_COLUMN: PdfColumn = { header: 'En el período', width: 74 };
+function pdfColumns(withPeriod: boolean): PdfColumn[] {
+  if (!withPeriod) return PDF_COLUMNS;
+  const last = PDF_COLUMNS[PDF_COLUMNS.length - 1];
+  return [...PDF_COLUMNS.slice(0, -1), PDF_PERIOD_COLUMN, { ...last, width: last.width - PDF_PERIOD_COLUMN.width }];
+}
+
+/** «Nuevo · 2 citas (1 atendida) · S/ 300.00» */
+function periodCellText(l: Lead): string {
+  const p = l.inPeriod;
+  if (!p) return '';
+  return [
+    p.registered ? 'Nuevo' : '',
+    p.appointments > 0 ? `${plural(p.appointments, 'cita', 'citas')} (${plural(p.visits, 'atendida', 'atendidas')})` : 'Sin citas',
+    p.spent > 0 ? `Gastó ${soles(p.spent)}` : '',
+  ].filter(Boolean).join('\n');
+}
+
 const CELL_PAD = 3;
 const FONT_SIZE = 8;
 
-function leadPdfCells(l: Lead, index: number): string[] {
+function leadPdfCells(l: Lead, index: number, withPeriod = false): string[] {
   const done = doneTreatments(l).map((t) => `• ${doneTreatmentText(t)}`);
   const pending = notStartedTreatments(l);
   if (pending.length > 0) done.push(`Comprado sin sesiones hechas: ${pending.map(treatmentLabel).join(', ')}`);
@@ -306,12 +365,15 @@ function leadPdfCells(l: Lead, index: number): string[] {
     String(l.completedTreatments),
     SPEND_TIER_LABELS[l.tier],
     soles(l.spent.total),
+    ...(withPeriod ? [periodCellText(l)] : []),
     done.length > 0 ? done.join('\n') : '—',
   ];
 }
 
 /** Arma el PDF completo en memoria (A4 horizontal, una fila por paciente). */
-export function buildLeadsPdf(leads: readonly Lead[], title: string[]): Promise<Buffer> {
+export function buildLeadsPdf(leads: readonly Lead[], title: string[], period: LeadPeriod | null = null): Promise<Buffer> {
+  const withPeriod = period !== null;
+  const columns = pdfColumns(withPeriod);
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: PDF_MARGIN, bufferPages: true });
     const chunks: Buffer[] = [];
@@ -321,12 +383,12 @@ export function buildLeadsPdf(leads: readonly Lead[], title: string[]): Promise<
 
     const left = PDF_MARGIN;
     const bottom = doc.page.height - PDF_MARGIN - 14; // deja sitio al número de página
-    const tableWidth = PDF_COLUMNS.reduce((sum, c) => sum + c.width, 0);
+    const tableWidth = columns.reduce((sum, c) => sum + c.width, 0);
 
     const rowHeight = (cells: string[], bold = false): number => {
       doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(FONT_SIZE);
       return Math.max(...cells.map((text, i) =>
-        doc.heightOfString(text || ' ', { width: PDF_COLUMNS[i].width - CELL_PAD * 2 }))) + CELL_PAD * 2;
+        doc.heightOfString(text || ' ', { width: columns[i].width - CELL_PAD * 2 }))) + CELL_PAD * 2;
     };
 
     const drawRow = (cells: string[], y: number, height: number, opts: { bold?: boolean; fill?: string } = {}) => {
@@ -334,13 +396,13 @@ export function buildLeadsPdf(leads: readonly Lead[], title: string[]): Promise<
       doc.fillColor('#222222').font(opts.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(FONT_SIZE);
       let x = left;
       cells.forEach((text, i) => {
-        doc.text(text, x + CELL_PAD, y + CELL_PAD, { width: PDF_COLUMNS[i].width - CELL_PAD * 2 });
-        x += PDF_COLUMNS[i].width;
+        doc.text(text, x + CELL_PAD, y + CELL_PAD, { width: columns[i].width - CELL_PAD * 2 });
+        x += columns[i].width;
       });
       doc.moveTo(left, y + height).lineTo(left + tableWidth, y + height).lineWidth(0.5).strokeColor('#cccccc').stroke();
     };
 
-    const headers = PDF_COLUMNS.map((c) => c.header);
+    const headers = columns.map((c) => c.header);
     const drawHeader = (y: number): number => {
       const h = rowHeight(headers, true);
       drawRow(headers, y, h, { bold: true, fill: '#efefef' });
@@ -356,6 +418,7 @@ export function buildLeadsPdf(leads: readonly Lead[], title: string[]): Promise<
       doc.text(line);
     });
     doc.font('Helvetica-Oblique').fontSize(8).fillColor('#777777').text(COMPLETED_NOTE);
+    if (withPeriod) doc.text(PERIOD_NOTE);
     let y = drawHeader(doc.y + 8);
 
     if (leads.length === 0) {
@@ -363,7 +426,7 @@ export function buildLeadsPdf(leads: readonly Lead[], title: string[]): Promise<
     }
 
     leads.forEach((lead, index) => {
-      const cells = leadPdfCells(lead, index);
+      const cells = leadPdfCells(lead, index, withPeriod);
       const h = rowHeight(cells);
       if (y + h > bottom) {
         doc.addPage();
@@ -393,10 +456,10 @@ export function buildLeadsPdf(leads: readonly Lead[], title: string[]): Promise<
 /** GET /leads/export/pdf — la lista filtrada completa, en PDF. */
 export const exportLeadsPdf = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { leads, title, day } = await exportContext(req);
+    const { leads, title, fileName, period } = await exportContext(req);
     // Se arma completo antes de mandar cabeceras: si algo falla, llega un error en vez de un archivo roto.
-    const buffer = await buildLeadsPdf(leads, title);
-    res.attachment(`leads-${day}.pdf`);
+    const buffer = await buildLeadsPdf(leads, title, period);
+    res.attachment(`${fileName}.pdf`);
     res.type('application/pdf');
     res.send(buffer);
   } catch (error) {

@@ -31,6 +31,22 @@ export interface LeadTreatment {
   completed: boolean;
 }
 
+/** Período del reporte: días de la clínica, los dos incluidos. `months`: «últimos N meses»; null si son fechas a mano. */
+export interface LeadPeriod { fromKey: string; toKey: string; months: number | null }
+
+/** Lo que hizo el paciente dentro del período elegido. */
+export interface LeadPeriodActivity {
+  active: boolean;
+  /** Se registró en el período. */
+  registered: boolean;
+  /** Citas no canceladas con fecha en el período. */
+  appointments: number;
+  /** Citas atendidas en el período. */
+  visits: number;
+  boughtTreatments: number;
+  spent: number;
+}
+
 export interface Lead {
   patient: {
     id: string;
@@ -56,9 +72,16 @@ export interface Lead {
   /** Gastado entre citas atendidas; null si nunca vino. */
   averageTicket: number | null;
   tier: SpendTier;
+  /** null si no se eligió período. */
+  inPeriod: LeadPeriodActivity | null;
 }
 
 export interface LeadFilters {
+  /** Últimos N meses (hasta hoy). No va junto con `from`/`to`. */
+  months?: number | '';
+  /** Período a mano, YYYY-MM-DD, los dos incluidos. */
+  from?: string;
+  to?: string;
   search?: string;
   serviceId?: string;
   recency?: LeadRecency | '';
@@ -71,7 +94,12 @@ export interface LeadListResponse {
   /** Pacientes que cumplen los filtros: los mismos que trae la descarga. */
   total: number;
   /** Totales de todo lo que cumple los filtros (no sólo de la página). */
-  filtered: { patients: number; requestedTreatments: number; completedTreatments: number; spent: number };
+  filtered: {
+    patients: number; requestedTreatments: number; completedTreatments: number; spent: number;
+    /** null si no se eligió período. */
+    spentInPeriod: number | null;
+    newInPeriod: number | null;
+  };
   /** Pacientes registrados en toda la clínica, sin filtros. */
   allPatients: number;
   page: number;
@@ -80,6 +108,8 @@ export interface LeadListResponse {
   /** Cada grupo cuenta lo que cumple los demás filtros (los de última visita no miran ese filtro; los de categoría tampoco el suyo). */
   summary: { patients: number; byRecency: Record<LeadRecency, number>; byTier: Record<SpendTier, number> };
   tiers: SpendTierThresholds;
+  /** Período aplicado, con las fechas ya resueltas por el servidor (hora de la clínica). */
+  period: LeadPeriod | null;
   services: { id: string; name: string }[];
 }
 

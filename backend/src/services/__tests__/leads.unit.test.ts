@@ -6,6 +6,8 @@ import {
   filterLeads,
   leadTotals,
   parseLeadQuery,
+  monthsAgoKey,
+  periodText,
   recencyOf,
   serviceOptions,
   sortLeads,
@@ -92,7 +94,9 @@ describe('buildLeads', () => {
     const beto = built.find((l) => l.patient.id === 'p2')!;
     expect([ana.requestedTreatments, ana.completedTreatments]).toEqual([2, 0]); // 2 de 6 y 0 de 6
     expect([beto.requestedTreatments, beto.completedTreatments]).toEqual([2, 2]); // 1 de 1, y uno concluido antes
-    expect(leadTotals(built)).toEqual({ patients: 3, requestedTreatments: 4, completedTreatments: 2, spent: 0 });
+    expect(leadTotals(built)).toEqual({
+      patients: 3, requestedTreatments: 4, completedTreatments: 2, spent: 0, spentInPeriod: null, newInPeriod: null,
+    });
   });
 
   it('calcula la edad', () => {
@@ -270,5 +274,82 @@ describe('montos en texto', () => {
     expect(tierRangesText(DEFAULT_SPEND_TIERS)).toBe(
       'VIP desde S/ 3,000.00 · Alto desde S/ 1,000.00 · Medio desde S/ 300.00 · Bajo menos de S/ 300.00 · Sin compras: S/ 0',
     );
+  });
+});
+
+describe('período del reporte', () => {
+  const period = { fromKey: '2026-09-03', toKey: '2026-12-03', months: 3 };
+  const withMoney = (): LeadSources => ({
+    ...sources(),
+    patients: [...sources().patients, patient('p4', 'Dana', { createdAt: new Date('2026-11-01T15:00:00Z') })],
+    bookedAppointments: [
+      { patientId: 'p1', scheduledDate: new Date('2026-10-01T15:00:00Z') },
+      { patientId: 'p1', scheduledDate: new Date('2026-11-23T15:00:00Z') },
+      { patientId: 'p1', scheduledDate: new Date('2026-11-30T15:00:00Z') }, // no asistió
+      { patientId: 'p2', scheduledDate: new Date('2025-06-01T15:00:00Z') },
+    ],
+    orderPayments: [
+      { patientId: 'p1', amount: '200.00', date: new Date('2026-02-01T15:00:00Z') },
+      { patientId: 'p1', amount: '150.50', date: new Date('2026-10-01T15:00:00Z') },
+      { patientId: 'p3', amount: '80', date: new Date('2026-09-03T05:00:00Z') }, // 00:00 del primer día en la clínica
+    ],
+    refunds: [{ patientId: 'p1', amount: '50', date: new Date('2026-10-02T15:00:00Z') }],
+    productSales: [{ patientId: 'p2', amount: '40', date: new Date('2026-12-04T04:59:00Z') }], // 23:59 del último día
+  });
+
+  it('calcula «últimos N meses» por meses de calendario, hasta hoy', () => {
+    expect(parseLeadQuery({ months: '3' }, NOW).period).toEqual(period);
+    expect(parseLeadQuery({ months: '4' }, NOW).period).toMatchObject({ fromKey: '2026-08-03', months: 4 });
+    expect(monthsAgoKey('2026-05-31', 3)).toBe('2026-02-28');
+    expect(monthsAgoKey('2026-01-15', 2)).toBe('2025-11-15');
+    expect(parseLeadQuery({}, NOW).period).toBeUndefined();
+  });
+
+  it('acepta fechas a mano y rechaza lo inválido', () => {
+    expect(parseLeadQuery({ from: '2026-01-01', to: '2026-03-31' }, NOW).period)
+      .toEqual({ fromKey: '2026-01-01', toKey: '2026-03-31', months: null });
+    for (const raw of [
+      { months: '0' }, { months: '25' }, { months: 'x' }, { months: '3', from: '2026-01-01', to: '2026-02-01' },
+      { from: '2026-01-01' }, { to: '2026-01-01' }, { from: '2026-02-31', to: '2026-03-01' },
+      { from: '2026-03-02', to: '2026-03-01' }, { from: '2000-01-01', to: '2026-01-01' },
+    ]) expect(() => parseLeadQuery(raw, NOW)).toThrow(AppError);
+  });
+
+  it('sin período no calcula nada del período', () => {
+    expect(buildLeads(withMoney(), NOW).every((l) => l.inPeriod === null)).toBe(true);
+    expect(leadTotals(buildLeads(withMoney(), NOW))).toMatchObject({ spentInPeriod: null, newInPeriod: null });
+  });
+
+  it('dice qué hizo cada paciente en el período, con los dos días incluidos', () => {
+    const leads = buildLeads(withMoney(), NOW, period);
+    const byId = (id: string) => leads.find((l) => l.patient.id === id)!.inPeriod;
+    expect(byId('p1')).toEqual({ active: true, registered: false, appointments: 3, visits: 2, boughtTreatments: 0, spent: 100.5 });
+    expect(byId('p2')).toMatchObject({ active: true, appointments: 0, spent: 40 });
+    expect(byId('p3')).toMatchObject({ active: true, spent: 80 });
+    expect(byId('p4')).toMatchObject({ active: true, registered: true, appointments: 0, spent: 0 });
+  });
+
+  it('deja fuera a quien no tuvo movimiento, y los contadores respetan el período', () => {
+    const old = { fromKey: '2026-01-01', toKey: '2026-01-31', months: null };
+    const leads = buildLeads(withMoney(), NOW, old);
+    // En enero sólo se registraron p1, p2 y p3 (p4 se registró en noviembre).
+    expect(filterLeads(leads, { period: old }).map((l) => l.patient.id).sort()).toEqual(['p1', 'p2', 'p3']);
+    expect(summarizeLeads(leads, { period: old }).patients).toBe(3);
+    expect(leadTotals(filterLeads(leads, { period: old }))).toMatchObject({ patients: 3, spentInPeriod: 0, newInPeriod: 3 });
+    const feb = { fromKey: '2026-02-01', toKey: '2026-02-28', months: null };
+    // Febrero: compraron paquete p1 y p2; p1 además pagó.
+    expect(filterLeads(buildLeads(withMoney(), NOW, feb), { period: feb }).map((l) => l.patient.id).sort()).toEqual(['p1', 'p2']);
+  });
+
+  it('pone el período en palabras y en las descargas', async () => {
+    expect(periodText(period)).toBe('Últimos 3 meses (del 03/09/2026 al 03/12/2026)');
+    expect(periodText({ fromKey: '2026-01-01', toKey: '2026-03-31', months: null })).toBe('Del 01/01/2026 al 31/03/2026');
+    const leads = filterLeads(buildLeads(withMoney(), NOW, period), { period });
+    const sheet = buildLeadsWorkbook(leads, ['Leads'], period).getWorksheet('Leads')!;
+    const headers = (sheet.getRow(3).values as unknown[]).filter(Boolean);
+    expect(headers).toContain('Gastado en el período');
+    expect((buildLeadsWorkbook(leads, ['Leads']).getWorksheet('Leads')!.getRow(3).values as unknown[])).not.toContain('Gastado en el período');
+    const pdf = await buildLeadsPdf(leads, ['Leads', 'Total'], period);
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
   });
 });
