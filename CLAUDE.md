@@ -594,6 +594,32 @@ single instance, a consolidated order, creation from a list of
   show "Cobrado" only.
 - Balance movements include withdrawals (`out`) and their voiding (`in`).
 
+**Money that came in: one definition (Pagos, dashboard, analytics):**
+- Income = `COLLECTED_PAYMENTS` (`services/collectedPayments.ts`): payments not voided and **not paid with
+  `account_credit`** (a payment with balance spends money that already came in with the reservation or top-up), by
+  `paymentDate`. `getPeriodCash(db, { gte, lt })` returns the period's «cuadre»: `collected` (treatments),
+  `productSales`, `withdrawn` (money handed back) and `net`; product sales and withdrawals go by `createdAt`.
+  Anything that shows "how much came in" uses it, never its own sum.
+- Periods are clinic days (`services/clinicPeriod.ts`): `parseClinicPeriodQuery` (`period` = `today`, `week` =
+  today−6, `month` = one calendar month ending today, `3months`; or `dateFrom`/`dateTo`, both included; unreadable =
+  400), `rollingPeriodKeys` (dashboard/analytics periods) and `clinicDaysToInstants` → `{ gte, lt }`.
+- `GET /payments` (admin, `services/paymentListing.ts`): filters `period`/`dateFrom`/`dateTo`, `paymentMethod`,
+  `paymentType`, `search`, `includeVoided`; returns `totals` of everything that matches (not the page): `collected`,
+  `paidWithBalance` (shown apart, never added), `byMethod`, and `period` (the cuadre, by dates only), plus `range`.
+  `GET /balance-withdrawals` takes the same period filters. Screen `PaymentsAdminPage` (state in the URL) +
+  `components/payments/PaymentsSummary.tsx`.
+- Dashboard admin `financials` and Analíticas (Finanzas, Resumen) come from the same functions and clinic-day ranges,
+  so the same period gives the same figures as Pagos; the dashboard cards link to `/payments?period=…`. Figures that
+  are prices of what was sold (not money) are labelled «Vendido», never «Ingresos».
+- «Según las citas del periodo» (`services/appointmentSales.service.ts`, `appointmentSales` in `GET /payments`, card
+  `AppointmentSalesCard`): by appointment date, prices of treatments, not money. `expected` = each new treatment once,
+  at its first live appointment, at the price it was booked with (follow-up sessions add nothing; a no-show without
+  new date goes to `missed`). In attended/in-progress appointments: `extras` (cabin sale besides what was booked),
+  changes that replaced what was booked (another treatment, or a `package_change` made on the visit day) split into
+  `upgrades`, `downgrades` and `sameValue`; **upselling = extras + upgrades**; `dropped` = booked, not done and not
+  replaced; `finalAmount = attendedAmount − dropped + upselling − downgrades`. A golden offer counts as one sale.
+  Product sales are never upselling. Only tracked since `appointment_interests` exists (`trackedSince`).
+
 **Pending debts (`services/debts.service.ts`, menu «Deudas», `/debts`):**
 - `GET /debts` and `GET /debts/export` (Excel), admin only, read-only. Who owes
   in the whole clinic, one row per patient with its `items` (a payment order
