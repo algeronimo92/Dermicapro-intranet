@@ -64,11 +64,11 @@ export function parseAppointmentStatus(value: unknown): AppointmentStatus | unde
 }
 
 /**
- * Precio pactado de un paquete que se vende: de 0 al precio de lista, con
- * céntimos. Más que el de lista dejaría un descuento negativo y la comisión
- * calculada sobre un precio inflado.
+ * Precio pactado de un paquete que se vende: 0 o más, con céntimos. Puede ser
+ * menor que el de lista (descuento) o mayor (se trabajó más de lo previsto;
+ * regla del dueño, 7 de diciembre de 2026).
  */
-export function parseNegotiatedPrice(value: unknown, listPrice: Prisma.Decimal.Value): Prisma.Decimal {
+export function parseNegotiatedPrice(value: unknown): Prisma.Decimal {
   let price: Prisma.Decimal;
   try {
     price = new Prisma.Decimal(typeof value === 'number' || typeof value === 'string' ? value : NaN);
@@ -77,13 +77,9 @@ export function parseNegotiatedPrice(value: unknown, listPrice: Prisma.Decimal.V
   }
   if (!price.isFinite() || price.isNegative()) throw new AppError('El precio debe ser mayor o igual a 0', 400);
   if (!price.equals(price.toDecimalPlaces(2))) throw new AppError('El precio no puede tener más de dos decimales', 400);
-  assertWithinListPrice(price, listPrice);
+  if (price.greaterThan(MAX_NEGOTIATED_PRICE)) throw new AppError('El precio es demasiado alto. Revise el monto', 400);
   return price;
 }
 
-export function assertWithinListPrice(price: Prisma.Decimal, listPrice: Prisma.Decimal.Value): void {
-  const list = new Prisma.Decimal(listPrice);
-  if (price.greaterThan(list)) {
-    throw new AppError(`El precio pactado no puede ser mayor que el de lista (S/ ${list.toFixed(2)})`, 400);
-  }
-}
+/** Tope para atajar un error de tipeo (y lo que cabe en la columna). */
+const MAX_NEGOTIATED_PRICE = 99999;

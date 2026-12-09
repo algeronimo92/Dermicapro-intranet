@@ -127,10 +127,13 @@ describe('POST /appointments: vender un paquete al crear la cita', () => {
     });
   });
 
-  it('el precio pactado no supera el de lista (sería un descuento negativo)', async () => {
-    const res = await run(createAppointment, body({ customPrice: 900 }));
-    expect(res.status).toHaveBeenCalledWith(400);
-    expect(tx.serviceInstance.create).not.toHaveBeenCalled();
+  it('el precio pactado puede superar el de lista (se trabajó más): el descuento queda negativo', async () => {
+    await run(createAppointment, body({ customPrice: 900 }));
+
+    expect(soldPackage()).toMatchObject({
+      finalPrice: new Prisma.Decimal(900),
+      discount: new Prisma.Decimal(400).minus(900),
+    });
   });
 
   it('paciente inexistente: 404 sin crear nada', async () => {

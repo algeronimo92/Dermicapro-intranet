@@ -503,10 +503,10 @@ export const createAppointment = async (req: Request, res: Response): Promise<vo
           sessionsInPackage.map((s: any) => s.sessionNumber),
         );
 
-        // Precio pactado (customPrice) o el de lista; nunca más que el de lista.
+        // Precio pactado (customPrice) o el de lista; puede ser menor o mayor que el de lista.
         const customPrice = firstSession.customPrice;
         const finalPrice = customPrice !== undefined && customPrice !== null && customPrice !== ''
-          ? parseNegotiatedPrice(customPrice, servicePackage.price)
+          ? parseNegotiatedPrice(customPrice)
           : servicePackage.price;
         const discount = servicePackage.price.minus(finalPrice);
 
