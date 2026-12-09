@@ -2,6 +2,8 @@ import { PaymentMethod, Prisma } from '@prisma/client';
 import prisma from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
 import { adjustPatientBalance } from './patientBalance.service';
+import { clinicDayRange } from '../utils/dateUtils';
+import { parseClinicPeriodQuery, type ClinicPeriod } from './clinicPeriod';
 
 /**
  * Retiro de saldo a favor: dinero que la clínica le entrega al paciente contra
@@ -218,6 +220,9 @@ export interface WithdrawalListFilters {
   search: string | null;
   /** Por defecto los anulados no se listan. */
   includeVoided: boolean;
+  /** Día en que se entregó el dinero (días de la clínica, ambos incluidos). null = sin límite. */
+  dateFrom: string | null;
+  dateTo: string | null;
 }
 
 const positiveInt = (value: unknown, fallback: number): number => {
@@ -239,12 +244,15 @@ export function parseWithdrawalListFilters(query: unknown): WithdrawalListFilter
     method: method as WithdrawalMethod | null,
     search: search === '' ? null : search,
     includeVoided: raw.includeVoided === 'true',
+    ...parseClinicPeriodQuery(raw),
   };
 }
 
 /** El filtro en forma de consulta (sin el de anulados, que se aplica aparte). */
-export function withdrawalListWhere(filters: Pick<WithdrawalListFilters, 'method' | 'search'>): Prisma.BalanceWithdrawalWhereInput {
+export function withdrawalListWhere(filters: Pick<WithdrawalListFilters, 'method' | 'search'> & Partial<ClinicPeriod>): Prisma.BalanceWithdrawalWhereInput {
   const where: Prisma.BalanceWithdrawalWhereInput = {};
+  const range = clinicDayRange(filters.dateFrom ?? undefined, filters.dateTo ?? undefined);
+  if (range && (range.gte || range.lt)) where.createdAt = range;
   if (filters.method) where.method = filters.method;
   if (filters.search) {
     // Cada palabra debe aparecer en el nombre, el apellido o el DNI.

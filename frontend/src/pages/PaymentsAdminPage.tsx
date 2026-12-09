@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, Ban, CalendarRange, Receipt, RefreshCw, Search, X } from 'lucide-react';
 import { paymentsService, type PaymentList, type PaymentPeriod } from '../services/payments.service';
@@ -16,7 +16,7 @@ import { plural } from '../utils/debtTexts';
 import { isDateKey } from '../utils/leadTexts';
 import { formatSoles } from '../utils/money';
 import { PAYMENT_METHOD_LABELS, paymentMethodLabel } from '../utils/paymentMethods';
-import { PAYMENT_TYPE_LABELS, PERIOD_OPTIONS, rangeText, type PeriodChoice } from '../utils/paymentsTexts';
+import { PAYMENT_TYPE_LABELS, PERIOD_OPTIONS, paymentConcept, rangeText, type PeriodChoice } from '../utils/paymentsTexts';
 import '../styles/payments-page.css';
 
 const PRESETS: readonly string[] = ['today', 'week', 'month', '3months'];
@@ -80,20 +80,29 @@ export function PaymentsAdminPage() {
   // otro lado (atrás, «Quitar filtros»), la caja toma lo que diga la dirección.
   const [search, setSearch] = useState(query);
   const [urlQuery, setUrlQuery] = useState(query);
+  // Lo último que esta caja escribió en la dirección: ese cambio no debe pisar lo que se sigue tecleando.
+  const [sentQuery, setSentQuery] = useState(query);
   if (urlQuery !== query) {
     setUrlQuery(query);
-    if (search.trim() !== query) setSearch(query);
+    if (query !== sentQuery) { setSearch(query); setSentQuery(query); }
   }
   useEffect(() => {
     const typed = search.trim();
     if (typed === query) return undefined;
-    const timer = window.setTimeout(() => update({ q: typed }), SEARCH_DELAY_MS);
+    const timer = window.setTimeout(() => { setSentQuery(typed); update({ q: typed }); }, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [search, query, update]);
+
+  // El periodo tal como se le pide al servidor; vale para las dos pestañas.
+  const requestPeriod = useMemo(
+    () => (period === 'custom' ? { dateFrom: from, dateTo: to } : period === 'all' ? {} : { period }),
+    [period, from, to],
+  );
 
   // Está cargando mientras lo último que llegó no sea lo que se pide ahora.
   const queryKey = JSON.stringify([page, limit, period, from, to, method, type, query, showVoided, attempt]);
   const [settledKey, setSettledKey] = useState<string | null>(null);
+  const [resultKey, setResultKey] = useState<string | null>(null);
   const loading = tab === 'payments' && settledKey !== queryKey;
 
   useEffect(() => {
@@ -102,7 +111,7 @@ export function PaymentsAdminPage() {
     let cancelled = false;
     paymentsService.getPayments({
       page, limit,
-      ...(period === 'custom' ? { dateFrom: from, dateTo: to } : period === 'all' ? {} : { period }),
+      ...requestPeriod,
       paymentMethod: method || undefined,
       paymentType: type || undefined,
       search: query || undefined,
@@ -111,6 +120,7 @@ export function PaymentsAdminPage() {
       .then((response) => {
         if (cancelled) return;
         setResult(response);
+        setResultKey(queryKey);
         setError(null);
         // La página pedida ya no existe (se anuló un pago o cambió un filtro): a la última.
         if (response.data.length === 0 && response.pagination.total > 0 && page > response.pagination.totalPages) {
@@ -126,6 +136,8 @@ export function PaymentsAdminPage() {
 
   const loaded = result !== null;
   const list = result ?? EMPTY;
+  // Si la consulta falló, lo que hay en pantalla es de otros filtros: no se muestra como si fuera de estos.
+  const stale = !!error && resultKey !== queryKey;
 
   const choosePeriod = (choice: PeriodChoice) => {
     if (choice === 'custom') {
@@ -144,6 +156,10 @@ export function PaymentsAdminPage() {
   const filtered = !!query || !!method || !!type;
   const hasFilters = filtered || showVoided;
   const rangeLabel = rangeText(range);
+  // Lo que aplicó el servidor; en «Dinero devuelto» (que no trae las fechas), lo elegido.
+  const periodLabel = period === 'all' ? rangeText({ dateFrom: null, dateTo: null })
+    : tab === 'payments' && loaded && !stale ? rangeLabel
+      : PERIOD_OPTIONS.find((option) => option.value === period)?.label ?? '';
   const today = new Date();
 
   return (
@@ -163,6 +179,35 @@ export function PaymentsAdminPage() {
         )}
       </header>
 
+      {/* ── Periodo: lo primero, porque manda sobre los totales y la lista ── */}
+      <section className="pay-period" aria-label="Periodo">
+        <div className="pay-period__choices" role="group" aria-label="Periodo">
+          {PERIOD_OPTIONS.map(({ value, label }) => (
+            <button
+              key={value}
+              type="button"
+              className={`pay-period__choice${period === value ? ' pay-period__choice--active' : ''}`}
+              aria-pressed={period === value}
+              data-testid={`payments-period-${value}`}
+              onClick={() => choosePeriod(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {period === 'custom' ? (
+          <div className="pay-period__dates">
+            <DatePicker label="Desde" value={from} onChange={(value) => changeDate('from', value)} maxDate={parseLocalDate(to)} />
+            <DatePicker label="Hasta" value={to} onChange={(value) => changeDate('to', value)} minDate={parseLocalDate(from)} maxDate={today} />
+          </div>
+        ) : (
+          <p className="pay-period__range" data-testid="payments-range">
+            <CalendarRange size={15} strokeWidth={2} aria-hidden="true" />
+            {periodLabel}
+          </p>
+        )}
+      </section>
+
       <div role="tablist" aria-label="Qué ver" className="pay-tabs">
         {([['payments', 'Cobros'], ['withdrawals', 'Dinero devuelto']] as const).map(([key, title]) => (
           <button
@@ -179,47 +224,18 @@ export function PaymentsAdminPage() {
         ))}
       </div>
 
-      {tab === 'withdrawals' && <WithdrawalsPanel />}
+      {tab === 'withdrawals' && <WithdrawalsPanel period={requestPeriod} />}
 
       {tab === 'payments' && (
         <>
-          {/* ── Periodo: lo primero, porque manda sobre los totales y la lista ── */}
-          <section className="pay-period" aria-label="Periodo">
-            <div className="pay-period__choices" role="group" aria-label="Periodo">
-              {PERIOD_OPTIONS.map(({ value, label }) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={`pay-period__choice${period === value ? ' pay-period__choice--active' : ''}`}
-                  aria-pressed={period === value}
-                  data-testid={`payments-period-${value}`}
-                  onClick={() => choosePeriod(value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            {period === 'custom' ? (
-              <div className="pay-period__dates">
-                <DatePicker label="Desde" value={from} onChange={(value) => changeDate('from', value)} maxDate={parseLocalDate(to)} />
-                <DatePicker label="Hasta" value={to} onChange={(value) => changeDate('to', value)} minDate={parseLocalDate(from)} maxDate={today} />
-              </div>
-            ) : (
-              <p className="pay-period__range" data-testid="payments-range">
-                <CalendarRange size={15} strokeWidth={2} aria-hidden="true" />
-                {loaded ? rangeLabel : ' '}
-              </p>
-            )}
-          </section>
-
-          <PaymentsSummary
+          {!stale && <PaymentsSummary
             totals={totals}
             rangeLabel={rangeLabel}
             filtered={filtered}
             loading={loading}
             onSeeBalancePayments={() => update({ method: 'account_credit' })}
-            onSeeWithdrawals={() => update({ tab: 'withdrawals' })}
-          />
+            onSeeWithdrawals={() => update({ tab: 'withdrawals', q: null, method: null, type: null, voided: null })}
+          />}
 
           {/* ── Lista ── */}
           <section className="pay-card pay-list" aria-label="Pagos">
@@ -282,7 +298,7 @@ export function PaymentsAdminPage() {
               </div>
             )}
 
-            {payments.length > 0 && (
+            {payments.length > 0 && !stale && (
               <div className={`pay-table-wrap${loading ? ' pay-table-wrap--loading' : ''}`}>
                 <table className="pay-table">
                   <thead>
@@ -305,7 +321,7 @@ export function PaymentsAdminPage() {
               </div>
             )}
 
-            {payments.length > 0 && (
+            {payments.length > 0 && !stale && (
               <Pagination
                 className="pager--in-card"
                 currentPage={pagination.page}
@@ -369,11 +385,10 @@ function PaymentRow({ payment: p, onVoid }: { payment: Payment; onVoid: () => vo
       className={classes}
       data-testid="payment-row"
       onClick={open}
-      onAuxClick={open}
+      onAuxClick={(e) => { if (e.button === 1) open(e); }}
       onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) open(e); }}
       tabIndex={destination ? 0 : undefined}
       title={destination?.label}
-      aria-label={destination ? `${destination.label}: pago de ${patientName}` : undefined}
     >
       <td className="pay-cell--date">{formatDate(p.paymentDate, { day: '2-digit', month: 'short', year: 'numeric' })}</td>
       <td className="sticky-col">
@@ -388,7 +403,7 @@ function PaymentRow({ payment: p, onVoid }: { payment: Payment; onVoid: () => vo
         <span className={`pay-badge${withBalance ? ' pay-badge--balance' : ''}`}>{paymentMethodLabel(p.paymentMethod)}</span>
       </td>
       <td>
-        <span className="pay-row__concept">{PAYMENT_TYPE_LABELS[p.paymentType] ?? p.paymentType}</span>
+        <span className="pay-row__concept">{paymentConcept(p)}</span>
         {p.paymentOrderId && <span className="pay-row__sub pay-row__order">#{p.paymentOrderId.slice(-8).toUpperCase()}</span>}
       </td>
       <td className="pay-cell--by">{fullName(p.createdBy) || '—'}</td>

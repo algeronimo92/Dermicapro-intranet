@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
-import { getPaymentTotals, monthsBeforeKey, parsePaymentListQuery, paymentListWhere, periodRange } from '../paymentListing';
+import { monthsBeforeKey, periodRange } from '../clinicPeriod';
+import { getPaymentTotals, parsePaymentListQuery, paymentListWhere } from '../paymentListing';
 
 const TODAY = '2026-12-09';
 const noFilters = parsePaymentListQuery({}, TODAY);
@@ -32,7 +33,7 @@ describe('filtros de la lista de pagos', () => {
     const bad = [
       { period: 'year' }, { dateFrom: '2026-13-01' }, { dateFrom: 'ayer' },
       { dateFrom: '2026-12-05', dateTo: '2026-12-01' }, { period: 'week', dateFrom: '2026-12-01' },
-      { paymentMethod: 'bitcoin' }, { paymentType: 'x' },
+      { paymentMethod: 'bitcoin' }, { paymentType: 'x' }, { patientId: ['a', 'b'] }, { dateFrom: ['2026-12-01'] },
     ];
     for (const query of bad) expect(() => parsePaymentListQuery(query, TODAY)).toThrow();
   });

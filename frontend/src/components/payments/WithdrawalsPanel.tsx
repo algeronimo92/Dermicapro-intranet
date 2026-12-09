@@ -5,6 +5,7 @@ import {
   balanceWithdrawalsService,
   WITHDRAWAL_METHODS,
   WithdrawalList,
+  WithdrawalListFilters,
   WithdrawalListItem,
   WithdrawalMethod,
 } from '../../services/balanceWithdrawals.service';
@@ -46,7 +47,10 @@ const label: React.CSSProperties = {
 
 const fullName = (person: { firstName: string; lastName: string }) => `${person.firstName} ${person.lastName}`.trim();
 
-export function WithdrawalsPanel() {
+type Period = Pick<WithdrawalListFilters, 'period' | 'dateFrom' | 'dateTo'>;
+const NO_PERIOD: Period = {};
+
+export function WithdrawalsPanel({ period = NO_PERIOD }: { period?: Period }) {
   const [list, setList] = useState<WithdrawalList>(EMPTY);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +72,7 @@ export function WithdrawalsPanel() {
     try {
       const result = await balanceWithdrawalsService.list({
         page, limit,
+        ...period,
         method: method || undefined,
         search: appliedSearch || undefined,
         includeVoided: showVoided || undefined,
@@ -82,12 +87,13 @@ export function WithdrawalsPanel() {
     } finally {
       if (request === latestRequest.current) setLoading(false);
     }
-  }, [page, limit, method, appliedSearch, showVoided]);
+  }, [page, limit, period, method, appliedSearch, showVoided]);
 
   useEffect(() => { load(); }, [load]);
 
   const applySearch = () => { setPage(1); setAppliedSearch(search.trim()); };
   const { data, pagination, totals } = list;
+  const hasPeriod = !!(period.period || period.dateFrom || period.dateTo);
   const hasFilters = !!appliedSearch || !!method || showVoided;
 
   return (
@@ -97,7 +103,7 @@ export function WithdrawalsPanel() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--spacing-md)' }}>
         {[
           { icon: <Banknote size={20} strokeWidth={1.75} color="var(--color-error)" />, title: 'Dinero devuelto', value: soles(totals.activeAmount), sub: 'no incluye retiros anulados', testId: 'withdrawals-total' },
-          { icon: <HandCoins size={20} strokeWidth={1.75} color="var(--color-primary-text)" />, title: 'Retiros', value: String(totals.activeCount), sub: hasFilters ? 'con los filtros aplicados' : 'en todo el historial' },
+          { icon: <HandCoins size={20} strokeWidth={1.75} color="var(--color-primary-text)" />, title: 'Retiros', value: String(totals.activeCount), sub: hasFilters ? 'con los filtros aplicados' : hasPeriod ? 'en el periodo elegido' : 'en todo el historial' },
           { icon: <Ban size={20} strokeWidth={1.75} color="var(--color-text-tertiary)" />, title: 'Anulados', value: String(totals.voidedCount), sub: showVoided ? 'visibles en la lista' : 'ocultos' },
         ].map(({ icon, title, value, sub, testId }) => (
           <div key={title} style={{ ...card, padding: 'var(--spacing-lg)', display: 'flex', alignItems: 'center', gap: 'var(--spacing-md)' }}>
@@ -161,7 +167,7 @@ export function WithdrawalsPanel() {
 
         {!loading && !error && data.length === 0 && (
           <p style={{ padding: 'var(--spacing-3xl)', margin: 0, textAlign: 'center', color: 'var(--color-text-tertiary)' }}>
-            {hasFilters ? 'Ningún retiro cumple esos filtros.' : 'Todavía no se ha devuelto dinero a ningún paciente.'}
+            {hasFilters ? 'Ningún retiro cumple esos filtros.' : hasPeriod ? 'No se devolvió dinero en este periodo.' : 'Todavía no se ha devuelto dinero a ningún paciente.'}
           </p>
         )}
 

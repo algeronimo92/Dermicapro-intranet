@@ -61,6 +61,10 @@ export interface WithdrawalListFilters {
   method?: WithdrawalMethod;
   search?: string;
   includeVoided?: boolean;
+  /** Periodo hecho que termina hoy, o dos días (YYYY-MM-DD) ambos incluidos: cuándo se entregó el dinero. */
+  period?: 'today' | 'week' | 'month' | '3months';
+  dateFrom?: string;
+  dateTo?: string;
 }
 
 export interface WithdrawalList {

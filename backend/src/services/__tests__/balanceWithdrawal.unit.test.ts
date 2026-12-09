@@ -232,12 +232,12 @@ describe('caja de hoy', () => {
 
 describe('los filtros de la lista de retiros', () => {
   it('sin nada: primera página de 15, sin anulados', () => {
-    expect(parseWithdrawalListFilters({})).toEqual({ page: 1, limit: 15, method: null, search: null, includeVoided: false });
+    expect(parseWithdrawalListFilters({})).toEqual({ page: 1, limit: 15, method: null, search: null, includeVoided: false, dateFrom: null, dateTo: null });
   });
 
   it('lee página, tamaño, método, búsqueda y «ver anulados»', () => {
     expect(parseWithdrawalListFilters({ page: '3', limit: '50', method: 'yape', search: '  ana  ', includeVoided: 'true' }))
-      .toEqual({ page: 3, limit: 50, method: 'yape', search: 'ana', includeVoided: true });
+      .toEqual({ page: 3, limit: 50, method: 'yape', search: 'ana', includeVoided: true, dateFrom: null, dateTo: null });
   });
 
   it('valores raros de página o tamaño caen al valor por defecto, y el tamaño tiene tope', () => {
@@ -245,6 +245,13 @@ describe('los filtros de la lista de retiros', () => {
     expect(parseWithdrawalListFilters({ page: 'abc', limit: '1e3' })).toMatchObject({ page: 1, limit: 15 });
     expect(parseWithdrawalListFilters({ limit: '5000' })).toMatchObject({ limit: 100 });
     expect(parseWithdrawalListFilters({ page: '999999999999999999999999' })).toMatchObject({ page: 1 });
+  });
+
+  it('el periodo son días de la clínica, por la fecha en que se entregó el dinero', () => {
+    const filters = parseWithdrawalListFilters({ dateFrom: '2026-12-01', dateTo: '2026-12-01' });
+    expect(withdrawalListWhere(filters).createdAt)
+      .toEqual({ gte: new Date('2026-12-01T05:00:00.000Z'), lt: new Date('2026-12-02T05:00:00.000Z') });
+    expect(() => parseWithdrawalListFilters({ dateFrom: '2026-12-05', dateTo: '2026-12-01' })).toThrow();
   });
 
   it('un método que no es de retiro se rechaza', () => {

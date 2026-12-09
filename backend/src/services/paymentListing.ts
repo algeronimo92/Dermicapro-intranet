@@ -1,7 +1,8 @@
 import { PaymentMethod, PaymentType, Prisma, PrismaClient } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
-import { clinicDayRange, clinicTodayKey, isValidDateString, shiftDateKey } from '../utils/dateUtils';
-import { COLLECTED_PAYMENTS } from './collectedPayments';
+import { clinicDayRange, clinicTodayKey } from '../utils/dateUtils';
+import { parseClinicPeriodQuery } from './clinicPeriod';
+import { COLLECTED_PAYMENTS, getPeriodCash, type PeriodCash } from './collectedPayments';
 
 /**
  * Lista de pagos de toda la clínica (pantalla Pagos, sólo administración) con
@@ -14,10 +15,6 @@ import { COLLECTED_PAYMENTS } from './collectedPayments';
 
 export const PAYMENT_PAGE_DEFAULT = 10;
 export const PAYMENT_PAGE_MAX = 100;
-
-/** Periodos hechos: siempre terminan hoy (día de la clínica). */
-export const PAYMENT_PERIODS = ['today', 'week', 'month', '3months'] as const;
-export type PaymentPeriod = typeof PAYMENT_PERIODS[number];
 
 const METHODS: readonly string[] = Object.values(PaymentMethod);
 const TYPES: readonly string[] = Object.values(PaymentType);
@@ -47,47 +44,19 @@ const positiveInt = (value: unknown, fallback: number): number => {
   return Number.isFinite(parsed) && parsed >= 1 && parsed <= 1_000_000 ? parsed : fallback;
 };
 
-/** El mismo día N meses atrás; si ese mes no lo tiene (31 → 30), su último día. */
-export function monthsBeforeKey(dateKey: string, months: number): string {
-  const [year, month, day] = dateKey.split('-').map(Number);
-  const first = new Date(Date.UTC(year, month - 1 - months, 1));
-  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${first.getUTCFullYear()}-${pad(first.getUTCMonth() + 1)}-${pad(Math.min(day, lastDay))}`;
-}
-
-/** Primer y último día de un periodo hecho: 7 días, un mes o tres meses que terminan hoy. */
-export function periodRange(period: PaymentPeriod, todayKey: string): { dateFrom: string; dateTo: string } {
-  const dateFrom = period === 'today' ? todayKey
-    : period === 'week' ? shiftDateKey(todayKey, -6)
-      : shiftDateKey(monthsBeforeKey(todayKey, period === 'month' ? 1 : 3), 1);
-  return { dateFrom, dateTo: todayKey };
-}
-
 export function parsePaymentListQuery(query: unknown, todayKey: string = clinicTodayKey()): PaymentListFilters {
   const raw = (query ?? {}) as Record<string, unknown>;
+  // Un filtro repetido (?patientId=a&patientId=b llega como lista) no se ignora: se rechaza.
+  for (const key of ['patientId', 'paymentOrderId', 'appointmentId', 'paymentType', 'paymentMethod', 'search']) {
+    if (raw[key] !== undefined && typeof raw[key] !== 'string') throw new AppError('Filtro no válido', 400);
+  }
 
   const paymentType = text(raw.paymentType);
   if (paymentType !== null && !TYPES.includes(paymentType)) throw new AppError('Tipo de pago no válido', 400);
   const paymentMethod = text(raw.paymentMethod);
   if (paymentMethod !== null && !METHODS.includes(paymentMethod)) throw new AppError('Método de pago no válido', 400);
 
-  const period = text(raw.period);
-  let dateFrom = text(raw.dateFrom);
-  let dateTo = text(raw.dateTo);
-  if (period !== null) {
-    if (!PAYMENT_PERIODS.includes(period as PaymentPeriod)) throw new AppError('Periodo no válido', 400);
-    if (dateFrom !== null || dateTo !== null) throw new AppError('Elija un periodo o un rango de fechas, no ambos', 400);
-    ({ dateFrom, dateTo } = periodRange(period as PaymentPeriod, todayKey));
-  }
-  for (const key of [dateFrom, dateTo]) {
-    if (key !== null && !(/^\d{4}-\d{2}-\d{2}$/.test(key) && isValidDateString(key))) {
-      throw new AppError('Fecha no válida (use AAAA-MM-DD)', 400);
-    }
-  }
-  if (dateFrom !== null && dateTo !== null && dateFrom > dateTo) {
-    throw new AppError('La fecha «desde» no puede ser posterior a la fecha «hasta»', 400);
-  }
+  const { dateFrom, dateTo } = parseClinicPeriodQuery(raw, todayKey);
 
   return {
     page: positiveInt(raw.page, 1),
@@ -145,38 +114,28 @@ export interface PaymentTotals {
    * lo cobrado por tratamientos, las ventas de productos (su propia tabla),
    * el dinero devuelto a pacientes y el neto = cobrado + productos − devuelto.
    */
-  period: { collected: number; productSales: number; withdrawn: number; net: number };
+  period: PeriodCash;
 }
 
 const toNumber = (value: Prisma.Decimal | null | undefined): number => (value ? Math.round(Number(value) * 100) / 100 : 0);
 
 export async function getPaymentTotals(db: PrismaClient, filters: ListWhereFilters): Promise<PaymentTotals> {
   const where = paymentListWhere(filters);
-  const range = clinicDayRange(filters.dateFrom ?? undefined, filters.dateTo ?? undefined);
-  const createdAt = range && (range.gte || range.lt) ? { createdAt: range } : {};
+  const range = clinicDayRange(filters.dateFrom ?? undefined, filters.dateTo ?? undefined) ?? {};
 
-  const paymentDate = range && (range.gte || range.lt) ? { paymentDate: range } : {};
-
-  const [byMethod, periodCollected, withdrawn, productSales] = await Promise.all([
+  const [byMethod, period] = await Promise.all([
     db.payment.groupBy({
       by: ['paymentMethod'],
       where: { ...where, voidedAt: null },
       _sum: { amountPaid: true },
       _count: true,
     }),
-    db.payment.aggregate({ where: { ...COLLECTED_PAYMENTS, ...paymentDate }, _sum: { amountPaid: true } }),
-    db.balanceWithdrawal.aggregate({ where: { ...createdAt, voidedAt: null }, _sum: { amount: true } }),
-    db.productSale.aggregate({ where: { ...createdAt, voidedAt: null }, _sum: { total: true } }),
+    getPeriodCash(db, range),
   ]);
 
   const excluded = (COLLECTED_PAYMENTS.paymentMethod as { not: PaymentMethod }).not;
   const balance = byMethod.find((row) => row.paymentMethod === excluded);
   const real = byMethod.filter((row) => row.paymentMethod !== excluded);
-  const period = {
-    collected: toNumber(periodCollected._sum.amountPaid),
-    productSales: toNumber(productSales._sum.total),
-    withdrawn: toNumber(withdrawn._sum.amount),
-  };
   const rank = (method: string) => (METHOD_ORDER.includes(method) ? METHOD_ORDER.indexOf(method) : METHOD_ORDER.length);
 
   return {
@@ -187,6 +146,6 @@ export async function getPaymentTotals(db: PrismaClient, filters: ListWhereFilte
     byMethod: real
       .map((row) => ({ method: row.paymentMethod as string, amount: toNumber(row._sum.amountPaid), count: row._count }))
       .sort((a, b) => rank(a.method) - rank(b.method)),
-    period: { ...period, net: Math.round((period.collected + period.productSales - period.withdrawn) * 100) / 100 },
+    period,
   };
 }

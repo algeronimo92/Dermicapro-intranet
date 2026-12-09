@@ -17,10 +17,18 @@ export const PAYMENT_TYPE_LABELS: Record<string, string> = {
   payment_order_payment: 'Orden de pago',
   reservation: 'Reserva',
   service_payment: 'Servicio',
-  account_credit: 'Recarga de saldo',
+  account_credit: 'Abono a saldo',
   penalty: 'Penalidad',
   other: 'Otro',
 };
+
+const GOLDEN_OFFER_NOTE = 'Separación de golden offer';
+
+/** El concepto de un pago: su tipo, salvo la separación de una golden offer (se guarda como abono a saldo). */
+export const paymentConcept = (payment: { paymentType: string; notes?: string | null }): string =>
+  (payment.paymentType === 'account_credit' && payment.notes?.startsWith(GOLDEN_OFFER_NOTE)
+    ? GOLDEN_OFFER_NOTE
+    : PAYMENT_TYPE_LABELS[payment.paymentType] ?? payment.paymentType);
 
 /** Las fechas que aplicó el servidor, en palabras. */
 export function rangeText(range: { dateFrom: string | null; dateTo: string | null }): string {
