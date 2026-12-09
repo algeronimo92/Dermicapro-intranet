@@ -12,43 +12,23 @@ import {
   validateNewPayment,
   voidPayment as voidPaymentInTransaction,
 } from '../services/payments.service';
+import { getPaymentTotals, parsePaymentListQuery, paymentListWhere } from '../services/paymentListing';
 
 export const getAllPayments = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { page = '1', limit = '10', patientId, paymentOrderId, appointmentId, paymentType, includeVoided } = req.query;
-
-    const skip = (parseInt(page as string) - 1) * parseInt(limit as string);
-    const take = parseInt(limit as string);
-
-    const where: any = {};
+    const filters = parsePaymentListQuery(req.query);
+    const skip = (filters.page - 1) * filters.limit;
+    const take = filters.limit;
 
     // Por defecto excluye anulados; pasar includeVoided=true para verlos todos
-    if (includeVoided !== 'true') {
-      where.voidedAt = null;
-    }
+    const where = { ...paymentListWhere(filters), ...(filters.includeVoided ? {} : { voidedAt: null }) };
 
-    if (patientId) {
-      where.patientId = patientId;
-    }
-
-    if (paymentOrderId) {
-      where.paymentOrderId = paymentOrderId;
-    }
-
-    if (appointmentId) {
-      where.appointmentId = appointmentId;
-    }
-
-    if (paymentType) {
-      where.paymentType = paymentType;
-    }
-
-    const [payments, total] = await Promise.all([
+    const [payments, total, totals] = await Promise.all([
       prisma.payment.findMany({
         where,
         skip,
         take,
-        orderBy: { paymentDate: 'desc' },
+        orderBy: [{ paymentDate: 'desc' }, { id: 'desc' }],
         include: {
           patient: {
             select: {
@@ -90,18 +70,26 @@ export const getAllPayments = async (req: Request, res: Response): Promise<void>
         },
       }),
       prisma.payment.count({ where }),
+      // De todo lo que cumple los filtros, no sólo de la página.
+      getPaymentTotals(prisma, filters),
     ]);
 
     res.json({
       data: payments,
       pagination: {
-        page: parseInt(page as string),
+        page: filters.page,
         limit: take,
         total,
         totalPages: Math.ceil(total / take),
       },
+      totals,
+      range: { dateFrom: filters.dateFrom, dateTo: filters.dateTo },
     });
   } catch (error) {
+    if (error instanceof AppError) {
+      res.status(error.statusCode).json({ error: error.message });
+      return;
+    }
     logUnexpectedError(req, error);
     res.status(500).json({ error: 'Error al obtener pagos' });
   }

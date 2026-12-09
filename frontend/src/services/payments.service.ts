@@ -18,9 +18,38 @@ export interface PaymentsFilters {
   paymentOrderId?: string;
   appointmentId?: string;
   paymentType?: string;
+  paymentMethod?: string;
+  /** Nombre, apellido o DNI del paciente. */
+  search?: string;
+  /** Periodo hecho que termina hoy (día de la clínica). No se combina con dateFrom/dateTo. */
+  period?: PaymentPeriod;
+  /** Días (YYYY-MM-DD), ambos incluidos. */
+  dateFrom?: string;
+  dateTo?: string;
   page?: number;
   limit?: number;
   includeVoided?: boolean;
+}
+
+export type PaymentPeriod = 'today' | 'week' | 'month' | '3months';
+
+/** Totales de todo lo que cumple los filtros (no sólo de la página). Los calcula el servidor. */
+export interface PaymentTotals {
+  /** Dinero que entró: no incluye anulados ni pagos hechos con saldo a favor. */
+  collected: number;
+  collectedCount: number;
+  /** Pagado con saldo a favor: no es ingreso. */
+  paidWithBalance: number;
+  paidWithBalanceCount: number;
+  byMethod: { method: string; amount: number; count: number }[];
+  /** El cuadre del periodo, sólo por fechas (no cambia con paciente, método ni tipo). */
+  period: { collected: number; productSales: number; withdrawn: number; net: number };
+}
+
+export interface PaymentList extends PaginatedResponse<Payment> {
+  totals: PaymentTotals;
+  /** Las fechas que aplicó el servidor (null = sin límite). */
+  range: { dateFrom: string | null; dateTo: string | null };
 }
 
 /** Corrección de un pago de una orden: el monto y el método correctos, y por qué se corrige. */
@@ -37,8 +66,8 @@ export const paymentsService = {
     return response.data;
   },
 
-  async getPayments(filters?: PaymentsFilters): Promise<PaginatedResponse<Payment>> {
-    const response = await api.get<PaginatedResponse<Payment>>('/payments', { params: filters });
+  async getPayments(filters?: PaymentsFilters): Promise<PaymentList> {
+    const response = await api.get<PaymentList>('/payments', { params: filters });
     return response.data;
   },
 

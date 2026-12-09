@@ -329,6 +329,3 @@ select.form-control,
   background: var(--color-bg-secondary);
 }
 
-.payments-filter-select {
-  min-width: 160px;
-}
