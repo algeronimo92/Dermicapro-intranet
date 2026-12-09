@@ -12,6 +12,7 @@ import {
   validateNewPayment,
   voidPayment as voidPaymentInTransaction,
 } from '../services/payments.service';
+import { getAppointmentSalesSummary } from '../services/appointmentSales.service';
 import { getPaymentTotals, parsePaymentListQuery, paymentListWhere } from '../services/paymentListing';
 
 export const getAllPayments = async (req: Request, res: Response): Promise<void> => {
@@ -23,7 +24,7 @@ export const getAllPayments = async (req: Request, res: Response): Promise<void>
     // Por defecto excluye anulados; pasar includeVoided=true para verlos todos
     const where = { ...paymentListWhere(filters), ...(filters.includeVoided ? {} : { voidedAt: null }) };
 
-    const [payments, total, totals] = await Promise.all([
+    const [payments, total, totals, appointmentSales] = await Promise.all([
       prisma.payment.findMany({
         where,
         skip,
@@ -72,6 +73,8 @@ export const getAllPayments = async (req: Request, res: Response): Promise<void>
       prisma.payment.count({ where }),
       // De todo lo que cumple los filtros, no sólo de la página.
       getPaymentTotals(prisma, filters),
+      // Lo separado en las citas del periodo y lo vendido en cabina (sólo por fechas).
+      getAppointmentSalesSummary(prisma, filters),
     ]);
 
     res.json({
@@ -83,6 +86,7 @@ export const getAllPayments = async (req: Request, res: Response): Promise<void>
         totalPages: Math.ceil(total / take),
       },
       totals,
+      appointmentSales,
       range: { dateFrom: filters.dateFrom, dateTo: filters.dateTo },
     });
   } catch (error) {
