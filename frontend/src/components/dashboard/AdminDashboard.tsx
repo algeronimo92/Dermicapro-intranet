@@ -1,6 +1,7 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import {
-  TrendingUp, Clock, CheckCircle, BarChart2,
+  TrendingUp, Clock, BarChart2, Package, Undo2, Wallet, ArrowRight,
   Calendar, CalendarDays, CalendarRange,
   ShoppingBag, Banknote, CreditCard, Users,
   Activity, Gauge,
@@ -60,19 +61,37 @@ const formatCount = (value: number) => value.toLocaleString('es-PE');
 interface AdminDashboardProps {
   data: AdminDashboardData | null;
   isLoading: boolean;
+  /** El período elegido en el tablero: decide a qué período de Pagos lleva el enlace */
+  period?: 'today' | 'week' | 'month' | 'year';
 }
 
-const computeRevenueTrend = (monthly: Array<{ month: string; amount: number }>) => {
-  if (!monthly || monthly.length < 2) return undefined;
-  const sorted = [...monthly].sort((a, b) => a.month.localeCompare(b.month));
-  const current  = sorted[sorted.length - 1].amount;
-  const previous = sorted[sorted.length - 2].amount;
-  if (previous === 0) return undefined;
-  const change = Math.round(((current - previous) / previous) * 100);
+/** Pagos tiene los mismos periodos hechos salvo el año: ese se abre con las fechas que sumó el servidor */
+const paymentsLink = (
+  period: AdminDashboardProps['period'],
+  financials: AdminDashboardData['financials'],
+): string => {
+  if (period && period !== 'year') return `/payments?period=${period}`;
+  return financials.dateFrom && financials.dateTo
+    ? `/payments?from=${financials.dateFrom}&to=${financials.dateTo}`
+    : '/payments';
+};
+
+/** Con qué período se compara lo cobrado: siempre uno del mismo tamaño */
+const TREND_LABELS: Record<NonNullable<AdminDashboardProps['period']>, string> = {
+  today: 'vs ayer',
+  week: 'vs los 7 días anteriores',
+  month: 'vs el mes anterior',
+  year: 'vs el año anterior',
+};
+
+/** Cuánto subió o bajó lo cobrado frente al período anterior; sin dato anterior no se muestra */
+const computeCollectedTrend = (collected: number, previous: number | undefined) => {
+  if (!previous || previous <= 0) return undefined;
+  const change = Math.round(((collected - previous) / previous) * 100);
   return { value: Math.abs(change), isPositive: change >= 0 };
 };
 
-export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading }) => {
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading, period }) => {
   const chart = useChartTheme();
   const ACTIVITY_COLORS = chart.series;
 
@@ -88,7 +107,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
 
   const formatCurrency = formatPEN;
 
-  const revenueTrend = computeRevenueTrend(data.financials.monthlyRevenue);
+  const revenueTrend = computeCollectedTrend(data.financials.collected, data.financials.previousCollected);
 
   // Puede faltar si el backend aún no expone la sección de ritmo
   const activity = data.activity;
@@ -126,44 +145,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
         <h2 className="dashboard__section-title">Finanzas</h2>
         <div className="stats-grid stats-grid--4">
           <StatCard
-            title="Ingresos Totales"
-            value={formatCurrency(data.financials.totalRevenue)}
+            title="Cobrado por tratamientos"
+            value={formatCurrency(data.financials.collected)}
             icon={<TrendingUp size={20} />}
             color="success"
             variant="solid"
             trend={revenueTrend}
+            trendLabel={TREND_LABELS[period ?? 'month']}
           />
           <StatCard
-            title="Pendiente"
-            value={formatCurrency(data.financials.pendingRevenue)}
-            icon={<Clock size={20} />}
-            color="warning"
-            variant="soft"
-          />
-          <StatCard
-            title="Pagado"
-            value={formatCurrency(data.financials.paidRevenue)}
-            icon={<CheckCircle size={20} />}
+            title="Ventas de productos"
+            value={formatCurrency(data.financials.productSales)}
+            icon={<Package size={20} />}
             color="primary"
             variant="soft"
           />
           <StatCard
-            title="Tasa de Pago"
-            value={`${data.financials.totalRevenue > 0
-              ? Math.round((data.financials.paidRevenue / data.financials.totalRevenue) * 100)
-              : 0}%`}
-            icon={<BarChart2 size={20} />}
+            title="Dinero devuelto"
+            value={formatCurrency(data.financials.withdrawn)}
+            icon={<Undo2 size={20} />}
+            color="warning"
+            variant="soft"
+          />
+          <StatCard
+            title="Neto que quedó"
+            value={formatCurrency(data.financials.net)}
+            subtitle="Cobrado + productos − devuelto"
+            icon={<Wallet size={20} />}
             color="info"
             variant="soft"
           />
         </div>
+        <Link className="dashboard__detail-link" to={paymentsLink(period, data.financials)}>
+          Ver detalle en Pagos <ArrowRight size={14} aria-hidden="true" />
+        </Link>
 
         {/* Tendencia ingresos + Métodos de pago */}
         <div className={`dashboard__charts-row${paymentMethodPieData.length === 0 ? ' dashboard__charts-row--full' : ''}`}>
           <RevenueChart
             data={data.financials.monthlyRevenue}
             title="Tendencia de ingresos"
-            subtitle="Ingresos cobrados por mes"
+            subtitle="Cobrado por tratamientos, por mes"
             height={260}
           />
           {paymentMethodPieData.length > 0 && (
@@ -195,7 +217,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
 
           <div className="stats-grid stats-grid--4">
             <StatCard
-              title="Ventas de Hoy"
+              title="Vendido hoy"
               value={formatCurrency(activity.summary.todaySold)}
               subtitle={`Cobrado hoy: ${formatCurrency(activity.summary.todayCollected)}`}
               icon={<Activity size={20} />}
@@ -203,9 +225,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
               variant="solid"
             />
             <StatCard
-              title="Ventas de la Semana"
+              title="Vendido esta semana (lun–hoy)"
               value={formatCurrency(activity.summary.weekSold)}
-              subtitle={`Cobrado: ${formatCurrency(activity.summary.weekCollected)}`}
+              subtitle={`Cobrado esta semana (lun–hoy): ${formatCurrency(activity.summary.weekCollected)}`}
               icon={<CalendarRange size={20} />}
               color="primary"
               variant="soft"

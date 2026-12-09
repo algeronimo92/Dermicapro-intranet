@@ -46,8 +46,55 @@ export interface PaymentTotals {
   period: { collected: number; productSales: number; withdrawn: number; net: number };
 }
 
+/** Una venta o un cambio hecho en cabina durante una cita. */
+export interface CabinEvent {
+  appointmentId: string;
+  appointmentDate: string;
+  patientName: string;
+  kind: 'extra' | 'upgrade' | 'downgrade' | 'same';
+  how: 'sale' | 'replaced' | 'package_change';
+  goldenOffer: boolean;
+  from: { label: string; price: number } | null;
+  to: { label: string; price: number };
+  difference: number;
+  sellerName: string | null;
+}
+
+/**
+ * Lo que se esperaba según las citas del periodo y lo que pasó en cabina. Son
+ * precios de tratamientos por fecha de cita, no dinero cobrado.
+ */
+export interface AppointmentSales {
+  trackedSince: string | null;
+  partlyUntracked: boolean;
+  appointments: { attended: number; pending: number; noShow: number; cancelled: number; continuation: number };
+  expected: {
+    amount: number; treatments: number; appointments: number;
+    attendedAmount: number; pendingAmount: number; pendingAppointments: number;
+  };
+  missed: { amount: number; treatments: number; appointments: number };
+  cabin: {
+    appointmentsBase: number;
+    appointmentsWithSale: number;
+    upselling: { count: number; amount: number };
+    extras: { count: number; amount: number };
+    upgrades: { count: number; amount: number };
+    downgrades: { count: number; amount: number };
+    sameValue: { count: number };
+    goldenOffers: number;
+    aboveBooked: number;
+    bySeller: { userId: string; name: string; upsells: number; amount: number; downgrades: number }[];
+  };
+  dropped: { count: number; amount: number };
+  finalAmount: number;
+  events: CabinEvent[];
+  eventsTotal: number;
+}
+
 export interface PaymentList extends PaginatedResponse<Payment> {
   totals: PaymentTotals;
+  /** Sólo por fechas: no cambia con paciente, método ni tipo. */
+  appointmentSales?: AppointmentSales;
   /** Las fechas que aplicó el servidor (null = sin límite). */
   range: { dateFrom: string | null; dateTo: string | null };
 }

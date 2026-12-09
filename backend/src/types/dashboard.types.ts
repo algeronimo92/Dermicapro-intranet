@@ -55,6 +55,7 @@ export interface ActivityMetrics {
     todayCollected: number;
     todayScheduled: number;
     todayAttended: number;
+    // week*: semana en curso, del lunes a hoy (no depende del período elegido)
     weekSold: number;
     weekCollected: number;
     weekScheduled: number;
@@ -140,9 +141,25 @@ export interface CashBoxDay {
 // ============================================
 export interface AdminDashboardData {
   financials: {
-    totalRevenue: number;
-    pendingRevenue: number;
-    paidRevenue: number;
+    /**
+     * El dinero del período, igual que la pantalla Pagos: cobrado por
+     * tratamientos (pagos no anulados ni hechos con saldo, por fecha de pago),
+     * ventas de productos, dinero devuelto a pacientes y neto = cobrado +
+     * productos − devuelto.
+     */
+    collected: number;
+    productSales: number;
+    withdrawn: number;
+    net: number;
+    /**
+     * Cobrado por tratamientos en el período anterior del mismo tamaño (ayer,
+     * los 7 días anteriores, el mes anterior o los doce meses anteriores).
+     */
+    previousCollected: number;
+    /** Días de la clínica que se sumaron (YYYY-MM-DD), ambos incluidos. */
+    dateFrom: string;
+    dateTo: string;
+    /** Cobrado por tratamientos por mes de la clínica. */
     monthlyRevenue: Array<{ month: string; amount: number }>;
     paymentsByMethod: Array<{ method: string; amount: number }>;
   };
@@ -247,6 +264,7 @@ export interface AssistantDashboardData {
 export interface SalesDashboardData {
   sales: {
     totalOrders: number;
+    /** Vendido: valor de los paquetes vendidos (no dinero cobrado). */
     totalRevenue: number;
     monthlyRevenue: Array<{ month: string; amount: number }>;
   };

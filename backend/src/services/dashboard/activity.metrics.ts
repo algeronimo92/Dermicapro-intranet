@@ -15,6 +15,7 @@ import {
   weekStartKey,
 } from '../../utils/dateUtils';
 import { COLLECTED_PAYMENTS } from '../collectedPayments';
+import { rollingPeriodKeys, RollingPeriod } from '../clinicPeriod';
 
 type Decimal = Prisma.Decimal;
 
@@ -24,13 +25,7 @@ const WEEKDAY_LABELS = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 /** Máximo de puntos en la serie diaria: un año de barras diarias es ilegible */
 const MAX_DAILY_POINTS = 92;
 
-/** Días cubiertos por cada período; todos terminan hoy */
-const PERIOD_DAYS: Record<string, number> = {
-  today: 1,
-  week: 7,
-  month: 30,
-  year: 365,
-};
+const KNOWN_PERIODS: RollingPeriod[] = ['today', 'week', 'month', 'year'];
 
 /** Acumulador mutable por día antes de convertirse en DailyActivityPoint */
 interface DayBucket {
@@ -68,13 +63,19 @@ export class ActivityMetricsService {
 
   async getActivity(period?: string): Promise<ActivityMetrics> {
     const todayKey = clinicTodayKey();
-    const periodDays = PERIOD_DAYS[period ?? 'month'] ?? PERIOD_DAYS.month;
-    const startKey = shiftDateKey(todayKey, -(periodDays - 1));
+    // Los mismos días que suman las tarjetas de Finanzas y la pantalla Pagos
+    // (7 días, un mes o doce meses de calendario que terminan hoy).
+    const rolling = KNOWN_PERIODS.includes(period as RollingPeriod) ? (period as RollingPeriod) : 'month';
+    const startKey = rollingPeriodKeys(rolling, todayKey).dateFrom;
+    // «Esta semana» es siempre del lunes a hoy, aunque el período elegido sea
+    // más corto (Hoy): se lee desde el lunes y sólo las series se recortan.
+    const currentWeekStart = weekStartKey(todayKey);
+    const queryStartKey = currentWeekStart < startKey ? currentWeekStart : startKey;
 
     // Rango UTC alineado a los límites del día en la clínica. El fin es
     // exclusivo e incluye el día de hoy completo, para que las citas ya
     // agendadas para más tarde también cuenten como "agendadas hoy".
-    const rangeStart = clinicDayStartUtc(startKey);
+    const rangeStart = clinicDayStartUtc(queryStartKey);
     const rangeEnd = clinicDayStartUtc(shiftDateKey(todayKey, 1));
 
     const [serviceInstances, payments, appointments] = await Promise.all([
@@ -99,7 +100,7 @@ export class ActivityMetricsService {
     // los gráficos muestren los huecos en lugar de comprimirlos.
     const dayKeys = enumerateDateKeys(startKey, todayKey);
     const buckets = new Map<string, DayBucket>(
-      dayKeys.map((key) => [key, emptyBucket()])
+      enumerateDateKeys(queryStartKey, todayKey).map((key) => [key, emptyBucket()])
     );
 
     for (const instance of serviceInstances) {
@@ -253,9 +254,8 @@ export class ActivityMetricsService {
   ): ActivityMetrics['summary'] {
     const today = buckets.get(todayKey) ?? emptyBucket();
 
-    // Semana en curso: del lunes a hoy, recortada al período si este es menor
-    const currentWeekStart = weekStartKey(todayKey);
-    const weekKeys = dayKeys.filter((key) => key >= currentWeekStart);
+    // Semana en curso: del lunes a hoy, sea cual sea el período elegido
+    const weekKeys = enumerateDateKeys(weekStartKey(todayKey), todayKey);
 
     const sum = (keys: string[], pick: (bucket: DayBucket) => number) =>
       keys.reduce((total, key) => total + pick(buckets.get(key)!), 0);

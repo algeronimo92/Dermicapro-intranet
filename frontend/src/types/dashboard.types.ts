@@ -141,9 +141,24 @@ export interface CashBoxProductSales {
 // ============================================
 export interface AdminDashboardData {
   financials: {
-    totalRevenue: number;
-    pendingRevenue: number;
-    paidRevenue: number;
+    /**
+     * El dinero del período, igual que la pantalla Pagos: cobrado por
+     * tratamientos, ventas de productos, dinero devuelto a pacientes y
+     * neto = cobrado + productos − devuelto.
+     */
+    collected: number;
+    productSales: number;
+    withdrawn: number;
+    net: number;
+    /**
+     * Cobrado por tratamientos en el período anterior del mismo tamaño (ayer,
+     * los 7 días anteriores, el mes anterior o los doce meses anteriores).
+     */
+    previousCollected: number;
+    /** Días de la clínica que se sumaron (YYYY-MM-DD), ambos incluidos. */
+    dateFrom: string;
+    dateTo: string;
+    /** Cobrado por tratamientos por mes. */
     monthlyRevenue: Array<{ month: string; amount: number }>;
     paymentsByMethod: Array<{ method: string; amount: number }>;
   };
@@ -248,6 +263,7 @@ export interface AssistantDashboardData {
 export interface SalesDashboardData {
   sales: {
     totalOrders: number;
+    /** Vendido: valor de los paquetes vendidos (no dinero cobrado). */
     totalRevenue: number;
     monthlyRevenue: Array<{ month: string; amount: number }>;
   };

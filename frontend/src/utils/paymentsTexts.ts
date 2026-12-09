@@ -42,3 +42,22 @@ export function rangeText(range: { dateFrom: string | null; dateTo: string | nul
 /** Parte de un total, de 0 a 100, para el ancho de una barra. */
 export const shareOf = (amount: number, total: number): number =>
   (total > 0 ? Math.max(0, Math.min(100, (amount / total) * 100)) : 0);
+
+/** Con signo delante: «+ S/ 700.00», «− S/ 700.00». */
+export const signedSoles = (amount: number, format: (value: number) => string): string =>
+  `${amount < 0 ? '−' : '+'} ${format(Math.abs(amount))}`;
+
+interface CabinEventText {
+  kind: 'extra' | 'upgrade' | 'downgrade' | 'same';
+  how: 'sale' | 'replaced' | 'package_change';
+  goldenOffer: boolean;
+}
+
+/** Qué pasó en cabina, en dos o tres palabras. */
+export function cabinEventLabel(event: CabinEventText): string {
+  if (event.kind === 'extra') return event.goldenOffer ? 'Golden offer adicional' : 'Venta adicional';
+  const what = event.how === 'package_change' ? 'Cambio de paquete' : event.goldenOffer ? 'Cambio por golden offer' : 'Cambio de tratamiento';
+  if (event.kind === 'upgrade') return `${what} a más`;
+  if (event.kind === 'downgrade') return `${what} a menos`;
+  return `${what} del mismo valor`;
+}

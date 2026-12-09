@@ -23,7 +23,8 @@ function fakePrisma() {
   return { prisma, paymentCalls };
 }
 
-const range = { gte: new Date('2026-11-01'), lte: new Date('2026-11-30') };
+// `lt` es lo que usan las analíticas (días de la clínica: desde gte hasta antes de lt).
+const range = { gte: new Date('2026-11-01'), lte: new Date('2026-11-30'), lt: new Date('2026-12-01') };
 
 function expectOnlyCollected(calls: { where: unknown }[]) {
   expect(calls.length).toBeGreaterThan(0);
@@ -35,10 +36,11 @@ describe('ingresos cobrados', () => {
     expect(COLLECTED_PAYMENTS).toEqual({ voidedAt: null, paymentMethod: { not: 'account_credit' } });
   });
 
-  it('dashboard de administrador: ingresos por método', async () => {
+  it('dashboard de administrador: cobrado del período, por mes y por método', async () => {
     const { prisma, paymentCalls } = fakePrisma();
-    await (new AdminDashboardStrategy(prisma) as unknown as { getFinancials(r: typeof range): Promise<unknown> })
-      .getFinancials(range);
+    const days = { gte: range.gte, lt: range.lte };
+    await (new AdminDashboardStrategy(prisma) as unknown as { getFinancials(r: typeof days): Promise<unknown> })
+      .getFinancials(days);
     expectOnlyCollected(paymentCalls);
   });
 

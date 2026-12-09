@@ -98,7 +98,7 @@ export const DashboardPage: React.FC = () => {
       {(!error || data) && (
         <div className={`dashboard-body${isRefreshing ? ' dashboard-body--refreshing' : ''}`} aria-busy={busy}>
           {roleName === Role.admin && (
-            <AdminDashboard data={data as AdminDashboardData | null} isLoading={isLoading} />
+            <AdminDashboard data={data as AdminDashboardData | null} isLoading={isLoading} period={period} />
           )}
           {roleName === Role.medical_staff && (
             <MedicalDashboard data={data as MedicalDashboardData | null} isLoading={isLoading} />

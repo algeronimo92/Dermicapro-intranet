@@ -1,6 +1,16 @@
 import { PrismaClient } from '@prisma/client';
 import { AnalyticsFilters, TrendData } from '../../../types/analytics.types';
 import { IAnalyticsStrategy } from './IAnalyticsStrategy';
+import { AppError } from '../../../middlewares/errorHandler';
+import { clinicDaysToInstants, rollingPeriodKeys } from '../../clinicPeriod';
+import { clinicDateKey } from '../../../utils/dateUtils';
+
+/** Periodo de consulta: desde `gte` (incluido) hasta `lt` (sin incluir). */
+export interface AnalyticsRange { gte: Date; lt: Date }
+
+/** Mes (AAAA-MM) al que pertenece un instante en el calendario de la clínica. */
+export const clinicMonthKey = (date: Date): string => clinicDateKey(date).slice(0, 7);
+
 
 export abstract class BaseAnalyticsStrategy<T> implements IAnalyticsStrategy<T> {
   constructor(protected prisma: PrismaClient) {}
@@ -15,7 +25,7 @@ export abstract class BaseAnalyticsStrategy<T> implements IAnalyticsStrategy<T> 
 
   // Hook method (puede ser sobreescrito)
   protected async fetchData(
-    _dateRange: { gte: Date; lte: Date },
+    _dateRange: AnalyticsRange,
     _filters?: AnalyticsFilters
   ): Promise<any> {
     // Default implementation - las clases hijas pueden sobrescribir
@@ -27,46 +37,30 @@ export abstract class BaseAnalyticsStrategy<T> implements IAnalyticsStrategy<T> 
     return data as T;
   }
 
-  // Validación
+  // Validación: el periodo personalizado llega como dos días de la clínica (AAAA-MM-DD)
   validateFilters(filters?: AnalyticsFilters): void {
     if (filters?.period === 'custom') {
       if (!filters.startDate || !filters.endDate) {
-        throw new Error('El período personalizado requiere startDate y endDate');
+        throw new AppError('Elija la fecha de inicio y la fecha de fin', 400);
       }
       if (filters.startDate > filters.endDate) {
-        throw new Error('startDate debe ser anterior a endDate');
+        throw new AppError('La fecha de inicio no puede ser posterior a la fecha de fin', 400);
       }
     }
   }
 
-  // Helper: obtener rango de fechas
-  protected getDateRange(filters?: AnalyticsFilters): { gte: Date; lte: Date } {
-    // lte siempre es "ahora" — usar new Date() para no compartir referencia con gte
-    const lte = new Date();
-
+  /**
+   * El periodo en días de la clínica (America/Lima), ambos incluidos, igual que
+   * la pantalla Pagos: «hoy» es el día de la clínica, «semana» los últimos 7
+   * días, «mes» un mes de calendario y «año» doce, todos terminando hoy.
+   * Se consulta desde `gte` hasta antes de `lt` (inicio del día siguiente).
+   */
+  protected getDateRange(filters?: AnalyticsFilters, todayKey?: string): AnalyticsRange {
     if (filters?.period === 'custom') {
-      return { gte: filters.startDate!, lte: filters.endDate! };
+      return clinicDaysToInstants(filters.startDate!, filters.endDate!);
     }
-
-    // Calcular gte copiando lte para no mutar el objeto lte
-    const gte = new Date(lte);
-
-    switch (filters?.period) {
-      case 'today':
-        gte.setHours(0, 0, 0, 0);
-        break;
-      case 'week':
-        gte.setDate(gte.getDate() - 7);
-        break;
-      case 'year':
-        gte.setFullYear(gte.getFullYear() - 1);
-        break;
-      case 'month':
-      default:
-        gte.setMonth(gte.getMonth() - 1);
-    }
-
-    return { gte, lte };
+    const { dateFrom, dateTo } = rollingPeriodKeys(filters?.period ?? 'month', todayKey);
+    return clinicDaysToInstants(dateFrom, dateTo);
   }
 
   // Helper: convertir Decimal a number
@@ -89,7 +83,7 @@ export abstract class BaseAnalyticsStrategy<T> implements IAnalyticsStrategy<T> 
 
     data.forEach(item => {
       const date = item.createdAt || item.paymentDate || new Date();
-      const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+      const monthKey = clinicMonthKey(date);
 
       const current = grouped.get(monthKey) || 0;
       grouped.set(monthKey, current + 1);

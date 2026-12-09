@@ -42,7 +42,8 @@ export const ExecutiveSummary: React.FC<ExecutiveSummaryProps> = ({ filters }) =
       {/* KPIs Row */}
       <div className="anlx-kpi-grid">
         <KPICard
-          title="Ingresos Totales"
+          title="Cobrado por tratamientos"
+          subtitle="Sin ventas de productos ni pagos con saldo a favor"
           value={formatCurrency(data.kpis.totalRevenue)}
           color="success"
         />
@@ -67,8 +68,8 @@ export const ExecutiveSummary: React.FC<ExecutiveSummaryProps> = ({ filters }) =
       <div className="anlx-chart-grid anlx-chart-grid--wide">
         <TrendChart
           data={data.revenueTrend}
-          title="Tendencia de ingresos"
-          subtitle="Pagos registrados por mes"
+          title="Cobrado por tratamientos, por mes"
+          subtitle="Pagos por su fecha de pago"
         />
         <PieChart
           data={pieData}
@@ -82,7 +83,7 @@ export const ExecutiveSummary: React.FC<ExecutiveSummaryProps> = ({ filters }) =
         <RankingTable
           title="Top 5 Servicios"
           data={data.topServices.map(s => ({ id: s.id, name: s.name, value: s.revenue, count: s.count }))}
-          valueLabel="Ingresos"
+          valueLabel="Vendido"
           countLabel="Ventas"
         />
       </div>

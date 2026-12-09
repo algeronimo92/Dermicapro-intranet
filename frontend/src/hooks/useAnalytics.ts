@@ -51,8 +51,8 @@ export function useAnalytics<T>(
     };
   }, [
     filters?.period,
-    filters?.startDate instanceof Date ? filters.startDate.getTime() : filters?.startDate,
-    filters?.endDate instanceof Date ? filters.endDate.getTime() : filters?.endDate,
+    filters?.startDate,
+    filters?.endDate,
     filters?.serviceId,
     filters?.salesPersonId
   ]);

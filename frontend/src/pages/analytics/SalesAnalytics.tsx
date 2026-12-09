@@ -37,7 +37,7 @@ export const SalesAnalytics: React.FC<SalesAnalyticsProps> = ({ filters }) => {
           <div className="anlx-kpi-value">{data.overview.totalOrders}</div>
         </div>
         <div className="anlx-kpi-card anlx-kpi-card--success">
-          <div className="anlx-kpi-label">Ingresos Totales</div>
+          <div className="anlx-kpi-label">Total vendido</div>
           <div className="anlx-kpi-value">{fmt(data.overview.totalRevenue)}</div>
         </div>
         <div className="anlx-kpi-card anlx-kpi-card--accent">
@@ -52,9 +52,9 @@ export const SalesAnalytics: React.FC<SalesAnalyticsProps> = ({ filters }) => {
 
       {/* Charts */}
       <div className="anlx-chart-grid">
-        <ChartCard title="Top 10 servicios por ingresos">
+        <ChartCard title="Top 10 servicios por valor vendido">
           <AnlxBarChart
-            data={data.topServices} categoryKey="serviceName" valueKey="revenue" label="Ingresos"
+            data={data.topServices} categoryKey="serviceName" valueKey="revenue" label="Vendido"
             layout="vertical" valueFormatter={fmt} tickFormatter={formatPENTick}
           />
         </ChartCard>
@@ -74,7 +74,7 @@ export const SalesAnalytics: React.FC<SalesAnalyticsProps> = ({ filters }) => {
                 <th>#</th>
                 <th>Vendedor</th>
                 <th className="anlx-table__right">Órdenes</th>
-                <th className="anlx-table__right">Ingresos</th>
+                <th className="anlx-table__right">Vendido</th>
                 <th className="anlx-table__right">Comisiones</th>
               </tr>
             </thead>

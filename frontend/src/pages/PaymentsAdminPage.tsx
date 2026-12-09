@@ -7,6 +7,7 @@ import { DatePicker } from '../components/DatePicker';
 import { Pagination } from '../components/Pagination';
 import { Select } from '../components/Select';
 import { TableSkeleton } from '../components/ui/Skeleton';
+import { AppointmentSalesCard } from '../components/payments/AppointmentSalesCard';
 import { PaymentsSummary } from '../components/payments/PaymentsSummary';
 import { WithdrawalsPanel } from '../components/payments/WithdrawalsPanel';
 import { VoidPaymentModal } from '../components/VoidPaymentModal';
@@ -236,6 +237,9 @@ export function PaymentsAdminPage() {
             onSeeBalancePayments={() => update({ method: 'account_credit' })}
             onSeeWithdrawals={() => update({ tab: 'withdrawals', q: null, method: null, type: null, voided: null })}
           />}
+          {!stale && list.appointmentSales && (
+            <AppointmentSalesCard sales={list.appointmentSales} rangeLabel={rangeLabel} loading={loading} />
+          )}
 
           {/* ── Lista ── */}
           <section className="pay-card pay-list" aria-label="Pagos">

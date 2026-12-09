@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
+import { AnalyticsRange, BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
 import {
   AnalyticsFilters,
   OperationsAnalyticsData,
@@ -35,17 +35,13 @@ export class OperationsAnalyticsStrategy extends BaseAnalyticsStrategy<Operation
     };
   }
 
-  private async getAppointmentsStats(dateRange: {
-    gte: Date;
-    lte: Date;
-  }): Promise<OperationsAnalyticsData['appointments']> {
+  private async getAppointmentsStats(dateRange: AnalyticsRange): Promise<OperationsAnalyticsData['appointments']> {
     const appointmentsByStatus = await this.prisma.appointment.groupBy({
       by: ['status'],
       _count: true,
       where: {
         scheduledDate: {
-          gte: dateRange.gte,
-          lte: dateRange.lte,
+          gte: dateRange.gte, lt: dateRange.lt,
         },
       },
     });
@@ -75,16 +71,12 @@ export class OperationsAnalyticsStrategy extends BaseAnalyticsStrategy<Operation
     };
   }
 
-  private async getSchedulingData(dateRange: {
-    gte: Date;
-    lte: Date;
-  }): Promise<OperationsAnalyticsData['scheduling']> {
+  private async getSchedulingData(dateRange: AnalyticsRange): Promise<OperationsAnalyticsData['scheduling']> {
     // Obtener todas las citas en el rango
     const appointments = await this.prisma.appointment.findMany({
       where: {
         scheduledDate: {
-          gte: dateRange.gte,
-          lte: dateRange.lte,
+          gte: dateRange.gte, lt: dateRange.lt,
         },
       },
       select: {
@@ -131,15 +123,11 @@ export class OperationsAnalyticsStrategy extends BaseAnalyticsStrategy<Operation
     };
   }
 
-  private async getUtilizationData(dateRange: {
-    gte: Date;
-    lte: Date;
-  }): Promise<OperationsAnalyticsData['utilization']> {
+  private async getUtilizationData(dateRange: AnalyticsRange): Promise<OperationsAnalyticsData['utilization']> {
     const appointments = await this.prisma.appointment.findMany({
       where: {
         scheduledDate: {
-          gte: dateRange.gte,
-          lte: dateRange.lte,
+          gte: dateRange.gte, lt: dateRange.lt,
         },
       },
       select: {
@@ -156,7 +144,7 @@ export class OperationsAnalyticsStrategy extends BaseAnalyticsStrategy<Operation
 
     // Calcular tasa de utilización (asumiendo 8 horas laborales por día)
     const totalDays = Math.ceil(
-      (dateRange.lte.getTime() - dateRange.gte.getTime()) /
+      (dateRange.lt.getTime() - dateRange.gte.getTime()) /
         (1000 * 60 * 60 * 24)
     );
     const totalAvailableSlots = totalDays * 8 * 4; // 8 horas * 4 slots por hora

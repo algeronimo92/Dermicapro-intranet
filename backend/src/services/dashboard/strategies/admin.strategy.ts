@@ -1,4 +1,4 @@
-import { BaseDashboardStrategy } from './base.strategy';
+import { BaseDashboardStrategy, DateRange, PeriodKeys } from './base.strategy';
 import {
   AdminDashboardData,
   DashboardFilters,
@@ -6,7 +6,9 @@ import {
 import { ActivityMetricsService } from '../activity.metrics';
 import { CashBoxMetricsService } from '../cashBox.metrics';
 import { Prisma, PrismaClient } from '@prisma/client';
-import { COLLECTED_PAYMENTS } from '../../collectedPayments';
+import { COLLECTED_PAYMENTS, getPeriodCash } from '../../collectedPayments';
+import { clinicDaysToInstants } from '../../clinicPeriod';
+import { clinicDateKey, enumerateDateKeys } from '../../../utils/dateUtils';
 import { EARNED_COMMISSION_STATUSES } from '../../commission.service';
 type Decimal = Prisma.Decimal;
 
@@ -28,16 +30,17 @@ export class AdminDashboardStrategy extends BaseDashboardStrategy {
     _userId: string,
     filters?: DashboardFilters
   ): Promise<AdminDashboardData> {
-    const dateRange = this.getDateRange(filters?.period);
+    const periodKeys = this.getPeriodKeys(filters?.period);
+    const dateRange = clinicDaysToInstants(periodKeys.dateFrom, periodKeys.dateTo);
 
     // Ejecutar todas las queries en paralelo para mejor performance
     const [financials, appointments, sales, commissions, patients, activity, cashToday] =
       await Promise.all([
-        this.getFinancials(dateRange),
+        this.getFinancials(dateRange, periodKeys, filters?.period),
         this.getAppointments(dateRange),
         this.getSales(dateRange),
         this.getCommissions(dateRange),
-        this.getPatients(dateRange, filters?.period),
+        this.getPatients(dateRange, periodKeys, filters?.period),
         this.activityMetrics.getActivity(filters?.period),
         this.cashBoxMetrics.getToday(),
       ]);
@@ -54,71 +57,51 @@ export class AdminDashboardStrategy extends BaseDashboardStrategy {
   }
 
   /**
-   * Obtiene datos financieros: ingresos totales, pendientes, pagados y por mes
+   * El dinero del período, con la misma definición que la pantalla Pagos
+   * (`getPeriodCash`): lo cobrado por tratamientos, las ventas de productos, lo
+   * devuelto a pacientes y el neto. Nada de totales de órdenes: una orden
+   * dice lo que se facturó, no lo que entró.
    */
-  private async getFinancials(dateRange: { gte: Date; lte: Date }) {
-    // Aggregate de órdenes de pago agrupadas por estado
-    const paymentOrdersByStatus = await this.prisma.paymentOrder.groupBy({
-      by: ['status'],
-      _sum: { totalAmount: true },
-      where: {
-        createdAt: dateRange,
-      },
-    });
-
-    // Ingresos mensuales para el gráfico
-    const monthlyPaymentOrders = await this.prisma.paymentOrder.groupBy({
-      by: ['createdAt'],
-      _sum: { totalAmount: true },
-      where: {
-        createdAt: dateRange,
-      },
-      orderBy: { createdAt: 'asc' },
-    });
-
-    // Calcular totales
-    const totalRevenue = paymentOrdersByStatus.reduce(
-      (sum, po) => sum + this.decimalToNumber(po._sum.totalAmount),
-      0
-    );
-
-    const pendingRevenue =
-      this.decimalToNumber(
-        paymentOrdersByStatus.find((i) => i.status === 'pending')?._sum.totalAmount
-      ) || 0;
-
-    const paidRevenue =
-      this.decimalToNumber(
-        paymentOrdersByStatus.find((i) => i.status === 'paid')?._sum.totalAmount
-      ) || 0;
-
-    // Ingresos agrupados por método de pago. Por fecha del pago, como la caja
-    // y las analíticas: un pago corregido conserva la fecha del original aunque
-    // se haya registrado después.
-    const rawPaymentsByMethod = await this.prisma.payment.groupBy({
-      by: ['paymentMethod'],
-      _sum: { amountPaid: true },
-      where: { ...COLLECTED_PAYMENTS, paymentDate: dateRange },
-    });
-
-    const paymentsByMethod = rawPaymentsByMethod.map((p) => ({
-      method: p.paymentMethod,
-      amount: this.decimalToNumber(p._sum.amountPaid),
-    }));
+  private async getFinancials(dateRange: DateRange, periodKeys?: PeriodKeys, period?: string) {
+    const previousKeys = this.getPreviousPeriodKeys(period);
+    const [cash, previousCash, payments, rawPaymentsByMethod] = await Promise.all([
+      getPeriodCash(this.prisma, dateRange),
+      // El período anterior del mismo tamaño, para que la tendencia de
+      // «Cobrado por tratamientos» compare períodos iguales.
+      getPeriodCash(this.prisma, clinicDaysToInstants(previousKeys.dateFrom, previousKeys.dateTo)),
+      // Cobrado por mes de la clínica, por fecha del pago (un pago corregido
+      // conserva la fecha del original aunque se haya registrado después).
+      this.prisma.payment.findMany({
+        where: { ...COLLECTED_PAYMENTS, paymentDate: dateRange },
+        select: { paymentDate: true, amountPaid: true },
+      }),
+      this.prisma.payment.groupBy({
+        by: ['paymentMethod'],
+        _sum: { amountPaid: true },
+        where: { ...COLLECTED_PAYMENTS, paymentDate: dateRange },
+      }),
+    ]);
 
     return {
-      totalRevenue,
-      pendingRevenue,
-      paidRevenue,
-      monthlyRevenue: this.groupByMonth(monthlyPaymentOrders),
-      paymentsByMethod,
+      ...cash,
+      previousCollected: previousCash.collected,
+      // Los días que se sumaron, para que el enlace a Pagos abra el mismo período.
+      dateFrom: periodKeys?.dateFrom ?? clinicDateKey(dateRange.gte),
+      dateTo: periodKeys?.dateTo ?? clinicDateKey(new Date(dateRange.lt.getTime() - 1)),
+      monthlyRevenue: this.groupByMonth(
+        payments.map((p) => ({ date: p.paymentDate, amount: p.amountPaid }))
+      ),
+      paymentsByMethod: rawPaymentsByMethod.map((p) => ({
+        method: p.paymentMethod,
+        amount: this.decimalToNumber(p._sum.amountPaid),
+      })),
     };
   }
 
   /**
    * Obtiene estadísticas de citas: total, hoy, esta semana, por estado
    */
-  private async getAppointments(dateRange: { gte: Date; lte: Date }) {
+  private async getAppointments(dateRange: DateRange) {
     const today = this.getToday();
     const tomorrow = this.getTomorrow();
     const weekAgo = this.getDaysAgo(7);
@@ -173,7 +156,7 @@ export class AdminDashboardStrategy extends BaseDashboardStrategy {
   /**
    * Obtiene estadísticas de ventas: órdenes totales, valor y top servicios
    */
-  private async getSales(dateRange: { gte: Date; lte: Date }) {
+  private async getSales(dateRange: DateRange) {
     const [totalOrders, topServices] = await Promise.all([
       // Aggregate de todas las órdenes
       this.prisma.serviceInstance.aggregate({
@@ -224,7 +207,7 @@ export class AdminDashboardStrategy extends BaseDashboardStrategy {
   /**
    * Obtiene estadísticas de comisiones: pendientes, aprobadas, pagadas y total
    */
-  private async getCommissions(dateRange: { gte: Date; lte: Date }) {
+  private async getCommissions(dateRange: DateRange) {
     const summary = await this.prisma.commission.groupBy({
       by: ['status'],
       _count: true,
@@ -253,58 +236,35 @@ export class AdminDashboardStrategy extends BaseDashboardStrategy {
    * - year            → agrupa por mes (YYYY-MM)
    */
   private async getPatients(
-    dateRange: { gte: Date; lte: Date },
+    dateRange: DateRange,
+    periodKeys: PeriodKeys,
     period?: string
   ) {
-    const [total, byDate] = await Promise.all([
-      this.prisma.patient.count({
-        where: { createdAt: dateRange },
-      }),
-      this.prisma.patient.groupBy({
-        by: ['createdAt'],
-        _count: true,
-        where: { createdAt: dateRange },
-        orderBy: { createdAt: 'asc' },
-      }),
-    ]);
+    const rows = await this.prisma.patient.findMany({
+      where: { createdAt: dateRange },
+      select: { createdAt: true },
+    });
 
     const useMonthly = period === 'year';
     const granularity: 'day' | 'month' = useMonthly ? 'month' : 'day';
+    const keyOf = (dayKey: string) => (useMonthly ? dayKey.slice(0, 7) : dayKey);
 
-    // Datos reales agrupados
-    const actual = new Map<string, number>();
-    byDate.forEach((item) => {
-      const key = useMonthly
-        ? new Date(item.createdAt).toISOString().slice(0, 7)
-        : new Date(item.createdAt).toISOString().slice(0, 10);
-      actual.set(key, (actual.get(key) || 0) + item._count);
-    });
-
-    // Llenar rango completo con ceros para que el gráfico siempre se muestre
+    // Todo el rango con ceros (en días de la clínica) para que el gráfico
+    // muestre los huecos, y encima lo registrado.
     const filled = new Map<string, number>();
-    const cursor = new Date(dateRange.gte);
-    const end = new Date(dateRange.lte);
-
-    if (useMonthly) {
-      cursor.setDate(1);
-      while (cursor <= end) {
-        const key = cursor.toISOString().slice(0, 7);
-        filled.set(key, actual.get(key) ?? 0);
-        cursor.setMonth(cursor.getMonth() + 1);
-      }
-    } else {
-      while (cursor <= end) {
-        const key = cursor.toISOString().slice(0, 10);
-        filled.set(key, actual.get(key) ?? 0);
-        cursor.setDate(cursor.getDate() + 1);
-      }
+    for (const dayKey of enumerateDateKeys(periodKeys.dateFrom, periodKeys.dateTo)) {
+      filled.set(keyOf(dayKey), 0);
+    }
+    for (const row of rows) {
+      const key = keyOf(clinicDateKey(row.createdAt));
+      filled.set(key, (filled.get(key) ?? 0) + 1);
     }
 
     const byPeriod = Array.from(filled.entries())
       .map(([p, count]) => ({ period: p, count }))
       .sort((a, b) => a.period.localeCompare(b.period));
 
-    return { total, byPeriod, granularity };
+    return { total: rows.length, byPeriod, granularity };
   }
 
   /**

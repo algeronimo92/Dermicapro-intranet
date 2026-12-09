@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
+import { AnalyticsRange, BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
 import { getRefundedNetByOrder, orderBalance } from '../../paymentOrderBalance.service';
 import { getDebtors, sortDebtors, summarizeDebtors } from '../../debts.service';
 import {
@@ -33,17 +33,13 @@ export class CustomerAnalyticsStrategy extends BaseAnalyticsStrategy<CustomerAna
     };
   }
 
-  private async getOverview(dateRange: {
-    gte: Date;
-    lte: Date;
-  }): Promise<CustomerAnalyticsData['overview']> {
+  private async getOverview(dateRange: AnalyticsRange): Promise<CustomerAnalyticsData['overview']> {
     const totalPatients = await this.prisma.patient.count();
 
     const newPatients = await this.prisma.patient.count({
       where: {
         createdAt: {
-          gte: dateRange.gte,
-          lte: dateRange.lte,
+          gte: dateRange.gte, lt: dateRange.lt,
         },
       },
     });
@@ -55,8 +51,7 @@ export class CustomerAnalyticsStrategy extends BaseAnalyticsStrategy<CustomerAna
           appointments: {
             some: {
               scheduledDate: {
-                gte: dateRange.gte,
-                lte: dateRange.lte,
+                gte: dateRange.gte, lt: dateRange.lt,
               },
             },
           },
@@ -158,10 +153,7 @@ export class CustomerAnalyticsStrategy extends BaseAnalyticsStrategy<CustomerAna
     };
   }
 
-  private async getLifetimeData(_dateRange: {
-    gte: Date;
-    lte: Date;
-  }): Promise<CustomerAnalyticsData['lifetime']> {
+  private async getLifetimeData(_dateRange: AnalyticsRange): Promise<CustomerAnalyticsData['lifetime']> {
     // Calcular CLV (Customer Lifetime Value) basado en PAGOS REALES
     // Obtener todos los pacientes con sus órdenes de pago y pagos
     const patientsWithPayments = await this.prisma.patient.findMany({
@@ -248,18 +240,14 @@ export class CustomerAnalyticsStrategy extends BaseAnalyticsStrategy<CustomerAna
     };
   }
 
-  private async getRetentionData(dateRange: {
-    gte: Date;
-    lte: Date;
-  }): Promise<CustomerAnalyticsData['retention']> {
+  private async getRetentionData(dateRange: AnalyticsRange): Promise<CustomerAnalyticsData['retention']> {
     // Pacientes que tuvieron citas en el período
     const patientsInPeriod = await this.prisma.patient.findMany({
       where: {
         appointments: {
           some: {
             scheduledDate: {
-              gte: dateRange.gte,
-              lte: dateRange.lte,
+              gte: dateRange.gte, lt: dateRange.lt,
             },
           },
         },
@@ -292,8 +280,7 @@ export class CustomerAnalyticsStrategy extends BaseAnalyticsStrategy<CustomerAna
     const appointmentDates = await this.prisma.appointment.findMany({
       where: {
         scheduledDate: {
-          gte: dateRange.gte,
-          lte: dateRange.lte,
+          gte: dateRange.gte, lt: dateRange.lt,
         },
       },
       orderBy: {

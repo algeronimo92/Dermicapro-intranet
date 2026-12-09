@@ -16,6 +16,9 @@ interface RevenueChartProps {
   data: Array<{ month: string; amount: number }>;
   title?: string;
   subtitle?: string;
+  /** Qué es el importe: «Cobrado» (dinero que entró) o «Vendido» (valor de lo vendido) */
+  seriesLabel?: string;
+  emptyText?: string;
   /** Color de la serie; por defecto el dorado de marca del tema activo */
   color?: string;
   height?: number;
@@ -34,6 +37,8 @@ export const RevenueChart: React.FC<RevenueChartProps> = ({
   data,
   title = 'Ingresos mensuales',
   subtitle = 'Total cobrado por mes',
+  seriesLabel = 'Cobrado',
+  emptyText = 'Sin cobros en el período seleccionado',
   color,
   height = 280,
 }) => {
@@ -49,7 +54,7 @@ export const RevenueChart: React.FC<RevenueChartProps> = ({
           <h3 className="revenue-chart__title">{title}</h3>
           {subtitle && <p className="revenue-chart__subtitle">{subtitle}</p>}
         </div>
-        <ChartLegend items={[{ label: 'Ingresos', color: stroke, shape: 'line', value: formatPEN(total) }]} />
+        <ChartLegend items={[{ label: seriesLabel, color: stroke, shape: 'line', value: formatPEN(total) }]} />
       </div>
 
       {data.length > 0 ? (
@@ -80,13 +85,13 @@ export const RevenueChart: React.FC<RevenueChartProps> = ({
             <Tooltip
               cursor={{ stroke: theme.axis, strokeDasharray: '3 3' }}
               {...theme.tooltip}
-              formatter={(value: unknown) => [formatPEN(typeof value === 'number' ? value : 0), 'Ingresos']}
+              formatter={(value: unknown) => [formatPEN(typeof value === 'number' ? value : 0), seriesLabel]}
               labelFormatter={(label: unknown) => (typeof label === 'string' ? formatMonth(label) : '')}
             />
             <Area
               type="monotone"
               dataKey="amount"
-              name="Ingresos"
+              name={seriesLabel}
               stroke={stroke}
               strokeWidth={2.5}
               fill={`url(#${gradientId})`}
@@ -97,7 +102,7 @@ export const RevenueChart: React.FC<RevenueChartProps> = ({
           </AreaChart>
         </ResponsiveContainer>
       ) : (
-        <div className="revenue-chart__empty">Sin ingresos en el período seleccionado</div>
+        <div className="revenue-chart__empty">{emptyText}</div>
       )}
     </div>
   );

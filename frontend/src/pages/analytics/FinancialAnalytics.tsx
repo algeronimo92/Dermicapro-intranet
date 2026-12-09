@@ -28,6 +28,13 @@ export const FinancialAnalytics: React.FC<FinancialAnalyticsProps> = ({ filters 
 
   const formatCurrency = formatPEN;
 
+  // Los días que cubre el periodo, tal como los aplicó el servidor (días de la clínica).
+  const day = (key: string) => key.split('-').reverse().join('/');
+  const rangeText = data.range.dateFrom === data.range.dateTo
+    ? `El ${day(data.range.dateFrom)}`
+    : `Del ${day(data.range.dateFrom)} al ${day(data.range.dateTo)}`;
+  const futureCount = data.cashFlow.futureAppointmentsTreatments;
+
   const paymentMethodData = data.revenue.byPaymentMethod.map((pm) => ({
     name: paymentMethodLabel(pm.method),
     value: pm.amount,
@@ -41,26 +48,56 @@ export const FinancialAnalytics: React.FC<FinancialAnalyticsProps> = ({ filters 
 
   return (
     <div className="anlx-section">
-      {/* KPIs Row */}
+      {/* Cuadre del periodo: las mismas cuatro cifras que la pantalla Pagos */}
+      <div className="anlx-block-head">
+        <h3 className="anlx-block-title">Dinero del periodo</h3>
+        <p className="anlx-block-note" data-testid="analytics-financial-range">
+          {rangeText}. Son las mismas cifras que muestra Pagos para esos días.
+        </p>
+      </div>
       <div className="anlx-kpi-grid">
         <KPICard
-          title="Ingresos Totales"
-          value={formatCurrency(data.revenue.total)}
+          title="Cobrado por tratamientos"
+          value={formatCurrency(data.periodCash.collected)}
+          subtitle="Sin pagos con saldo a favor"
           color="success"
         />
         <KPICard
-          title="Ticket Promedio"
-          value={formatCurrency(data.revenue.averageTicket)}
+          title="Ventas de productos"
+          value={formatCurrency(data.periodCash.productSales)}
           color="info"
         />
         <KPICard
-          title="Cuentas por Cobrar"
-          value={formatCurrency(data.accountsReceivable.total)}
+          title="Dinero devuelto"
+          value={formatCurrency(data.periodCash.withdrawn)}
+          subtitle="Entregado a pacientes"
           color="warning"
         />
         <KPICard
-          title="Ingresos Proyectados"
-          value={formatCurrency(data.cashFlow.projected)}
+          title="Neto que quedó"
+          value={formatCurrency(data.periodCash.net)}
+          subtitle="Cobrado + productos − devuelto"
+          color="primary"
+        />
+      </div>
+
+      <div className="anlx-kpi-grid anlx-kpi-grid--3">
+        <KPICard
+          title="Precio promedio por tratamiento vendido"
+          value={formatCurrency(data.revenue.averageTicket)}
+          subtitle="De lo vendido en el periodo"
+          color="info"
+        />
+        <KPICard
+          title="Cuentas por cobrar"
+          value={formatCurrency(data.accountsReceivable.total)}
+          subtitle="Toda la deuda a hoy"
+          color="warning"
+        />
+        <KPICard
+          title="Valor de los tratamientos con cita futura"
+          value={formatCurrency(data.cashFlow.futureAppointmentsValue)}
+          subtitle={`${futureCount} ${futureCount === 1 ? 'tratamiento' : 'tratamientos'} con cita agendada. No es dinero por cobrar`}
           color="primary"
         />
       </div>
@@ -69,12 +106,12 @@ export const FinancialAnalytics: React.FC<FinancialAnalyticsProps> = ({ filters 
       <div className="anlx-chart-grid anlx-chart-grid--wide">
         <TrendChart
           data={data.revenue.trend}
-          title="Tendencia de ingresos"
-          subtitle="Pagos registrados por mes"
+          title="Cobrado por tratamientos, por mes"
+          subtitle="Pagos por su fecha de pago"
         />
         <PieChart
           data={paymentMethodData}
-          title="Ingresos por método de pago"
+          title="Cobrado por método de pago"
           totalLabel="Cobrado"
           formatter={formatCurrency}
         />
@@ -84,8 +121,8 @@ export const FinancialAnalytics: React.FC<FinancialAnalyticsProps> = ({ filters 
       <div className="anlx-chart-grid">
         <BarChart
           data={data.cashFlow.daily.slice(-30)}
-          title="Flujo de caja diario"
-          subtitle="Últimos 30 días"
+          title="Cobrado por tratamientos, por día"
+          subtitle="Hasta los últimos 30 días del periodo"
           xKey="date"
           yKey="amount"
           label="Cobrado"

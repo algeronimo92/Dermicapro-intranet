@@ -41,7 +41,7 @@ export const ServiceAnalytics: React.FC<ServiceAnalyticsProps> = ({ filters }) =
           <div className="anlx-kpi-value">{data.overview.activeServices}</div>
         </div>
         <div className="anlx-kpi-card anlx-kpi-card--primary">
-          <div className="anlx-kpi-label">Ingresos Totales</div>
+          <div className="anlx-kpi-label">Total vendido</div>
           <div className="anlx-kpi-value">{fmt(data.overview.totalRevenue)}</div>
         </div>
         <div className="anlx-kpi-card anlx-kpi-card--warning">
@@ -59,7 +59,7 @@ export const ServiceAnalytics: React.FC<ServiceAnalyticsProps> = ({ filters }) =
               <tr>
                 <th>Servicio</th>
                 <th className="anlx-table__right">Veces Ordenado</th>
-                <th className="anlx-table__right">Ingresos</th>
+                <th className="anlx-table__right">Vendido</th>
                 <th className="anlx-table__right">Precio Promedio</th>
                 <th className="anlx-table__right">% Completado</th>
               </tr>
@@ -88,9 +88,9 @@ export const ServiceAnalytics: React.FC<ServiceAnalyticsProps> = ({ filters }) =
 
       {/* Charts */}
       <div className="anlx-chart-grid">
-        <ChartCard title="Top 10 servicios por ingresos">
+        <ChartCard title="Top 10 servicios por valor vendido">
           <AnlxBarChart
-            data={[...data.performance].sort((x, y) => y.revenue - x.revenue).slice(0, 10)} categoryKey="serviceName" valueKey="revenue" label="Ingresos"
+            data={[...data.performance].sort((x, y) => y.revenue - x.revenue).slice(0, 10)} categoryKey="serviceName" valueKey="revenue" label="Vendido"
             layout="vertical" valueFormatter={fmt} tickFormatter={formatPENTick}
           />
         </ChartCard>

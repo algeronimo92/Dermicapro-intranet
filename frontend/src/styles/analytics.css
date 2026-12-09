@@ -193,6 +193,22 @@
   text-align: center;
 }
 
+/* ── Título de un bloque de cifras ── */
+.anlx-block-head { margin-bottom: var(--spacing-md); }
+
+.anlx-block-title {
+  margin: 0;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+}
+
+.anlx-block-note {
+  margin: var(--spacing-xs) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
 /* ── KPI Grid ── */
 .anlx-kpi-grid {
   display: grid;
