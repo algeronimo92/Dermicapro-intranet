@@ -479,7 +479,7 @@ single instance, a consolidated order, creation from a list of
   `orderPriceUpdates` in Editar cita and `priceOverrides` when creating the
   order) can only change while the package has no attended session, commission,
   adjustment, conclusion or payment in its order; `discount` is always
-  `originalPrice - finalPrice`.
+  `originalPrice - finalPrice` (negative when the price was raised above the list price, which is allowed).
 - `PUT /payment-orders/:id/status` and `POST /payment-orders/:id/cancel` are
   admin only; the first one only recalculates.
 - A Postgres CHECK violation (`23514`) becomes a 409 `DB_CHECK_VIOLATION`
@@ -740,8 +740,9 @@ Complex analytics architecture in `services/analytics/`:
 5. Input checks (`services/appointmentInput.ts`, 400 with the reason, never a 500): the patient must exist (404), a
    valid date and duration (`parseAppointmentSchedule` in `services/appointmentListing.ts`, 15–720 min, same as `PUT`), the reservation (here and in `upload-receipt`) > 0 and paid with
    cash/card/transfer/yape/plin only (`RESERVATION_METHODS`, also used by the golden offer: paying it with
-   `account_credit` would create balance out of nothing), and `customPrice` from 0 up to the list price (same cap in
-   `setNegotiatedPrice`: a negotiated price is a discount, never a surcharge). `upload-receipt` locks the appointment,
+   `account_credit` would create balance out of nothing), and `customPrice` ≥ 0 with 2 decimals (`parseNegotiatedPrice`, also used by
+   `setNegotiatedPrice`): it may be below the list price (discount) or above it (more work was done; owner's rule
+   2026-12-07, `discount` is then negative; only a typo guard of S/ 99,999). `upload-receipt` locks the appointment,
    so two uploads at once register a single reservation. `DELETE /appointments/:id` (admin, not used by the UI)
    never cancels an `attended` appointment (409, as `PUT`: undo the attendance first); on a cancelled one it is a no-op.
 

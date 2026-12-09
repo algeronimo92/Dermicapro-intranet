@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { AppError } from '../middlewares/errorHandler';
 import { BINDING_COMMISSIONS, lockPackageCommissions } from './commission.service';
 import { lockPaymentOrder, recalculatePaymentOrder } from './paymentOrderBalance.service';
-import { assertWithinListPrice } from './appointmentInput';
+import { parseNegotiatedPrice } from './appointmentInput';
 
 /**
  * Precio pactado de un paquete vendido: el que se negocia con el paciente antes
@@ -17,19 +17,6 @@ import { assertWithinListPrice } from './appointmentInput';
 
 const PRICE_LOCKED_MESSAGE =
   'El precio de este tratamiento ya no se puede cambiar: tiene pagos, sesiones realizadas, comisión o ya fue concluido';
-
-/** Precio en soles con céntimos, cero o más. */
-function parsePrice(value: unknown): Prisma.Decimal {
-  let price: Prisma.Decimal;
-  try {
-    price = new Prisma.Decimal(typeof value === 'number' || typeof value === 'string' ? value : NaN);
-  } catch {
-    throw new AppError('Precio inválido', 400);
-  }
-  if (!price.isFinite() || price.isNegative()) throw new AppError('El precio debe ser mayor o igual a 0', 400);
-  if (!price.equals(price.toDecimalPlaces(2))) throw new AppError('El precio no puede tener más de dos decimales', 400);
-  return price;
-}
 
 /** Por qué el precio del paquete ya no se puede tocar (null = se puede). */
 async function priceLockReason(
@@ -70,7 +57,7 @@ export interface NegotiatedPriceInput {
 /**
  * Cambia el precio pactado de un paquete vendido, si todavía se puede, y deja
  * su orden de pago recalculada. `discount` siempre queda como precio de lista
- * menos precio final.
+ * menos precio final (negativo si se cobra más que el de lista).
  *
  * Pedir el mismo precio que ya tiene no hace nada (los formularios reenvían el
  * precio aunque no haya cambiado, y eso no debe chocar con el candado).
@@ -78,7 +65,7 @@ export interface NegotiatedPriceInput {
  * Devuelve si cambió algo.
  */
 export async function setNegotiatedPrice(tx: Prisma.TransactionClient, input: NegotiatedPriceInput): Promise<boolean> {
-  const finalPrice = parsePrice(input.finalPrice);
+  const finalPrice = parseNegotiatedPrice(input.finalPrice);
 
   const found = await tx.serviceInstance.findUnique({
     where: { id: input.serviceInstanceId },
@@ -101,7 +88,6 @@ export async function setNegotiatedPrice(tx: Prisma.TransactionClient, input: Ne
     throw new AppError('El tratamiento cambió mientras se guardaba. Vuelva a intentarlo', 409);
   }
   if (finalPrice.equals(instance.finalPrice)) return false;
-  assertWithinListPrice(finalPrice, instance.originalPrice);
 
   if (await priceLockReason(tx, instance)) {
     throw new AppError(PRICE_LOCKED_MESSAGE, 409);
