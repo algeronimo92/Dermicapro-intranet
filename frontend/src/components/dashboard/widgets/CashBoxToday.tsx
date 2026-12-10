@@ -25,7 +25,7 @@ const day = (iso: string): string =>
   new Date(iso).toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'America/Lima' });
 
 /**
- * La caja de hoy: cobrado, retiros de saldo y neto. Por método, cobrado y
+ * La caja de hoy: cobrado, dinero devuelto y neto. Por método, cobrado y
  * retirado van en columnas separadas (no se restan), y cada retiro se lista con
  * quién lo registró: el retiro lo hace también el personal médico, así que el
  * control de administración es este listado. Los pagos anulados hoy se listan
@@ -47,8 +47,8 @@ export const CashBoxToday: React.FC<Props> = ({ cash }) => {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 'var(--spacing-md)', marginBottom: 'var(--spacing-md)' }}>
         {[
           { label: 'Cobrado', value: cash.collected, color: 'var(--color-success-dark)' },
-          { label: 'Retiros de saldo', value: cash.withdrawn, color: cash.withdrawn > 0 ? 'var(--color-error)' : 'var(--color-text-tertiary)' },
-          { label: 'Neto', value: cash.net, color: 'var(--color-text-primary)' },
+          { label: 'Dinero devuelto a pacientes', value: cash.withdrawn, color: cash.withdrawn > 0 ? 'var(--color-error)' : 'var(--color-text-tertiary)' },
+          { label: 'Neto de tratamientos', value: cash.net, color: 'var(--color-text-primary)' },
         ].map((figure) => (
           <div key={figure.label}>
             <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
@@ -81,7 +81,7 @@ export const CashBoxToday: React.FC<Props> = ({ cash }) => {
       )}
 
       <div style={{ fontSize: 'var(--font-size-xs)', fontWeight: 700, color: 'var(--color-text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>
-        Retiros de saldo de hoy
+        Dinero devuelto hoy
       </div>
       {cash.withdrawals.length === 0 ? (
         <div style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-tertiary)' }}>Hoy no se entregó dinero a ningún paciente.</div>

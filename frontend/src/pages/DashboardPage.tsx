@@ -70,7 +70,7 @@ export const DashboardPage: React.FC = () => {
                 aria-pressed={period === p}
                 onClick={() => setPeriod(p)}
               >
-                {{ today: 'Hoy', week: 'Semana', month: 'Mes', year: 'Año' }[p]}
+                {{ today: 'Hoy', week: '7 días', month: 'Último mes', year: 'Año' }[p]}
               </button>
             ))}
           </div>

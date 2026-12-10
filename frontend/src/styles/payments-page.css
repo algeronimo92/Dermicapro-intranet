@@ -10,6 +10,14 @@
 .pay-page .page-header { margin-bottom: 0; align-items: flex-start; }
 .pay-refresh { display: inline-flex; align-items: center; gap: 6px; }
 
+/* Cada pestaña con su contenido: mismo ritmo vertical que la página */
+.pay-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+  min-width: 0;
+}
+
 .pay-sr {
   position: absolute;
   width: 1px;
@@ -57,11 +65,10 @@
   max-width: 100%;
   padding: 3px;
   gap: 2px;
-  overflow-x: auto;
+  flex-wrap: wrap;
   border: 1px solid var(--color-border-secondary);
   border-radius: var(--radius-lg);
   background: var(--color-bg-secondary);
-  scrollbar-width: none;
 }
 
 .pay-period__choice {
@@ -336,6 +343,7 @@
 }
 
 .pay-list__header strong { color: var(--color-text-primary); }
+.pay-list__header:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
 
 .pay-clear {
   display: inline-flex;
@@ -385,7 +393,7 @@
 .pay-empty svg { color: var(--color-text-tertiary); }
 .pay-empty p { margin: 0; font-size: var(--font-size-sm); }
 
-.pay-table-wrap { overflow-x: auto; transition: opacity var(--transition-fast); }
+.pay-table-wrap { position: relative; overflow-x: auto; transition: opacity var(--transition-fast); }
 .pay-table-wrap--loading { opacity: 0.55; }
 
 .pay-table { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
@@ -439,6 +447,12 @@
 }
 
 .pay-row__order { font-variant-numeric: tabular-nums; }
+.pay-row__by-label { display: none; }
+.pay-row__nowrap { white-space: nowrap; }
+
+.pay-row__name a { color: inherit; text-decoration: none; }
+.pay-row__name a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.pay-row__name a:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 
 .pay-row__amount {
   color: var(--color-text-primary);
@@ -471,6 +485,7 @@
 
 .pay-badge--balance { background: var(--color-warning-alpha-10); color: var(--color-warning-dark); }
 .pay-badge--void { background: var(--color-error-alpha-10); color: var(--color-error); }
+.pay-badge--ok { background: var(--color-success-alpha-10); color: var(--color-success-dark); }
 
 .pay-voided { display: inline-flex; flex-direction: column; align-items: flex-end; }
 .pay-voided__reason { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -502,20 +517,80 @@
 
 @media (max-width: 640px) {
   .pay-period { align-items: stretch; flex-direction: column; }
-  .pay-period__choices { display: flex; }
-  .pay-period__choice { min-height: 40px; }
+  .pay-period__choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pay-period__choice { min-height: 44px; padding: 0 var(--spacing-sm); }
   .pay-period__dates > * { flex: 1 1 140px; width: auto; }
   .pay-hero__value { font-size: var(--font-size-3xl); }
   .pay-method { grid-template-columns: minmax(0, 1fr) auto; gap: 4px var(--spacing-md); }
   .pay-method__bar { grid-column: 1 / -1; order: 3; }
   .pay-method__count { display: none; }
   .pay-filters > .ds-select { flex: 1 1 140px; }
-  .pay-check,
-  .pay-void-btn,
-  .pay-clear { min-height: 44px; }
-  .pay-refresh { min-height: 44px; }
-  .pay-page .page-header { flex-wrap: nowrap; gap: var(--spacing-md); }
+  .pay-page .page-header { flex-direction: row; flex-wrap: nowrap; align-items: flex-start; gap: var(--spacing-md); }
+
+  /* Con .pay-page delante: global.css estira todo .btn a lo ancho en celular */
+  .pay-page .pay-refresh {
+    flex-shrink: 0;
+    justify-content: center;
+    width: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+
   .pay-refresh span { display: none; }
+  .pay-list__header { flex-wrap: wrap; padding-block: var(--spacing-sm); }
+
+  /* La tabla pasa a tarjetas: nombre y monto arriba, lo demás debajo */
+  .pay-table-wrap { overflow-x: visible; }
+
+  .pay-table,
+  .pay-table tbody { display: block; }
+
+  .pay-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .pay-table .pay-row {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--spacing-xs) var(--spacing-sm);
+    padding: var(--spacing-md);
+    border-bottom: 1px solid var(--color-border-secondary);
+  }
+
+  .pay-table .pay-row td { display: block; min-width: 0; padding: 0; border: 0; }
+  .pay-table .sticky-col { position: static; box-shadow: none; grid-area: 1 / 1 / 2 / 4; }
+  .pay-table .pay-table__num { grid-area: 1 / 4; align-self: start; }
+  .pay-table .pay-cell--date { grid-area: 2 / 1; }
+  .pay-table .pay-cell--method { grid-area: 2 / 2; }
+  .pay-table .pay-cell--concept { grid-area: 2 / 3 / 3 / 5; }
+  .pay-table .pay-cell--by { grid-area: 3 / 1 / 4 / 4; white-space: normal; font-size: var(--font-size-xs); }
+  .pay-table .pay-cell--action { grid-area: 3 / 4; width: auto; }
+
+  .pay-row__name { min-width: 0; }
+  .pay-row__by-label { display: inline; color: var(--color-text-tertiary); }
+
+  .pay-cell--date .pay-row__sub,
+  .pay-cell--concept .pay-row__sub { display: inline; margin: 0 0 0 6px; }
+
+  .pay-cell--concept .pay-row__concept { display: inline; color: var(--color-text-secondary); }
+  .pay-void-btn { min-height: 44px; }
+
+  /* Devoluciones: la nota («a quién y referencia») es larga, va en su propia línea */
+  .pay-table--wd .pay-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .pay-table--wd .sticky-col { grid-area: 1 / 1; }
+  .pay-table--wd .pay-table__num { grid-area: 1 / 2; }
+  .pay-table--wd .pay-cell--date { grid-area: 2 / 1; }
+  .pay-table--wd .pay-cell--method { grid-area: 2 / 2; justify-self: end; }
+  .pay-table--wd .pay-cell--concept { grid-area: 3 / 1 / 4 / 3; }
+  .pay-table--wd .pay-cell--by { grid-area: 4 / 1; }
+  .pay-table--wd .pay-cell--action { grid-area: 4 / 2; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -527,12 +602,12 @@
 
 /* ── Según las citas del periodo: lo separado, lo vendido en cabina y el resultado ── */
 .pay-cabin { padding: var(--spacing-lg); min-width: 0; transition: opacity var(--transition-fast); }
-.pay-cabin__lead { margin: 4px 0 0; color: var(--color-text-tertiary); font-size: var(--font-size-sm); line-height: 1.5; }
+.pay-cabin__lead { margin: 4px 0 0; color: var(--color-text-secondary); font-size: var(--font-size-sm); line-height: 1.5; }
 .pay-cabin__empty { margin: var(--spacing-lg) 0 0; color: var(--color-text-secondary); font-size: var(--font-size-sm); }
 
 .pay-cabin__grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr);
   gap: var(--spacing-xl);
   margin-top: var(--spacing-lg);
 }
@@ -562,7 +637,10 @@
   line-height: 1.15;
 }
 
-.pay-cabin__value--up > span { color: var(--color-success-dark); font-size: var(--font-size-lg); }
+.pay-cabin__value > span { font-size: var(--font-size-lg); }
+.pay-cabin__value--up > span { color: var(--color-success-dark); }
+.pay-cabin__after { margin: var(--spacing-sm) 0 0; color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.pay-cabin .pay-balance-note { margin-top: var(--spacing-md); }
 .pay-cabin__sub { margin: 0; color: var(--color-text-tertiary); font-size: var(--font-size-sm); }
 .pay-cabin__note { margin: var(--spacing-sm) 0 0; color: var(--color-text-tertiary); font-size: var(--font-size-xs); }
 
@@ -666,4 +744,44 @@
     border-top: 1px solid var(--color-border-secondary);
     border-left: none;
   }
+}
+
+/* ── Dinero devuelto ── */
+.pay-wd-totals { padding: var(--spacing-sm) var(--spacing-lg); }
+.pay-wd-totals .pay-ledger__rows { margin: 0; }
+.pay-wd-totals .pay-ledger__rows > div + div { border-top: 1px solid var(--color-border-secondary); }
+.pay-wd-totals dt { align-items: baseline; }
+.pay-wd-totals dt .pay-row__sub { margin: 0; }
+.pay-wd-totals dd { font-weight: var(--font-weight-semibold); }
+.pay-wd-totals .pay-wd-totals__main dt { color: var(--color-text-primary); font-weight: var(--font-weight-semibold); }
+.pay-wd-totals .pay-wd-totals__main dd { font-size: var(--font-size-xl); font-weight: var(--font-weight-bold); }
+
+.pay-wd-amount { color: var(--color-error); }
+.pay-wd-note { min-width: 140px; max-width: 340px; overflow-wrap: anywhere; }
+.pay-table--wd .pay-cell--by { white-space: normal; }
+.pay-table--wd .pay-row__name { min-width: 120px; }
+.pay-wd-state { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--spacing-sm); }
+.pay-wd-voided { display: inline-flex; flex-direction: column; align-items: flex-end; white-space: normal; }
+.pay-wd-voided .pay-row__sub { max-width: 220px; text-align: right; }
+
+@media (max-width: 640px) {
+  .pay-wd-note { min-width: 0; max-width: none; }
+}
+
+@media (max-width: 640px) {
+  /* El monto baja a su propia línea: el texto usa todo el ancho */
+  .pay-cabin-event { grid-template-columns: auto minmax(0, 1fr); gap: var(--spacing-xs) var(--spacing-md); }
+  .pay-cabin-event__amount { grid-column: 2; }
+}
+
+/* Pantalla táctil (también tablet): zonas de al menos 44px */
+@media (pointer: coarse) {
+  .pay-tab,
+  .pay-period__choice,
+  .pay-void-btn,
+  .pay-clear,
+  .pay-check { min-height: 44px; }
+
+  .pay-cabin__details > summary { padding-block: 12px; }
+  .pay-link { margin: -12px -6px; padding: 12px 6px; }
 }

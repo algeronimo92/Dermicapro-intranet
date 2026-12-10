@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useId } from 'react';
 import { createPortal } from 'react-dom';
 import { DayPicker } from 'react-day-picker';
 import { es } from 'react-day-picker/locale';
@@ -14,6 +14,8 @@ interface DatePickerProps {
   disabled?: boolean;
   minDate?: Date;
   maxDate?: Date;
+  /** Muestra la × que vacía la fecha (por defecto sí). En una fecha obligatoria, `false`. */
+  clearable?: boolean;
 }
 
 function parseIso(iso: string): Date | undefined {
@@ -44,7 +46,10 @@ export const DatePicker: React.FC<DatePickerProps> = ({
   disabled,
   minDate,
   maxDate,
+  clearable = true,
 }) => {
+  const labelId = useId();
+  const valueId = useId();
   const [open, setOpen] = useState(false);
   const [month, setMonth] = useState<Date>(parseIso(value) ?? new Date());
   const containerRef = useRef<HTMLDivElement>(null);
@@ -138,7 +143,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
 
   return (
     <div className="input-group" ref={containerRef}>
-      {label && <label className="input-label">{label}</label>}
+      {label && <label id={labelId} className="input-label">{label}</label>}
 
       <div
         className={`dp-trigger ${error ? 'dp-trigger--error' : ''} ${disabled ? 'dp-trigger--disabled' : ''} ${open ? 'dp-trigger--open' : ''}`}
@@ -153,17 +158,18 @@ export const DatePicker: React.FC<DatePickerProps> = ({
         }}
         aria-haspopup="dialog"
         aria-expanded={open}
+        aria-labelledby={label ? `${labelId} ${valueId}` : undefined}
       >
         <svg className="dp-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <rect x="3" y="4" width="18" height="18" rx="2" stroke="currentColor" strokeWidth="2"/>
           <path d="M16 2v4M8 2v4M3 10h18" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
         </svg>
 
-        <span className={`dp-value ${!selected ? 'dp-value--placeholder' : ''}`}>
+        <span id={valueId} className={`dp-value ${!selected ? 'dp-value--placeholder' : ''}`}>
           {selected ? formatDisplay(selected) : placeholder}
         </span>
 
-        {selected && !disabled && (
+        {clearable && selected && !disabled && (
           <button
             type="button"
             className="dp-clear"

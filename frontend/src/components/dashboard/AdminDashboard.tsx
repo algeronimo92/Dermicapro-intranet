@@ -161,8 +161,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading,
             variant="soft"
           />
           <StatCard
-            title="Dinero devuelto"
-            value={formatCurrency(data.financials.withdrawn)}
+            title="Dinero devuelto a pacientes"
+            value={`${data.financials.withdrawn > 0 ? '− ' : ''}${formatCurrency(data.financials.withdrawn)}`}
             icon={<Undo2 size={20} />}
             color="warning"
             variant="soft"
@@ -184,15 +184,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading,
         <div className={`dashboard__charts-row${paymentMethodPieData.length === 0 ? ' dashboard__charts-row--full' : ''}`}>
           <RevenueChart
             data={data.financials.monthlyRevenue}
-            title="Tendencia de ingresos"
-            subtitle="Cobrado por tratamientos, por mes"
+            title="Cobrado por tratamientos, por mes"
+            subtitle=""
             height={260}
           />
           {paymentMethodPieData.length > 0 && (
             <div className="dashboard__card dashboard__card--no-margin">
               <PieChartWidget
                 data={paymentMethodPieData}
-                title="Ingresos por método de pago"
+                title="Cobrado por método de pago"
                 formatter={formatCurrency}
                 totalLabel="Cobrado"
                 height={190}
@@ -202,7 +202,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading,
         </div>
       </section>
 
-      {/* ── Caja de hoy: cobrado, retiros de saldo y neto ── */}
+      {/* ── Caja de hoy: cobrado, dinero devuelto y neto ── */}
       {data.cashToday && (
         <section className="dashboard__section">
           <h2 className="dashboard__section-title">Caja de Hoy</h2>

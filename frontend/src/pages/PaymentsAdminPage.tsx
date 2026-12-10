@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, Ban, CalendarRange, Receipt, RefreshCw, Search, X } from 'lucide-react';
 import { paymentsService, type PaymentList, type PaymentPeriod } from '../services/payments.service';
@@ -22,6 +22,8 @@ import '../styles/payments-page.css';
 
 const PRESETS: readonly string[] = ['today', 'week', 'month', '3months'];
 const PAGE_SIZES = [15, 30, 50, 100];
+const TABS = [['payments', 'Cobros'], ['withdrawals', 'Dinero devuelto']] as const;
+type TabKey = typeof TABS[number][0];
 const SEARCH_DELAY_MS = 350;
 
 const EMPTY: PaymentList = {
@@ -58,8 +60,13 @@ export function PaymentsAdminPage() {
   const page = Math.max(1, Number(params.get('page')) || 1);
   const limit = PAGE_SIZES.includes(Number(params.get('limit'))) ? Number(params.get('limit')) : PAGE_SIZES[0];
 
-  /** Cambia filtros en la URL; todo cambio que no sea de página vuelve a la primera. */
-  const update = useCallback((changes: Record<string, string | null>) => {
+  const cabinOpen = params.get('cabin') === '1';
+
+  /**
+   * Cambia filtros en la URL; todo cambio que no sea de página vuelve a la primera.
+   * Con `push`, el cambio queda en el historial (cambiar de pestaña): «atrás» regresa a él.
+   */
+  const update = useCallback((changes: Record<string, string | null>, push = false) => {
     setParams((current) => {
       const next = new URLSearchParams(current);
       if (!('page' in changes)) next.delete('page');
@@ -68,8 +75,15 @@ export function PaymentsAdminPage() {
         else next.set(key, value);
       }
       return next;
-    }, { replace: true });
+    }, { replace: !push });
   }, [setParams]);
+
+  const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({ payments: null, withdrawals: null });
+  const listHeaderRef = useRef<HTMLDivElement>(null);
+  const openTab = (key: TabKey, changes: Record<string, string | null> = {}) => {
+    update({ ...changes, tab: key === 'payments' ? null : key }, true);
+    tabRefs.current[key]?.focus();
+  };
 
   const [result, setResult] = useState<PaymentList | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -101,10 +115,15 @@ export function PaymentsAdminPage() {
   );
 
   // Está cargando mientras lo último que llegó no sea lo que se pide ahora.
-  const queryKey = JSON.stringify([page, limit, period, from, to, method, type, query, showVoided, attempt]);
+  const periodKey = JSON.stringify([period, from, to]);
+  const filtersKey = JSON.stringify([page, limit, periodKey, method, type, query, showVoided]);
+  const queryKey = JSON.stringify([filtersKey, attempt]);
   const [settledKey, setSettledKey] = useState<string | null>(null);
-  const [resultKey, setResultKey] = useState<string | null>(null);
+  // De qué consulta es lo que hay en pantalla: completa (con el reintento), sus filtros y su periodo.
+  const [resultKeys, setResultKeys] = useState<{ query: string; filters: string; period: string } | null>(null);
   const loading = tab === 'payments' && settledKey !== queryKey;
+  // Se está cargando otra cosa (no un «Actualizar» de lo mismo): lo que se ve aún es de la consulta anterior.
+  const otherQuery = loading && resultKeys?.filters !== filtersKey;
 
   useEffect(() => {
     if (tab !== 'payments') return undefined;
@@ -121,7 +140,7 @@ export function PaymentsAdminPage() {
       .then((response) => {
         if (cancelled) return;
         setResult(response);
-        setResultKey(queryKey);
+        setResultKeys({ query: queryKey, filters: filtersKey, period: periodKey });
         setError(null);
         // La página pedida ya no existe (se anuló un pago o cambió un filtro): a la última.
         if (response.data.length === 0 && response.pagination.total > 0 && page > response.pagination.totalPages) {
@@ -138,7 +157,7 @@ export function PaymentsAdminPage() {
   const loaded = result !== null;
   const list = result ?? EMPTY;
   // Si la consulta falló, lo que hay en pantalla es de otros filtros: no se muestra como si fuera de estos.
-  const stale = !!error && resultKey !== queryKey;
+  const stale = !!error && resultKeys?.query !== queryKey;
 
   const choosePeriod = (choice: PeriodChoice) => {
     if (choice === 'custom') {
@@ -157,10 +176,29 @@ export function PaymentsAdminPage() {
   const filtered = !!query || !!method || !!type;
   const hasFilters = filtered || showVoided;
   const rangeLabel = rangeText(range);
-  // Lo que aplicó el servidor; en «Dinero devuelto» (que no trae las fechas), lo elegido.
+  // Las fechas que aplicó el servidor, mientras sean de este periodo. «Dinero devuelto» no las trae:
+  // usa las de la última respuesta de Cobros si es del mismo periodo y, si no, el nombre del periodo.
   const periodLabel = period === 'all' ? rangeText({ dateFrom: null, dateTo: null })
-    : tab === 'payments' && loaded && !stale ? rangeLabel
-      : PERIOD_OPTIONS.find((option) => option.value === period)?.label ?? '';
+    : resultKeys?.period === periodKey && !stale ? rangeLabel
+      : loading ? 'Cargando…'
+        : PERIOD_OPTIONS.find((option) => option.value === period)?.label ?? '';
+  const balanceOnly = method === 'account_credit';
+  const listCount = showVoided
+    ? <><strong>{plural(pagination.total, 'pago', 'pagos')}</strong>, con anulados</>
+    : totals.paidWithBalanceCount > 0 && !method
+      ? <><strong>{plural(pagination.total, 'pago', 'pagos')}</strong> · {totals.paidWithBalanceCount} con saldo a favor ({totals.paidWithBalanceCount === 1 ? 'no es ingreso' : 'no son ingreso'})</>
+      : <strong>{plural(pagination.total, 'pago', 'pagos')}</strong>;
+  const seeBalancePayments = () => {
+    update({ method: 'account_credit' });
+    // La lista queda varias pantallas más abajo: se lleva la vista y el foco a su cabecera.
+    listHeaderRef.current?.scrollIntoView({ block: 'start' });
+    listHeaderRef.current?.focus({ preventScroll: true });
+  };
+  const onTabKey = (e: ReactKeyboardEvent, key: TabKey) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    openTab(key === 'payments' ? 'withdrawals' : 'payments');
+  };
   const today = new Date();
 
   return (
@@ -198,8 +236,8 @@ export function PaymentsAdminPage() {
         </div>
         {period === 'custom' ? (
           <div className="pay-period__dates">
-            <DatePicker label="Desde" value={from} onChange={(value) => changeDate('from', value)} maxDate={parseLocalDate(to)} />
-            <DatePicker label="Hasta" value={to} onChange={(value) => changeDate('to', value)} minDate={parseLocalDate(from)} maxDate={today} />
+            <DatePicker label="Desde" value={from} onChange={(value) => changeDate('from', value)} maxDate={parseLocalDate(to)} clearable={false} />
+            <DatePicker label="Hasta" value={to} onChange={(value) => changeDate('to', value)} minDate={parseLocalDate(from)} maxDate={today} clearable={false} />
           </div>
         ) : (
           <p className="pay-period__range" data-testid="payments-range">
@@ -210,35 +248,52 @@ export function PaymentsAdminPage() {
       </section>
 
       <div role="tablist" aria-label="Qué ver" className="pay-tabs">
-        {([['payments', 'Cobros'], ['withdrawals', 'Dinero devuelto']] as const).map(([key, title]) => (
+        {TABS.map(([key, title]) => (
           <button
             key={key}
+            ref={(node) => { tabRefs.current[key] = node; }}
             type="button"
             role="tab"
+            id={`pay-tab-${key}`}
             aria-selected={tab === key}
+            aria-controls={`pay-panel-${key}`}
+            tabIndex={tab === key ? 0 : -1}
             data-testid={`payments-tab-${key}`}
             className={`pay-tab${tab === key ? ' pay-tab--active' : ''}`}
-            onClick={() => update({ tab: key === 'payments' ? null : key })}
+            onClick={() => { if (tab !== key) openTab(key); }}
+            onKeyDown={(e) => onTabKey(e, key)}
           >
             {title}
           </button>
         ))}
       </div>
 
-      {tab === 'withdrawals' && <WithdrawalsPanel period={requestPeriod} />}
+      {tab === 'withdrawals' && (
+        <div role="tabpanel" id="pay-panel-withdrawals" aria-labelledby="pay-tab-withdrawals" className="pay-panel">
+          <WithdrawalsPanel period={requestPeriod} />
+        </div>
+      )}
 
       {tab === 'payments' && (
-        <>
+        <div role="tabpanel" id="pay-panel-payments" aria-labelledby="pay-tab-payments" className="pay-panel">
           {!stale && <PaymentsSummary
             totals={totals}
             rangeLabel={rangeLabel}
             filtered={filtered}
+            balanceOnly={balanceOnly}
             loading={loading}
-            onSeeBalancePayments={() => update({ method: 'account_credit' })}
-            onSeeWithdrawals={() => update({ tab: 'withdrawals', q: null, method: null, type: null, voided: null })}
+            onSeeBalancePayments={seeBalancePayments}
+            onSeeAllPayments={() => update({ method: null })}
+            onSeeWithdrawals={() => openTab('withdrawals', { q: null, method: null, type: null, voided: null })}
           />}
           {!stale && list.appointmentSales && (
-            <AppointmentSalesCard sales={list.appointmentSales} rangeLabel={rangeLabel} loading={loading} />
+            <AppointmentSalesCard
+              sales={list.appointmentSales}
+              rangeLabel={rangeLabel}
+              loading={loading}
+              eventsOpen={cabinOpen}
+              onToggleEvents={(open) => update({ cabin: open ? '1' : null, page: page > 1 ? String(page) : null })}
+            />
           )}
 
           {/* ── Lista ── */}
@@ -272,9 +327,11 @@ export function PaymentsAdminPage() {
               </label>
             </div>
 
-            <div className="pay-list__header">
+            <div className="pay-list__header" ref={listHeaderRef} tabIndex={-1}>
               <span aria-live="polite">
-                {!loaded ? 'Cargando…' : <><strong>{plural(pagination.total, 'pago', 'pagos')}</strong> · {rangeLabel.toLowerCase()}</>}
+                {error ? 'No se pudo cargar la lista'
+                  : !loaded || otherQuery ? 'Cargando…'
+                    : <>{listCount} · {rangeLabel.toLowerCase()}</>}
               </span>
               {hasFilters && (
                 <button type="button" className="pay-clear" onClick={() => { setSearch(''); update({ q: null, method: null, type: null, voided: null }); }}>
@@ -339,7 +396,7 @@ export function PaymentsAdminPage() {
               />
             )}
           </section>
-        </>
+        </div>
       )}
 
       {voidTarget && (
@@ -403,14 +460,14 @@ function PaymentRow({ payment: p, onVoid }: { payment: Payment; onVoid: () => vo
         <span className="pay-row__amount">{formatSoles(p.amountPaid)}</span>
         {withBalance && !voided && <span className="pay-row__sub">no es ingreso</span>}
       </td>
-      <td>
+      <td className="pay-cell--method">
         <span className={`pay-badge${withBalance ? ' pay-badge--balance' : ''}`}>{paymentMethodLabel(p.paymentMethod)}</span>
       </td>
-      <td>
+      <td className="pay-cell--concept">
         <span className="pay-row__concept">{paymentConcept(p)}</span>
         {p.paymentOrderId && <span className="pay-row__sub pay-row__order">#{p.paymentOrderId.slice(-8).toUpperCase()}</span>}
       </td>
-      <td className="pay-cell--by">{fullName(p.createdBy) || '—'}</td>
+      <td className="pay-cell--by"><span className="pay-row__by-label">Registró: </span>{fullName(p.createdBy) || '—'}</td>
       <td className="pay-cell--action">
         {voided ? (
           <span className="pay-voided" title={p.voidReason ?? undefined}>

@@ -43,9 +43,9 @@ export function rangeText(range: { dateFrom: string | null; dateTo: string | nul
 export const shareOf = (amount: number, total: number): number =>
   (total > 0 ? Math.max(0, Math.min(100, (amount / total) * 100)) : 0);
 
-/** Con signo delante: «+ S/ 700.00», «− S/ 700.00». */
+/** Con signo delante: «+ S/ 700.00», «− S/ 700.00». El cero va sin signo: «S/ 0.00». */
 export const signedSoles = (amount: number, format: (value: number) => string): string =>
-  `${amount < 0 ? '−' : '+'} ${format(Math.abs(amount))}`;
+  (amount === 0 ? format(0) : `${amount < 0 ? '−' : '+'} ${format(Math.abs(amount))}`);
 
 interface CabinEventText {
   kind: 'extra' | 'upgrade' | 'downgrade' | 'same';
