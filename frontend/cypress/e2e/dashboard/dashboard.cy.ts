@@ -4,20 +4,20 @@ describe("Dashboard", () => {
     cy.contains(/(Buenos días|Buenas tardes|Buenas noches)/i).should("be.visible");
     cy.get(".period-btn").should("have.length.at.least", 3);
     cy.contains(".period-btn", "Hoy").should("be.visible");
-    cy.contains(".period-btn", "Semana").should("be.visible");
-    cy.contains(".period-btn", "Mes").should("be.visible");
+    cy.contains(".period-btn", "7 días").should("be.visible");
+    cy.contains(".period-btn", "Último mes").should("be.visible");
   });
 
-  it("cambia el periodo al hacer clic en Semana", () => {
+  it("cambia el periodo al hacer clic en 7 días", () => {
     cy.loginAsAdminAndVisit("/");
-    cy.contains(".period-btn", "Semana").click();
-    cy.contains(".period-btn--active", "Semana").should("exist");
+    cy.contains(".period-btn", "7 días").click();
+    cy.contains(".period-btn--active", "7 días").should("exist");
   });
 
   it("cambia el periodo al hacer clic en Mes", () => {
     cy.loginAsAdminAndVisit("/");
-    cy.contains(".period-btn", "Mes").click();
-    cy.contains(".period-btn--active", "Mes").should("exist");
+    cy.contains(".period-btn", "Último mes").click();
+    cy.contains(".period-btn--active", "Último mes").should("exist");
   });
 
   it("el asistente ve su propio dashboard", () => {
