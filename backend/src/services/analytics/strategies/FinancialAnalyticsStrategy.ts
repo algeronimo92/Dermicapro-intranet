@@ -1,6 +1,24 @@
 import { PrismaClient } from '@prisma/client';
-import { BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
 import { FinancialAnalyticsData, AnalyticsFilters } from '../../../types/analytics.types';
+import { AnalyticsRange, BaseAnalyticsStrategy, clinicMonthKey } from './BaseAnalyticsStrategy';
+import { COLLECTED_PAYMENTS, getPeriodCash } from '../../collectedPayments';
+import { clinicDateKey } from '../../../utils/dateUtils';
+import {
+  DEBT_AGE_BUCKETS,
+  ageBucketOf,
+  clinicDaysBetween,
+  getDebtors,
+  sortDebtors,
+  summarizeDebtors,
+  type DebtAgeBucket,
+} from '../../debts.service';
+
+const AGING_LABELS: Record<DebtAgeBucket, string> = {
+  '0-30': '0-30 días',
+  '31-60': '31-60 días',
+  '61-90': '61-90 días',
+  '90+': '90+ días',
+};
 
 export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialAnalyticsData> {
   constructor(prisma: PrismaClient) {
@@ -8,24 +26,36 @@ export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialA
   }
 
   protected async fetchData(
-    dateRange: { gte: Date; lte: Date },
+    dateRange: AnalyticsRange,
     _filters?: AnalyticsFilters
   ): Promise<any> {
-    const [revenue, cashFlow, accountsReceivable] = await Promise.all([
+    const [revenue, cashFlow, accountsReceivable, periodCash] = await Promise.all([
       this.getRevenue(dateRange),
       this.getCashFlow(dateRange),
-      this.getAccountsReceivable()
+      this.getAccountsReceivable(),
+      // El cuadre del periodo, la misma función que usa la pantalla Pagos.
+      getPeriodCash(this.prisma, dateRange),
     ]);
 
-    return { revenue, cashFlow, accountsReceivable };
+    return {
+      // «Cobrado por tratamientos» sale del mismo cuadre: no hay dos sumas que puedan diferir.
+      revenue: { ...revenue, total: periodCash.collected },
+      cashFlow,
+      accountsReceivable,
+      periodCash,
+      range: {
+        dateFrom: clinicDateKey(dateRange.gte),
+        dateTo: clinicDateKey(new Date(dateRange.lt.getTime() - 1)),
+      },
+    };
   }
 
   // ==================== REVENUE ====================
-  private async getRevenue(dateRange: { gte: Date; lte: Date }) {
+  private async getRevenue(dateRange: AnalyticsRange) {
     // Total revenue
     const totalResult = await this.prisma.payment.aggregate({
       _sum: { amountPaid: true },
-      where: { paymentDate: dateRange }
+      where: { ...COLLECTED_PAYMENTS, paymentDate: dateRange }
     });
 
     // By payment method
@@ -33,7 +63,7 @@ export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialA
       by: ['paymentMethod'],
       _sum: { amountPaid: true },
       _count: true,
-      where: { paymentDate: dateRange }
+      where: { ...COLLECTED_PAYMENTS, paymentDate: dateRange }
     });
 
     const totalRevenue = this.decimalToNumber(totalResult._sum.amountPaid);
@@ -50,15 +80,14 @@ export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialA
 
     // Trend
     const payments = await this.prisma.payment.findMany({
-      where: { paymentDate: dateRange },
+      where: { ...COLLECTED_PAYMENTS, paymentDate: dateRange },
       select: { paymentDate: true, amountPaid: true }
     });
 
     const grouped = new Map<string, number>();
     payments.forEach((payment) => {
-      const monthKey = `${payment.paymentDate.getFullYear()}-${String(
-        payment.paymentDate.getMonth() + 1
-      ).padStart(2, '0')}`;
+      // Mes del calendario de la clínica, no el del servidor (UTC).
+      const monthKey = clinicMonthKey(payment.paymentDate);
       const current = grouped.get(monthKey) || 0;
       grouped.set(monthKey, current + this.decimalToNumber(payment.amountPaid));
     });
@@ -67,7 +96,7 @@ export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialA
       .map(([month, value]) => ({ month, value }))
       .sort((a, b) => a.month.localeCompare(b.month));
 
-    // Average ticket
+    // Precio promedio de los paquetes vendidos en el periodo (valor vendido, no cobrado)
     const orders = await this.prisma.serviceInstance.findMany({
       where: { createdAt: dateRange },
       select: { finalPrice: true }
@@ -86,9 +115,9 @@ export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialA
   }
 
   // ==================== CASH FLOW ====================
-  private async getCashFlow(dateRange: { gte: Date; lte: Date }) {
+  private async getCashFlow(dateRange: AnalyticsRange) {
     const payments = await this.prisma.payment.findMany({
-      where: { paymentDate: dateRange },
+      where: { ...COLLECTED_PAYMENTS, paymentDate: dateRange },
       select: { paymentDate: true, amountPaid: true },
       orderBy: { paymentDate: 'asc' }
     });
@@ -96,7 +125,8 @@ export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialA
     // Group by day
     const grouped = new Map<string, number>();
     payments.forEach((payment) => {
-      const dateKey = payment.paymentDate.toISOString().split('T')[0];
+      // Día de la clínica: un pago de las 8 p. m. en Lima ya es el día siguiente en UTC.
+      const dateKey = clinicDateKey(payment.paymentDate);
       const current = grouped.get(dateKey) || 0;
       grouped.set(dateKey, current + this.decimalToNumber(payment.amountPaid));
     });
@@ -105,94 +135,58 @@ export class FinancialAnalyticsStrategy extends BaseAnalyticsStrategy<FinancialA
       .map(([date, amount]) => ({ date, amount }))
       .sort((a, b) => a.date.localeCompare(b.date));
 
-    // Projected revenue (from scheduled appointments)
-    const futureAppointments = await this.prisma.appointment.findMany({
+    // Valor de los tratamientos con cita futura: cada paquete vendido se cuenta
+    // una sola vez aunque tenga varias citas agendadas (antes un paquete de 6
+    // sesiones con 3 citas futuras sumaba su precio 3 veces). Es una foto de
+    // hoy en adelante, no depende del periodo elegido.
+    const futurePackages = await this.prisma.serviceInstance.findMany({
       where: {
-        scheduledDate: { gte: new Date() },
-        status: 'reserved'
-      },
-      include: {
         appointmentServices: {
-          include: {
-            serviceInstance: { select: { finalPrice: true } }
-          }
-        }
-      }
+          some: {
+            deletedAt: null,
+            appointment: { status: 'reserved', scheduledDate: { gte: new Date() } },
+          },
+        },
+      },
+      select: { id: true, finalPrice: true },
     });
+    const futureAppointmentsValue = Math.round(
+      futurePackages.reduce((sum, pkg) => sum + this.decimalToNumber(pkg.finalPrice), 0) * 100,
+    ) / 100;
 
-    const projected = futureAppointments.reduce((sum, apt) => {
-      return sum + apt.appointmentServices.reduce((s, as) => {
-        return s + (as.serviceInstance ? this.decimalToNumber(as.serviceInstance.finalPrice) : 0);
-      }, 0);
-    }, 0);
-
-    return { daily, projected };
+    return { daily, futureAppointmentsValue, futureAppointmentsTreatments: futurePackages.length };
   }
 
   // ==================== ACCOUNTS RECEIVABLE ====================
   private async getAccountsReceivable() {
-    const paymentOrders = await this.prisma.paymentOrder.findMany({
-      where: {
-        status: { in: ['pending', 'partial'] }
-      },
-      include: {
-        patient: { select: { firstName: true, lastName: true } },
-        payments: { select: { amountPaid: true } }
-      }
-    });
-
-    const total = paymentOrders.reduce((sum, po) => {
-      const paid = po.payments.reduce((s, p) => s + this.decimalToNumber(p.amountPaid), 0);
-      const remaining = this.decimalToNumber(po.totalAmount) - paid;
-      return sum + remaining;
-    }, 0);
-
-    // Aging
+    // La misma cuenta que el módulo Deudas: lo que falta de cada orden de pago
+    // más los paquetes sin orden de pago que todavía hay que cobrar.
     const now = new Date();
-    const aging = [
-      { range: '0-30 días', amount: 0, count: 0 },
-      { range: '31-60 días', amount: 0, count: 0 },
-      { range: '61-90 días', amount: 0, count: 0 },
-      { range: '90+ días', amount: 0, count: 0 }
-    ];
+    const debtors = await getDebtors(this.prisma, now);
+    const total = summarizeDebtors(debtors).totalDebt;
 
-    paymentOrders.forEach((po) => {
-      const daysOld = Math.floor(
-        (now.getTime() - po.createdAt.getTime()) / (1000 * 60 * 60 * 24)
-      );
-      const paid = po.payments.reduce((s, p) => s + this.decimalToNumber(p.amountPaid), 0);
-      const remaining = this.decimalToNumber(po.totalAmount) - paid;
-
-      if (daysOld <= 30) {
-        aging[0].amount += remaining;
-        aging[0].count++;
-      } else if (daysOld <= 60) {
-        aging[1].amount += remaining;
-        aging[1].count++;
-      } else if (daysOld <= 90) {
-        aging[2].amount += remaining;
-        aging[2].count++;
-      } else {
-        aging[3].amount += remaining;
-        aging[3].count++;
+    // Antigüedad de cada deuda (orden de pago o paquete sin orden), en días de clínica.
+    const aging = DEBT_AGE_BUCKETS.map((bucket) => ({ bucket, range: AGING_LABELS[bucket], amount: 0, count: 0 }));
+    for (const debtor of debtors) {
+      for (const item of debtor.items) {
+        const slot = aging.find((a) => a.bucket === ageBucketOf(clinicDaysBetween(item.since, now)))!;
+        slot.amount += item.debt;
+        slot.count++;
       }
-    });
+    }
 
-    // Top debtors
-    const topDebtors = paymentOrders
-      .map((po) => {
-        const paid = po.payments.reduce((s, p) => s + this.decimalToNumber(p.amountPaid), 0);
-        const remaining = this.decimalToNumber(po.totalAmount) - paid;
-        return {
-          patientId: po.patientId,
-          patientName: `${po.patient.firstName} ${po.patient.lastName}`,
-          amount: remaining
-        };
-      })
-      .filter((d) => d.amount > 0)
-      .sort((a, b) => b.amount - a.amount)
-      .slice(0, 10);
+    const topDebtors = sortDebtors(debtors, 'debt')
+      .slice(0, 10)
+      .map((d) => ({
+        patientId: d.patient.id,
+        patientName: `${d.patient.firstName} ${d.patient.lastName}`,
+        amount: d.debt,
+      }));
 
-    return { total, aging, topDebtors };
+    return {
+      total,
+      aging: aging.map(({ range, amount, count }) => ({ range, amount: Math.round(amount * 100) / 100, count })),
+      topDebtors,
+    };
   }
 }

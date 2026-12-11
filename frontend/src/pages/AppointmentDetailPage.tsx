@@ -2,16 +2,20 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { appointmentsService } from '../services/appointments.service';
 import { patientsService } from '../services/patients.service';
-import { usersService } from '../services/users.service';
-import { Appointment, Patient, Role, User } from '../types';
+import { usersService, StaffUser } from '../services/users.service';
+import { Appointment, Patient, Role, type PackageWithoutAppointment } from '../types';
 import { Button } from '../components/Button';
-import { Loading } from '../components/Loading';
-import { AttendAppointmentModal } from '../components/AttendAppointmentModal';
+import { DetailSkeleton } from '../components/ui/Skeleton';
 import { UploadReservationModal } from '../components/UploadReservationModal';
 import { UploadPhotosModal } from '../components/UploadPhotosModal';
-import { BodyMeasurementsModal } from '../components/BodyMeasurementsModal';
 import { StateTransitionSelector } from '../components/StateTransitionSelector';
 import { PackageGroupView } from '../components/PackageGroupView';
+import { ChangePackageModal } from '../components/ChangePackageModal';
+import { GoldenOfferModal } from '../components/GoldenOfferModal';
+import { RevertConclusionModal } from '../components/RevertConclusionModal';
+import { canSellGoldenOffer } from '../utils/goldenOffer';
+import '../styles/golden-offer.css';
+import { soles } from '../utils/conclusionSummary';
 import { ImageViewer } from '../components/ImageViewer';
 import { PatientDebtSummary } from '../components/PatientDebtSummary';
 import { useAuth } from '../contexts/AuthContext';
@@ -24,6 +28,24 @@ import {
 } from '../config/appointmentStates.config';
 import '../styles/appointment-detail.css';
 import '../styles/state-transitions.css';
+import { allocatePaidByPackage } from '../utils/packagePayments';
+import { PackageEventNote } from '../components/PackageEventNote';
+import { ConfirmModal } from '../components/ConfirmModal';
+import { PackagesWithoutAppointmentPrompt } from '../components/PackagesWithoutAppointmentPrompt';
+import { useToast } from '../contexts/ToastContext';
+import { apiErrorMessage } from '../utils/apiError';
+import { Gift, Info, Store } from 'lucide-react';
+import commissionsService, { Commission } from '../services/commissions.service';
+import { ManualCommissionModal } from '../components/commissions/ManualCommissionModal';
+import { doneTreatments, summarizeVisit, visitSentence } from '../utils/appointmentInterest';
+import {
+  commissionStatusLabel,
+  liveManualByTreatment,
+  takenStatusByTreatment,
+  waitingLabel,
+} from '../utils/commissionRules';
+import { formatSoles } from '../utils/money';
+import '../styles/manual-commission.css';
 
 const getReceiptUrl = (path: string | null | undefined): string | null => {
   if (!path) return null;
@@ -36,11 +58,30 @@ export const AppointmentDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
 
+  const toast = useToast();
   const [appointment, setAppointment] = useState<Appointment | null>(null);
+  /** Foto que se pidió eliminar y espera confirmación. */
+  const [photoToDelete, setPhotoToDelete] = useState<{ url: string; type: 'before' | 'after' } | null>(null);
+  const [isDeletingPhoto, setIsDeletingPhoto] = useState(false);
   const [patientData, setPatientData] = useState<Patient | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [showAttendModal, setShowAttendModal] = useState(false);
+  // Tratamiento (paquete vendido) cuyo paquete se está cambiando, y el aviso de lo que pasó.
+  const [changingPackageId, setChangingPackageId] = useState<string | null>(null);
+  // «Golden offer»: la vende el personal de cabina con el paciente en atención.
+  const [sellingGoldenOffer, setSellingGoldenOffer] = useState(false);
+  // Tratamiento concluido cuya conclusión se está deshaciendo (sólo administración).
+  const [revertingConclusionId, setRevertingConclusionId] = useState<string | null>(null);
+  const [packageNotice, setPackageNotice] = useState<string | null>(null);
+  // Sube tras un cambio de paquete: el resumen financiero del paciente vuelve a pedirse.
+  const [financialsVersion, setFinancialsVersion] = useState(0);
+  // Comisiones de cabina (manuales) de esta cita y el tratamiento para el que se está registrando una.
+  const [manualCommissions, setManualCommissions] = useState<Commission[]>([]);
+  const [commissionTargetId, setCommissionTargetId] = useState<string | null>(null);
+  // Tratamientos que la cancelación de esta cita dejó sin ninguna cita: se pregunta por ellos.
+  const [leftWithoutAppointment, setLeftWithoutAppointment] = useState<PackageWithoutAppointment[] | null>(null);
+  // Sube al registrar una: la lista se vuelve a pedir.
+  const [manualCommissionsVersion, setManualCommissionsVersion] = useState(0);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState(false);
   const [showPhotoUploadModal, setShowPhotoUploadModal] = useState(false);
@@ -48,7 +89,6 @@ export const AppointmentDetailPage: React.FC = () => {
   const [photoViewMode, setPhotoViewMode] = useState<'list' | 'compare'>('list');
   const [newNote, setNewNote] = useState('');
   const [isSubmittingNote, setIsSubmittingNote] = useState(false);
-  const [showBodyMeasurementsModal, setShowBodyMeasurementsModal] = useState(false);
   const [viewerImages, setViewerImages] = useState<string[]>([]);
   const [viewerIndex, setViewerIndex] = useState(0);
 
@@ -59,7 +99,7 @@ export const AppointmentDetailPage: React.FC = () => {
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Attendees state
-  const [staffUsers, setStaffUsers] = useState<User[]>([]);
+  const [staffUsers, setStaffUsers] = useState<StaffUser[]>([]);
   const [showAttendeeSelector, setShowAttendeeSelector] = useState(false);
   const [attendeeSearchQuery, setAttendeeSearchQuery] = useState('');
   const [isAddingAttendee, setIsAddingAttendee] = useState(false);
@@ -104,6 +144,23 @@ export const AppointmentDetailPage: React.FC = () => {
     }
   }, [appointment?.status]);
 
+  // Comisiones de cabina de la cita: sólo se registran con la cita atendida.
+  // Quien no es administración recibe sólo las suyas; si otra persona ya
+  // registró la del tratamiento, el servidor lo dice al guardar.
+  const appointmentId = appointment?.id;
+  const mayRegisterCommission = !!appointment
+    && hasPermission(appointment.status, 'canRegisterCommission', user?.role);
+  useEffect(() => {
+    // Sin permiso no se piden; lo que hubiera cargado no se muestra (se pinta sólo con el permiso).
+    if (!appointmentId || !mayRegisterCommission) return;
+    let active = true;
+    commissionsService.getAllCommissions({ appointmentId, origin: 'manual', limit: 50 })
+      .then((response) => { if (active) setManualCommissions(response.data ?? []); })
+      // Sin la lista se sigue ofreciendo «Registrar comisión»; el servidor rechaza una repetida.
+      .catch(() => { if (active) setManualCommissions([]); });
+    return () => { active = false; };
+  }, [appointmentId, mayRegisterCommission, manualCommissionsVersion]);
+
   // Fetch patient data with all orders when appointment loads
   useEffect(() => {
     if (appointment?.patientId) {
@@ -113,7 +170,7 @@ export const AppointmentDetailPage: React.FC = () => {
 
   // Load staff users once for attendee picker
   useEffect(() => {
-    usersService.getAllUsers({ isActive: true }).then(setStaffUsers).catch(() => {});
+    usersService.getStaff().then(setStaffUsers).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -260,14 +317,18 @@ export const AppointmentDetailPage: React.FC = () => {
     }
   };
 
-  const handleRemovePhoto = async (photoUrl: string, type: 'before' | 'after') => {
-    if (!id) return;
+  const handleRemovePhoto = async () => {
+    if (!id || !photoToDelete) return;
+    setIsDeletingPhoto(true);
     try {
-      setError(null);
-      const updated = await appointmentsService.removePhotoFromAppointment(id, { type, photoUrl });
+      const updated = await appointmentsService.removePhotoFromAppointment(id, { type: photoToDelete.type, photoUrl: photoToDelete.url });
       setAppointment(updated);
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Error al eliminar la foto');
+      setPhotoToDelete(null);
+      toast.success('Foto eliminada');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'No se pudo eliminar la foto. Intenta de nuevo.'));
+    } finally {
+      setIsDeletingPhoto(false);
     }
   };
 
@@ -323,30 +384,7 @@ export const AppointmentDetailPage: React.FC = () => {
     }
   };
 
-  const handleSaveBodyMeasurements = async (data: {
-    weight?: number | null;
-    bodyMeasurement?: any;
-    healthNotes?: string;
-  }) => {
-    if (!id) return;
-
-    try {
-      setError(null);
-      await appointmentsService.updateBodyMeasurements(id, data);
-
-      await loadAppointment(id, true);
-
-      setUploadSuccess(true);
-      setTimeout(() => setUploadSuccess(false), 3000);
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Error al guardar medidas');
-      throw err;
-    }
-  };
-
-  if (isLoading) {
-    return <Loading text="Cargando información de la cita..." />;
-  }
+  if (isLoading && !appointment) return <DetailSkeleton cards={4} />;
 
   if (error && !appointment) {
     return (
@@ -373,6 +411,36 @@ export const AppointmentDetailPage: React.FC = () => {
   const canEdit = hasPermission(appointment.status, 'canEdit', userRole);
   const canMarkAttended = hasPermission(appointment.status, 'canMarkAttended', userRole);
   const canEditAttendees = hasPermission(appointment.status, 'canManageAttendees', userRole);
+  // «Cambiar paquete»: sólo con la cita reservada o en atención (el servidor
+  // comprueba además que el tratamiento no haya empezado).
+  const canChangePackage = hasPermission(appointment.status, 'canChangePackage', userRole);
+  const roleName = typeof userRole === 'string' ? userRole : userRole?.name;
+  const seesCommissions = roleName === Role.admin || roleName === Role.sales;
+  // Si la cita ya tiene una golden offer, no se ofrece venderle otra encima.
+  // Tratamientos de la cita ya concluidos: mientras lo estén, la cita no se reabre.
+  const concludedTreatments = Array.from(new Map(
+    (appointment.appointmentServices ?? [])
+      .filter((svc) => svc.serviceInstance?.concludedAt)
+      .map((svc) => [svc.serviceInstanceId, {
+        serviceInstanceId: svc.serviceInstanceId,
+        name: [svc.serviceInstance!.service?.name, svc.serviceInstance!.servicePackage?.label].filter(Boolean).join(' · '),
+      }]),
+  ).values());
+  const sellsGoldenOffer = canSellGoldenOffer(roleName, appointment.status)
+    && !(appointment.appointmentServices ?? []).some((svc) => svc.serviceInstance?.goldenOfferSaleId);
+  // Lo que la golden offer puede reemplazar: los tratamientos de hoy que no son ya de una oferta.
+  const replaceableTreatments = (appointment.appointmentServices ?? [])
+    .filter((svc) => svc.serviceInstance && !svc.serviceInstance.goldenOfferSaleId)
+    .map((svc) => ({
+      sessionId: svc.id,
+      name: [svc.serviceInstance!.service?.name, svc.serviceInstance!.servicePackage?.label].filter(Boolean).join(' · '),
+    }));
+  // «Registrar comisión» de una venta en cabina: sólo con la cita atendida.
+  const canRegisterCommission = hasPermission(appointment.status, 'canRegisterCommission', userRole);
+  const treatmentsDone = doneTreatments(appointment.appointmentServices);
+  const visit = summarizeVisit(appointment.interests, treatmentsDone);
+  const visitText = visitSentence(visit);
+  const manualByTreatment = liveManualByTreatment(manualCommissions);
 
   // Calcular datos de pago - Sistema dual de pagos
   // INCLUYE TODAS LAS ÓRDENES DEL PACIENTE, NO SOLO LAS DE ESTA CITA
@@ -385,13 +453,19 @@ export const AppointmentDetailPage: React.FC = () => {
       appointment.appointmentServices?.map(svc => svc.serviceInstanceId) || []
     );
 
+    // Lo pagado es de la orden de pago (sin pagos anulados y sin lo ya devuelto a
+    // saldo); aquí se reparte entre sus tratamientos para no contarlo dos veces.
+    const paidByPackage = allocatePaidByPackage(ordersToProcess);
+
     // Procesar TODAS las órdenes del paciente
     const allOrders = ordersToProcess.map(order => {
       const finalPrice = Number(order.finalPrice || 0);
       const paymentOrder = order.paymentOrder;
-      const amountPaid = paymentOrder?.payments?.reduce((sum, p) => sum + Number(p.amountPaid), 0) || 0;
+      const amountPaid = paidByPackage.get(order.id) ?? 0;
       const status = paymentOrder?.status || 'pending';
-      const isPending = status === 'pending' || status === 'partial';
+      // Pendiente sólo si a este tratamiento todavía le falta algo (en una orden
+      // a medio pagar, el que ya quedó cubierto no se lista como pendiente).
+      const isPending = (status === 'pending' || status === 'partial') && finalPrice - amountPaid > 0;
       const isInCurrentAppointment = currentAppointmentOrderIds.has(order.id); // order.id is the ServiceInstance ID
 
       return {
@@ -399,7 +473,7 @@ export const AppointmentDetailPage: React.FC = () => {
         serviceName: order.service?.name || 'Servicio',
         finalPrice,
         amountPaid,
-        pendingAmount: finalPrice - amountPaid,
+        pendingAmount: Math.max(0, finalPrice - amountPaid),
         status,
         isPending,
         isInCurrentAppointment,
@@ -582,64 +656,38 @@ export const AppointmentDetailPage: React.FC = () => {
             <h2>Profesionales que Atendieron</h2>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div className="attendees">
             {attendeeRequiredError && (
-              <p ref={attendeeErrorRef} style={{ color: 'var(--error-color, #f87171)', fontSize: '13px', margin: 0, fontWeight: 500 }}>
-                Debe agregar al menos un profesional antes de marcar la cita como atendida.
+              <p ref={attendeeErrorRef} className="attendees__error" role="alert">
+                Agrega al menos un profesional antes de marcar la cita como atendida.
               </p>
             )}
             {(!appointment.attendees || appointment.attendees.length === 0) && !attendeeRequiredError && (
-              <p style={{ color: 'var(--text-secondary)', fontSize: '14px', margin: 0 }}>
-                Ningún profesional registrado aún.
-              </p>
+              <p className="attendees__empty">Ningún profesional registrado aún.</p>
             )}
 
             {appointment.attendees?.map((att) => (
-              <div
-                key={att.userId}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '10px 12px',
-                  borderRadius: '8px',
-                  background: 'var(--bg-secondary, rgba(255,255,255,0.05))',
-                  gap: '12px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div key={att.userId} className="attendees__item">
+                <div className="attendees__person">
                   {att.user?.photoUrl ? (
-                    <img
-                      src={att.user.photoUrl}
-                      alt=""
-                      style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover' }}
-                    />
+                    <img src={att.user.photoUrl} alt="" className="attendees__avatar" />
                   ) : (
-                    <div style={{
-                      width: 32, height: 32, borderRadius: '50%',
-                      background: 'var(--primary-color, #6366f1)',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      color: '#fff', fontSize: '13px', fontWeight: 600,
-                    }}>
+                    <span className="attendees__avatar attendees__avatar--initials" aria-hidden>
                       {att.user?.firstName?.[0]}{att.user?.lastName?.[0]}
-                    </div>
+                    </span>
                   )}
-                  <span style={{ fontSize: '14px', fontWeight: 500 }}>
-                    {att.user?.firstName} {att.user?.lastName}
-                  </span>
+                  <span className="attendees__name">{att.user?.firstName} {att.user?.lastName}</span>
                 </div>
                 {canEditAttendees && (
                   <button
+                    type="button"
                     onClick={() => handleRemoveAttendee(att.userId)}
                     disabled={removingAttendeeId === att.userId}
+                    className="attendees__remove"
+                    aria-label={`Quitar a ${att.user?.firstName ?? ''} ${att.user?.lastName ?? ''}`.trim()}
                     title="Quitar"
-                    style={{
-                      background: 'none', border: 'none', cursor: 'pointer',
-                      color: 'var(--text-secondary)', padding: '4px', borderRadius: '4px',
-                      opacity: removingAttendeeId === att.userId ? 0.5 : 1,
-                    }}
                   >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden>
                       <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
                     </svg>
                   </button>
@@ -649,21 +697,17 @@ export const AppointmentDetailPage: React.FC = () => {
 
             {/* Picker de usuario — solo si se puede editar */}
             {canEditAttendees && showAttendeeSelector ? (
-              <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div className="attendees__picker">
                 <input
                   type="text"
                   placeholder="Buscar profesional..."
+                  aria-label="Buscar profesional"
                   value={attendeeSearchQuery}
                   onChange={(e) => setAttendeeSearchQuery(e.target.value)}
                   autoFocus
-                  style={{
-                    padding: '8px 12px', borderRadius: '8px', fontSize: '14px',
-                    border: '1px solid var(--border-color, rgba(255,255,255,0.15))',
-                    background: 'var(--bg-input, rgba(255,255,255,0.08))',
-                    color: 'inherit', outline: 'none',
-                  }}
+                  className="attendees__search"
                 />
-                <div style={{ maxHeight: '200px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <div className="attendees__options">
                   {staffUsers
                     .filter((u) => {
                       const alreadyAdded = appointment.attendees?.some((a) => a.userId === u.id);
@@ -673,57 +717,39 @@ export const AppointmentDetailPage: React.FC = () => {
                     .map((u) => (
                       <button
                         key={u.id}
+                        type="button"
                         onClick={() => handleAddAttendee(u.id)}
                         disabled={isAddingAttendee}
-                        style={{
-                          display: 'flex', alignItems: 'center', gap: '10px',
-                          padding: '8px 10px', borderRadius: '6px',
-                          border: 'none', background: 'var(--bg-secondary, rgba(255,255,255,0.05))',
-                          cursor: 'pointer', color: 'inherit', textAlign: 'left',
-                          opacity: isAddingAttendee ? 0.5 : 1,
-                        }}
+                        className="attendees__option"
                       >
-                        <div style={{
-                          width: 28, height: 28, borderRadius: '50%',
-                          background: 'var(--primary-color, #6366f1)',
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          color: '#fff', fontSize: '11px', fontWeight: 600, flexShrink: 0,
-                        }}>
+                        <span className="attendees__avatar attendees__avatar--initials attendees__avatar--sm" aria-hidden>
                           {u.firstName[0]}{u.lastName[0]}
-                        </div>
-                        <span style={{ fontSize: '14px' }}>{u.firstName} {u.lastName}</span>
+                        </span>
+                        <span>{u.firstName} {u.lastName}</span>
                       </button>
                     ))}
                 </div>
                 <button
+                  type="button"
                   onClick={() => { setShowAttendeeSelector(false); setAttendeeSearchQuery(''); }}
-                  style={{
-                    background: 'none', border: 'none', cursor: 'pointer',
-                    color: 'var(--text-secondary)', fontSize: '13px', padding: '4px',
-                  }}
+                  className="attendees__cancel"
                 >
                   Cancelar
                 </button>
               </div>
             ) : canEditAttendees ? (
               <button
+                type="button"
                 onClick={() => setShowAttendeeSelector(true)}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: '6px',
-                  padding: '8px 12px', borderRadius: '8px', marginTop: '4px',
-                  border: `1px dashed ${attendeeRequiredError ? 'var(--error-color, #f87171)' : 'var(--border-color, rgba(255,255,255,0.2))'}`,
-                  background: 'none', cursor: 'pointer',
-                  color: attendeeRequiredError ? 'var(--error-color, #f87171)' : 'var(--text-secondary)',
-                  fontSize: '14px',
-                }}
+                className={`attendees__add${attendeeRequiredError ? ' is-required' : ''}`}
               >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden>
                   <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
                 </svg>
                 Agregar profesional
               </button>
             ) : (
-              <p style={{ color: 'var(--text-secondary)', fontSize: '13px', margin: 0, fontStyle: 'italic' }}>
+              <p className="attendees__note">
                 Solo administradores pueden modificar los asistentes de una cita atendida.
               </p>
             )}
@@ -806,7 +832,11 @@ export const AppointmentDetailPage: React.FC = () => {
                 {
                   id: appSvc.serviceInstance.servicePackageId!,
                   name: appSvc.serviceInstance.service?.name || 'Servicio',
-                  price: Number(appSvc.serviceInstance.servicePackage?.price ?? appSvc.serviceInstance.finalPrice ?? 0),
+                  // Lo que salió de una golden offer lleva el precio de la oferta, no el
+                  // del catálogo: compararlos mostraría un «+5%» que no es un recargo.
+                  price: Number(appSvc.serviceInstance.goldenOfferSaleId && !appSvc.serviceInstance.isGift
+                    ? appSvc.serviceInstance.finalPrice
+                    : appSvc.serviceInstance.servicePackage?.price ?? appSvc.serviceInstance.finalPrice ?? 0),
                   sessions: appSvc.serviceInstance.servicePackage?.sessions || 1,
                 }
               ])
@@ -861,6 +891,46 @@ export const AppointmentDetailPage: React.FC = () => {
               <h2>Servicios de esta Cita</h2>
             </div>
 
+            {packageNotice && (
+              <div className="alert alert-success" role="status" style={{ justifyContent: 'space-between' }}>
+                <span>{packageNotice}</span>
+                <button type="button" onClick={() => setPackageNotice(null)} aria-label="Cerrar aviso"
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}>×</button>
+              </div>
+            )}
+
+            {visitText && (
+              <p
+                className={`apt-interest${visitText.change ? ' apt-interest--changed' : ''}`}
+                data-testid="appointment-interest"
+              >
+                {visitText.change && <Info size={16} aria-hidden="true" />}
+                <span>
+                  {visitText.cameFor}
+                  {visitText.change && <span className="apt-interest__change">{visitText.change[0].toUpperCase() + visitText.change.slice(1)}.</span>}
+                  {visitText.change && (
+                    <span className="apt-interest__seller">
+                      Separó la cita: {[...new Set(visit.interests.map(i => `${i.seller.firstName} ${i.seller.lastName}`))].join(', ')}
+                    </span>
+                  )}
+                </span>
+              </p>
+            )}
+
+            {sellsGoldenOffer && (
+              <div className="golden-offer-entry" data-testid="golden-offer-entry">
+                <span>¿El paciente quiere la golden offer? Puede cambiar su servicio por ella o llevarla además.</span>
+                <button
+                  type="button"
+                  className="pkg-action-btn"
+                  data-testid="golden-offer-button"
+                  onClick={() => setSellingGoldenOffer(true)}
+                >
+                  <Gift size={14} aria-hidden="true" /> Golden offer
+                </button>
+              </div>
+            )}
+
             <p className="services-subtitle">
               {appointment.appointmentServices.length} sesión{appointment.appointmentServices.length > 1 ? 'es' : ''} incluida{appointment.appointmentServices.length > 1 ? 's' : ''}
             </p>
@@ -871,7 +941,86 @@ export const AppointmentDetailPage: React.FC = () => {
               services={uniqueServices}
               onRemoveSession={() => {}}
               readOnly={true}
+              renderGroupNote={(group) => {
+                const treatment = treatmentsDone.find(t => t.serviceInstanceId === group.orderId);
+                const sold = appointment.appointmentServices?.find(svc => svc.serviceInstanceId === group.orderId)?.serviceInstance;
+                if (sold?.isGift) {
+                  return (
+                    <>
+                      <span className="gift-badge" data-testid="gift-badge">
+                        <Gift size={12} aria-hidden="true" />
+                        Regalo
+                      </span>
+                      <span>Regalo de la golden offer: no se cobra.</span>
+                    </>
+                  );
+                }
+                if (treatment?.saleOrigin !== 'upsell') return null;
+                return (
+                  <>
+                    <span className="sale-origin-badge" data-testid="upsell-badge">
+                      <Store size={12} aria-hidden="true" />
+                      {sold?.goldenOfferSaleId ? 'Golden offer' : 'Venta en cabina'}
+                    </span>
+                    <span>Vendido en cabina: la comisión es de quien lo vendió y nace al atender la cita.</span>
+                  </>
+                );
+              }}
+              renderGroupAction={(canChangePackage || canRegisterCommission) ? (group) => {
+                if (!group.orderId) return null;
+                const orderId = group.orderId;
+                const manual = manualByTreatment.get(orderId);
+                const waiting = manual ? waitingLabel(manual) : null;
+                return (
+                  <div className="pkg-commission">
+                    {canChangePackage && (
+                      <button
+                        type="button"
+                        data-testid="change-package-button"
+                        style={{
+                          padding: '4px 12px', borderRadius: 'var(--radius-md)', background: 'transparent', cursor: 'pointer',
+                          border: '1.5px solid var(--color-border-primary)', color: 'var(--color-text-secondary)',
+                          fontFamily: 'inherit', fontSize: 12, fontWeight: 600,
+                        }}
+                        onClick={() => setChangingPackageId(orderId)}
+                      >
+                        Cambiar paquete
+                      </button>
+                    )}
+                    {canRegisterCommission && (manual ? (
+                      <span className="pkg-commission__state" data-testid="manual-commission-state">
+                        Comisión de cabina: <strong>{commissionStatusLabel(manual.status)}</strong>
+                        {waiting ? ` (${waiting.toLowerCase()})` : ''} · {formatSoles(manual.commissionAmount)}
+                        {manual.salesPerson ? ` · para ${manual.salesPerson.firstName} ${manual.salesPerson.lastName}` : ''}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="pkg-action-btn"
+                        data-testid="register-commission-button"
+                        onClick={() => setCommissionTargetId(orderId)}
+                      >
+                        Registrar comisión
+                      </button>
+                    ))}
+                  </div>
+                );
+              } : undefined}
             />
+
+            {/* Lo que le pasó a estos tratamientos después de venderlos (cambio de paquete, conclusión). */}
+            {(() => {
+              const inThisAppointment = new Set(appointment.appointmentServices?.map(svc => svc.serviceInstanceId) || []);
+              const events = (patientData?.orders || [])
+                .filter(order => inThisAppointment.has(order.id))
+                .flatMap(order => order.packageEvents || []);
+              if (events.length === 0) return null;
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, margin: 'var(--spacing-sm) 0' }}>
+                  {events.map(event => <PackageEventNote key={event.id} event={event} showService />)}
+                </div>
+              );
+            })()}
 
             {/* Total: mostrar estado real según si está pagado o pendiente */}
             <div className="services-total">
@@ -895,6 +1044,7 @@ export const AppointmentDetailPage: React.FC = () => {
       {/* Resumen financiero del paciente */}
       {appointment.patientId && (
         <PatientDebtSummary
+          key={financialsVersion}
           patientId={appointment.patientId}
           patientName={appointment.patient?.firstName}
           variant="compact"
@@ -987,7 +1137,7 @@ export const AppointmentDetailPage: React.FC = () => {
                   <div>
                     <div className="adet-payment-order-item__name">{order.serviceName}</div>
                     <div className="adet-payment-order-item__status">
-                      {order.status === 'pending' ? 'Sin pagar' : 'Pago parcial'}
+                      {order.amountPaid > 0 ? 'Pago parcial' : 'Sin pagar'}
                     </div>
                   </div>
                   <div>
@@ -1228,7 +1378,7 @@ export const AppointmentDetailPage: React.FC = () => {
                             <div className="apt-detail__photo-overlay">Foto {index + 1}</div>
                             {canMarkAttended && (
                               <button className="apt-detail__photo-delete" title="Eliminar foto"
-                                onClick={(e) => { e.stopPropagation(); if (window.confirm('¿Eliminar esta foto?')) handleRemovePhoto(url, 'before'); }}>
+                                onClick={(e) => { e.stopPropagation(); setPhotoToDelete({ url, type: 'before' }); }}>
                                 <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M1 1l10 10M11 1L1 11" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
                               </button>
                             )}
@@ -1252,7 +1402,7 @@ export const AppointmentDetailPage: React.FC = () => {
                             <div className="apt-detail__photo-overlay">Foto {index + 1}</div>
                             {canMarkAttended && (
                               <button className="apt-detail__photo-delete" title="Eliminar foto"
-                                onClick={(e) => { e.stopPropagation(); if (window.confirm('¿Eliminar esta foto?')) handleRemovePhoto(url, 'after'); }}>
+                                onClick={(e) => { e.stopPropagation(); setPhotoToDelete({ url, type: 'after' }); }}>
                                 <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M1 1l10 10M11 1L1 11" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
                               </button>
                             )}
@@ -1323,7 +1473,7 @@ export const AppointmentDetailPage: React.FC = () => {
                                 <div className="apt-detail__photo-overlay">Foto {index + 1}</div>
                                 {canMarkAttended && !isSelectMode && (
                                   <button className="apt-detail__photo-delete" title="Eliminar foto"
-                                    onClick={(e) => { e.stopPropagation(); if (window.confirm('¿Eliminar esta foto?')) handleRemovePhoto(url, 'before'); }}>
+                                    onClick={(e) => { e.stopPropagation(); setPhotoToDelete({ url, type: 'before' }); }}>
                                     <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M1 1l10 10M11 1L1 11" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
                                   </button>
                                 )}
@@ -1407,7 +1557,7 @@ export const AppointmentDetailPage: React.FC = () => {
                             <div className="apt-detail__photo-overlay">Foto {index + 1}</div>
                             {canMarkAttended && !isSelectMode && (
                               <button className="apt-detail__photo-delete" title="Eliminar foto"
-                                onClick={(e) => { e.stopPropagation(); if (window.confirm('¿Eliminar esta foto?')) handleRemovePhoto(url, 'after'); }}>
+                                onClick={(e) => { e.stopPropagation(); setPhotoToDelete({ url, type: 'after' }); }}>
                                 <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M1 1l10 10M11 1L1 11" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
                               </button>
                             )}
@@ -1675,19 +1825,6 @@ export const AppointmentDetailPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Attend Modal */}
-      {appointment && (
-        <AttendAppointmentModal
-          isOpen={showAttendModal}
-          onClose={() => setShowAttendModal(false)}
-          appointment={appointment}
-          onSuccess={(updatedAppointment) => {
-            setAppointment(updatedAppointment);
-            setShowAttendModal(false);
-          }}
-        />
-      )}
-
       {/* Upload Reservation Modal */}
       <UploadReservationModal
         isOpen={showUploadModal}
@@ -1708,52 +1845,59 @@ export const AppointmentDetailPage: React.FC = () => {
         />
       )}
 
-      {/* Body Measurements Modal */}
-      {appointment && (() => {
-        // Obtener la última medición del paciente de citas anteriores
-        const currentRecord = appointment.patientRecords?.[0];
-
-        // Buscar última medición en el historial del paciente (excluir la cita actual)
-        let lastMeasurement: { weight?: number | null; height?: number | null } | undefined;
-
-        if (patientData?.appointments) {
-          // Ordenar citas por fecha descendente, excluir la cita actual
-          const previousAppointments = patientData.appointments
-            .filter(apt => apt.id !== appointment.id && apt.patientRecords && apt.patientRecords.length > 0)
-            .sort((a, b) => new Date(b.scheduledDate).getTime() - new Date(a.scheduledDate).getTime());
-
-          // Buscar la primera cita con datos de peso o altura
-          for (const apt of previousAppointments) {
-            const record = apt.patientRecords?.[0];
-            if (record && (record.weight || record.bodyMeasurement?.height)) {
-              lastMeasurement = {
-                weight: record.weight || null,
-                height: record.bodyMeasurement?.height || null,
-              };
-              break;
-            }
-          }
-        }
-
-        return (
-          <BodyMeasurementsModal
-            isOpen={showBodyMeasurementsModal}
-            onClose={() => setShowBodyMeasurementsModal(false)}
-            onSubmit={handleSaveBodyMeasurements}
-            initialData={{
-              weight: currentRecord?.weight || null,
-              bodyMeasurement: currentRecord?.bodyMeasurement,
-              healthNotes: currentRecord?.healthNotes,
-            }}
-            lastMeasurement={lastMeasurement}
-          />
-        );
-      })()}
-
       {viewerImages.length > 0 && (
         <ImageViewer images={viewerImages} initialIndex={viewerIndex} onClose={closeViewer} />
       )}
     </div>
+
+    {sellingGoldenOffer && (
+      <GoldenOfferModal
+        appointmentId={appointment.id}
+        treatments={replaceableTreatments}
+        onClose={() => setSellingGoldenOffer(false)}
+        onSold={async (notice) => {
+          setSellingGoldenOffer(false);
+          setPackageNotice(notice);
+          // Tratamientos, deuda y saldo a favor cambiaron: se vuelve a pedir todo.
+          setFinancialsVersion(version => version + 1);
+          await Promise.all([loadAppointment(appointment.id, true), loadPatientData(appointment.patientId)]);
+        }}
+      />
+    )}
+
+    {changingPackageId && (
+      <ChangePackageModal
+        serviceInstanceId={changingPackageId}
+        appointmentId={appointment.id}
+        patientId={appointment.patientId}
+        showCommissionNote={seesCommissions}
+        onClose={() => setChangingPackageId(null)}
+        onGoToPatient={(patientId) => navigate(`/patients/${patientId}`)}
+        onChanged={async (result) => {
+          setChangingPackageId(null);
+          setPackageNotice(result.balanceDelta > 0
+            ? `Paquete cambiado. Se sumaron ${soles(result.balanceDelta)} a su saldo a favor.`
+            : 'Paquete cambiado.');
+          // El precio, lo pagado y el saldo a favor cambiaron: se vuelve a pedir todo.
+          setFinancialsVersion(version => version + 1);
+          await Promise.all([loadAppointment(appointment.id, true), loadPatientData(appointment.patientId)]);
+        }}
+      />
+    )}
+
+    {commissionTargetId && (
+      <ManualCommissionModal
+        appointment={appointment}
+        initialServiceInstanceId={commissionTargetId}
+        taken={takenStatusByTreatment(manualCommissions)}
+        onClose={() => setCommissionTargetId(null)}
+        onCreated={() => {
+          setCommissionTargetId(null);
+          toast.success('Comisión registrada. Queda pendiente hasta que administración la apruebe.');
+          setManualCommissionsVersion(version => version + 1);
+        }}
+      />
+    )}
 
     {/* Barra de estado sticky — siempre visible al fondo del área de contenido, fuera del detalle */}
     <StateTransitionSelector
@@ -1761,6 +1905,9 @@ export const AppointmentDetailPage: React.FC = () => {
       currentStatus={appointment.status}
       appointmentId={appointment.id}
       appointment={appointment}
+      concludedTreatments={concludedTreatments}
+      canRevertConclusion={roleName === Role.admin}
+      onRevertConclusion={setRevertingConclusionId}
       onTransition={async (newStatus) => {
         if (newStatus === 'attended') {
           if (!appointment.attendees || appointment.attendees.length === 0) {
@@ -1775,12 +1922,56 @@ export const AppointmentDetailPage: React.FC = () => {
           setAttendeeRequiredError(false);
           await appointmentsService.markAsAttended(appointment.id);
         } else {
-          await appointmentsService.updateAppointment(appointment.id, { status: newStatus });
+          const updated = await appointmentsService.updateAppointment(appointment.id, { status: newStatus });
+          // Al cancelar, el servidor dice qué tratamientos quedaron sin ninguna cita: se pregunta por ellos.
+          const left = newStatus === 'cancelled' ? updated.packagesWithoutAppointment ?? [] : [];
+          if (left.length > 0) setLeftWithoutAppointment(left);
         }
         await loadAppointment(appointment.id, true);
       }}
       disabled={false}
       fixedBottom={true}
+    />
+
+    {revertingConclusionId && (
+      <RevertConclusionModal
+        serviceInstanceId={revertingConclusionId}
+        onClose={() => setRevertingConclusionId(null)}
+        onReverted={async (result) => {
+          setRevertingConclusionId(null);
+          setPackageNotice(result.balanceDelta < 0
+            ? `Conclusión deshecha. Se descontaron ${soles(-result.balanceDelta)} de su saldo a favor. Ya puede reabrir la cita.`
+            : 'Conclusión deshecha. Ya puede reabrir la cita.');
+          // El tratamiento, su precio y el saldo a favor cambiaron: se vuelve a pedir todo.
+          setFinancialsVersion(version => version + 1);
+          await Promise.all([loadAppointment(appointment.id, true), loadPatientData(appointment.patientId)]);
+        }}
+      />
+    )}
+
+    {leftWithoutAppointment && (
+      <PackagesWithoutAppointmentPrompt
+        packages={leftWithoutAppointment}
+        onDone={async (stopped) => {
+          setLeftWithoutAppointment(null);
+          if (stopped.length === 0) return;
+          // El precio, la deuda y el saldo a favor cambiaron: se vuelve a pedir todo.
+          setFinancialsVersion(version => version + 1);
+          await Promise.all([loadAppointment(appointment.id, true), loadPatientData(appointment.patientId)]);
+        }}
+      />
+    )}
+
+    <ConfirmModal
+      isOpen={photoToDelete !== null}
+      title="Eliminar foto"
+      message={`¿Eliminar esta foto de ${photoToDelete?.type === 'after' ? '«después»' : '«antes»'}? No se puede deshacer.`}
+      details={photoToDelete && <img src={photoToDelete.url} alt="" className="photo-delete-preview" />}
+      confirmLabel="Eliminar foto"
+      loading={isDeletingPhoto}
+      loadingLabel="Eliminando..."
+      onConfirm={handleRemovePhoto}
+      onCancel={() => setPhotoToDelete(null)}
     />
     </>
   );

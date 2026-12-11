@@ -7,7 +7,7 @@ import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Select } from '../components/Select';
 import { Pagination } from '../components/Pagination';
-import { Loading } from '../components/Loading';
+import { CardGridSkeleton } from '../components/ui/Skeleton';
 import { EmployeeFormModal } from '../components/EmployeeFormModal';
 import '../styles/employees-page.css';
 
@@ -25,7 +25,7 @@ const AVATAR_PALETTES = [
   'linear-gradient(135deg,var(--color-info-light),var(--color-info-dark))',
   'linear-gradient(135deg,var(--color-warning-light),var(--color-warning-dark))',
   'linear-gradient(135deg,var(--color-success-light),var(--color-success-dark))',
-  'linear-gradient(135deg,#a78bfa,#7c3aed)',
+  'linear-gradient(135deg,var(--chart-4),var(--chart-3))',
 ];
 
 const avatarPalette = (name: string): string => {
@@ -42,6 +42,7 @@ const ROLE_CONFIG: Record<string, { label: string; color: string; bg: string; ic
   medical_staff: { label: 'Personal Médico',   color: 'var(--color-info-dark)',    bg: 'var(--color-info-alpha-10)',    icon: '🩺' },
   assistant:     { label: 'Personal Asistente',color: 'var(--color-warning-dark)', bg: 'var(--color-warning-alpha-10)', icon: '📋' },
   sales:         { label: 'Vendedor',          color: 'var(--color-success-dark)', bg: 'var(--color-success-alpha-10)', icon: '💼' },
+  inventory:     { label: 'Inventario',        color: 'var(--color-warning-dark)', bg: 'var(--color-warning-alpha-10)', icon: '📦' },
 };
 
 const getRoleConfig = (roleName: string) =>
@@ -136,7 +137,7 @@ export const EmployeesPage: React.FC = () => {
   const [totalPages, setTotalPages]   = useState(1);
   const [total, setTotal]             = useState(0);
 
-  const limit = 12;
+  const [limit, setLimit] = useState(12);
 
   const loadRoles = async () => {
     try {
@@ -172,7 +173,7 @@ export const EmployeesPage: React.FC = () => {
   };
 
   useEffect(() => { loadRoles(); }, []);
-  useEffect(() => { loadUsers(); }, [currentPage, roleFilter, statusFilter, activeSearch]);
+  useEffect(() => { loadUsers(); }, [currentPage, limit, roleFilter, statusFilter, activeSearch]);
 
   const handleSearch = () => { setActiveSearch(search); setCurrentPage(1); };
   const handleSearchKeyPress = (e: React.KeyboardEvent) => { if (e.key === 'Enter') handleSearch(); };
@@ -190,9 +191,14 @@ export const EmployeesPage: React.FC = () => {
           <h1>Gestión de Empleados</h1>
           <p className="employees-page__subtitle">Administra el equipo de la clínica</p>
         </div>
-        <Button variant="primary" onClick={() => setShowCreateModal(true)}>
-          + Nuevo Empleado
-        </Button>
+        <div className="header-actions">
+          <Button variant="secondary" onClick={() => navigate('/employees/privileges')}>
+            Privilegios
+          </Button>
+          <Button variant="primary" onClick={() => setShowCreateModal(true)}>
+            + Nuevo Empleado
+          </Button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -206,11 +212,15 @@ export const EmployeesPage: React.FC = () => {
             onKeyPress={handleSearchKeyPress}
           />
           <Select
+            aria-label="Filtrar por rol"
+            placeholder="Todos los roles"
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value)}
             options={availableRoles.map(r => ({ value: r.id, label: r.displayName }))}
           />
           <Select
+            aria-label="Filtrar por estado"
+            placeholder="Todos los estados"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             options={[
@@ -241,8 +251,8 @@ export const EmployeesPage: React.FC = () => {
       </div>
 
       {/* Grid / Loading / Empty */}
-      {isLoading ? (
-        <Loading text="Cargando empleados..." />
+      {isLoading && users.length === 0 ? (
+        <CardGridSkeleton count={6} />
       ) : users.length === 0 ? (
         <div className="employees-page__empty">
           <div className="employees-page__empty-icon">👥</div>
@@ -266,6 +276,11 @@ export const EmployeesPage: React.FC = () => {
             currentPage={currentPage}
             totalPages={totalPages}
             onPageChange={setCurrentPage}
+            totalItems={total}
+            pageSize={limit}
+            onPageSizeChange={(size) => { setLimit(size); setCurrentPage(1); }}
+            pageSizeOptions={[12, 24, 48]}
+            itemLabel="empleados"
           />
         </>
       )}

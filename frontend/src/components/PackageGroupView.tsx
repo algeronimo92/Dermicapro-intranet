@@ -8,6 +8,10 @@ interface PackageGroupViewProps {
   onRemoveSession: (originalIndex: number) => void;
   onUpdatePackagePrice?: (tempPackageId: string, newPrice: number) => void;
   readOnly?: boolean;
+  /** Acción opcional al pie de cada tratamiento (p. ej. «Cambiar paquete» en el detalle de la cita). */
+  renderGroupAction?: (packageGroup: PackageGroup) => React.ReactNode;
+  /** Nota opcional bajo el encabezado de cada tratamiento (p. ej. «Venta en cabina»). */
+  renderGroupNote?: (packageGroup: PackageGroup) => React.ReactNode;
 }
 
 export const PackageGroupView: React.FC<PackageGroupViewProps> = ({
@@ -16,6 +20,8 @@ export const PackageGroupView: React.FC<PackageGroupViewProps> = ({
   onRemoveSession,
   onUpdatePackagePrice,
   readOnly = false,
+  renderGroupAction,
+  renderGroupNote,
 }) => {
   if (packageGroups.length === 0) return null;
 
@@ -29,6 +35,8 @@ export const PackageGroupView: React.FC<PackageGroupViewProps> = ({
           onRemoveSession={onRemoveSession}
           onUpdatePackagePrice={onUpdatePackagePrice}
           readOnly={readOnly}
+          action={renderGroupAction?.(packageGroup)}
+          note={renderGroupNote?.(packageGroup)}
         />
       ))}
     </div>
@@ -41,7 +49,9 @@ const PackageGroupCard: React.FC<{
   onRemoveSession: (originalIndex: number) => void;
   onUpdatePackagePrice?: (tempPackageId: string, newPrice: number) => void;
   readOnly?: boolean;
-}> = ({ packageGroup, services, onRemoveSession, onUpdatePackagePrice, readOnly = false }) => {
+  action?: React.ReactNode;
+  note?: React.ReactNode;
+}> = ({ packageGroup, services, onRemoveSession, onUpdatePackagePrice, readOnly = false, action, note }) => {
   const isNewPackage = packageGroup.type === 'new';
   const service = services.find((s) => s.id === packageGroup.servicePackageId);
 
@@ -63,6 +73,7 @@ const PackageGroupCard: React.FC<{
         readOnly={readOnly || !!packageGroup.hasPaymentOrder}
         isPaymentOrderPaid={packageGroup.isPaymentOrderPaid}
       />
+      {note && <div className="pkg-group__note">{note}</div>}
       <div className="pkg-sessions">
         {packageGroup.sessions.map((session, idx) => (
           <SessionItem
@@ -77,6 +88,7 @@ const PackageGroupCard: React.FC<{
           />
         ))}
       </div>
+      {action && <div className="pkg-group__action" style={{ display: 'flex', justifyContent: 'flex-end', padding: '6px 10px 10px' }}>{action}</div>}
     </div>
   );
 };
@@ -104,6 +116,7 @@ const PackageHeader: React.FC<{
   readOnly = false, isPaymentOrderPaid = false,
 }) => {
   const [isEditingPrice, setIsEditingPrice] = React.useState(false);
+  const [priceError, setPriceError] = React.useState<string | null>(null);
   const [editedPrice, setEditedPrice] = React.useState(
     finalPrice?.toString() || basePrice?.toString() || '0'
   );
@@ -114,14 +127,20 @@ const PackageHeader: React.FC<{
 
   const handleSave = () => {
     const val = parseFloat(editedPrice);
-    if (!isNaN(val) && val >= 0 && tempPackageId && onUpdatePrice) {
+    if (isNaN(val) || val < 0) {
+      setPriceError('Ingrese un precio de 0 o más');
+      return;
+    }
+    if (tempPackageId && onUpdatePrice) {
       onUpdatePrice(tempPackageId, val);
+      setPriceError(null);
       setIsEditingPrice(false);
     }
   };
 
   const handleCancel = () => {
     setEditedPrice(finalPrice?.toString() || basePrice?.toString() || '0');
+    setPriceError(null);
     setIsEditingPrice(false);
   };
 
@@ -140,9 +159,11 @@ const PackageHeader: React.FC<{
               className="pkg-price-edit__input"
               type="number"
               value={editedPrice}
-              onChange={(e) => setEditedPrice(e.target.value)}
+              onChange={(e) => { setEditedPrice(e.target.value); setPriceError(null); }}
               step="0.01"
               min="0"
+              aria-invalid={priceError ? true : undefined}
+              title={priceError ?? undefined}
               autoFocus
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleSave();
@@ -159,6 +180,9 @@ const PackageHeader: React.FC<{
                 <path d="M18 6L6 18M6 6l12 12"/>
               </svg>
             </button>
+            {priceError && (
+              <span className="input-error-message" role="alert">{priceError}</span>
+            )}
           </div>
         ) : (finalPrice !== undefined || basePrice !== undefined) ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-xs)', flexWrap: 'wrap' }}>

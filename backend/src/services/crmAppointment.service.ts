@@ -1,3 +1,6 @@
+import { addAppointmentInterests } from './appointmentInterest.service';
+import { adjustPatientBalance } from './patientBalance.service';
+import { soldPackageSnapshot } from './servicePackagePricing';
 import { PaymentMethod, Prisma } from '@prisma/client';
 import prisma from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
@@ -221,6 +224,7 @@ export async function createAppointmentFromCrm(input: CrmAppointmentInput): Prom
           originalPrice: servicePackage.price,
           discount: 0,
           finalPrice: servicePackage.price,
+          ...soldPackageSnapshot(servicePackage),
           createdById: userId,
         },
         select: { id: true },
@@ -233,6 +237,8 @@ export async function createAppointmentFromCrm(input: CrmAppointmentInput): Prom
           sessionNumber: 1,
         },
       });
+
+      await addAppointmentInterests(tx, appointment.id, [serviceInstance.id]);
 
       await tx.appointmentNote.create({
         data: {
@@ -260,10 +266,7 @@ export async function createAppointmentFromCrm(input: CrmAppointmentInput): Prom
           },
         });
 
-        await tx.patient.update({
-          where: { id: patient.id },
-          data: { accountBalance: { increment: amount } },
-        });
+        await adjustPatientBalance(tx, patient.id, amount);
       }
 
       return {

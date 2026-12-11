@@ -2,9 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { patientsService } from '../services/patients.service';
 import { Button } from '../components/Button';
-import { Loading } from '../components/Loading';
+import { DetailSkeleton } from '../components/ui/Skeleton';
 import { ImageViewer } from '../components/ImageViewer';
-import { AppointmentStatus } from '../types';
+import { AppointmentStatus, PackageEvent, Role } from '../types';
+import { packageEventAuthor, packageEventLines, packageEventTitle } from '../utils/packageEvents';
+import { RevertConclusionModal } from '../components/RevertConclusionModal';
+import { useAuth } from '../contexts/AuthContext';
 import { formatDate, formatDateTime } from '../utils/dateUtils';
 import '../styles/patient-history.css';
 
@@ -37,7 +40,17 @@ interface PatientHistory {
     appointmentServices: Array<{
       appointment?: { status: string } | null;
     }>;
+    /** La conclusión vigente, si movió precio o dinero (las anteriores a este registro no la tienen). */
+    adjustments?: Array<{
+      attendedSessions: number;
+      unitPriceUsed: string | number | null;
+      finalPriceBefore: string | number;
+      finalPriceAfter: string | number;
+      balanceDelta: string | number;
+    }>;
   }>;
+  /** Cambios de paquete, conclusiones y conclusiones deshechas, con su antes y después. */
+  packageEvents?: PackageEvent[];
   appointments: Array<{
     id: string;
     scheduledDate: string;
@@ -94,6 +107,9 @@ export const PatientHistoryPage: React.FC = () => {
   const [showAll, setShowAll] = useState(false);
   const [viewerImages, setViewerImages] = useState<string[]>([]);
   const [viewerIndex, setViewerIndex] = useState(0);
+  const [revertingOrderId, setRevertingOrderId] = useState<string | null>(null);
+  const { user } = useAuth();
+  const isAdmin = (typeof user?.role === 'string' ? user.role : user?.role?.name) === Role.admin;
 
   const openViewer = (images: string[], index = 0) => {
     setViewerImages(images);
@@ -118,7 +134,7 @@ export const PatientHistoryPage: React.FC = () => {
     }
   };
 
-  if (isLoading) return <Loading text="Cargando historial del paciente..." />;
+  if (isLoading && !history) return <DetailSkeleton cards={3} />;
 
   if (error || !history) {
     return (
@@ -230,8 +246,14 @@ export const PatientHistoryPage: React.FC = () => {
             order,
           }));
 
+          // Lo demás que le pasó a un paquete: cambios de paquete, conclusiones deshechas y
+          // las conclusiones que luego se deshicieron (la vigente ya sale como «concluido»).
+          const packageEvents = (history.packageEvents || [])
+            .filter(packageEvent => packageEvent.kind !== 'early_conclusion' || packageEvent.reverted)
+            .map(packageEvent => ({ type: 'package_event' as const, date: packageEvent.date, packageEvent }));
+
           // Mezclar y ordenar por fecha descendente
-          const allEvents = [...aptEvents, ...concludedEvents].sort(
+          const allEvents = [...aptEvents, ...concludedEvents, ...packageEvents].sort(
             (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
           );
 
@@ -248,11 +270,54 @@ export const PatientHistoryPage: React.FC = () => {
           return (
           <div className="timeline">
             {allEvents.map((event) => {
+              /* ── Evento: Cambio de paquete / conclusión deshecha ── */
+              if (event.type === 'package_event') {
+                const packageEvent = event.packageEvent;
+                const author = packageEventAuthor(packageEvent);
+                return (
+                  <div key={`package-event-${packageEvent.id}`} className="timeline-item" data-testid="history-package-event" data-kind={packageEvent.kind}>
+                    <div className="timeline-marker" style={{ background: 'var(--color-info)', color: '#fff', fontSize: 13, fontWeight: 700 }}>
+                      {packageEvent.kind === 'package_change' ? '⇄' : packageEvent.kind === 'early_conclusion' ? '■' : '↺'}
+                    </div>
+                    <div className="timeline-content" style={{ borderLeft: '3px solid var(--color-info)', paddingLeft: 'var(--spacing-md)' }}>
+                      <div className="timeline-header">
+                        <div>
+                          <p className="phist-apt-date" style={{ color: 'var(--color-info)', fontSize: 'var(--font-size-base)' }}>
+                            {packageEventTitle(packageEvent)}
+                          </p>
+                          <p className="phist-apt-meta">
+                            {formatDate(packageEvent.date)}
+                            {author && ` · por ${author}`}
+                          </p>
+                        </div>
+                      </div>
+                      <div style={{ marginTop: 'var(--spacing-sm)', padding: 'var(--spacing-sm) var(--spacing-md)', background: 'var(--color-bg-secondary)', borderRadius: 'var(--radius-lg)', border: '1px solid var(--color-border-secondary)' }}>
+                        <div style={{ fontWeight: 700, fontSize: 'var(--font-size-sm)', color: 'var(--color-text-primary)', marginBottom: 4 }}>
+                          {packageEvent.serviceName || 'Servicio'}
+                        </div>
+                        <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)' }}>
+                          {packageEventLines(packageEvent).map(line => <div key={line}>{line}</div>)}
+                        </div>
+                        {packageEvent.reasonText && (
+                          <div style={{ marginTop: 6, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', fontStyle: 'italic', borderTop: '1px solid var(--color-border-secondary)', paddingTop: 6 }}>
+                            Motivo: "{packageEvent.reasonText}"
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+
               /* ── Evento: Tratamiento Concluido ── */
               if (event.type === 'concluded') {
                 const order = event.order;
                 const attended = order.appointmentServices.filter(as => as.appointment?.status === 'attended').length;
                 const remaining = order.totalSessions - attended;
+                const adjustment = order.adjustments?.[0];
+                // La conclusión vigente con su desglose (sesiones × precio por sesión, orden, saldo).
+                const conclusion = (history.packageEvents || []).find(packageEvent =>
+                  packageEvent.serviceInstanceId === order.id && packageEvent.kind === 'early_conclusion' && !packageEvent.reverted);
                 return (
                   <div key={`concluded-${order.id}`} className="timeline-item">
                     <div className="timeline-marker" style={{ background: 'var(--color-warning)', color: '#fff', fontSize: 13, fontWeight: 700 }}>
@@ -291,7 +356,28 @@ export const PatientHistoryPage: React.FC = () => {
                             Motivo: "{order.concludeReason}"
                           </div>
                         )}
+                        {conclusion ? (
+                          <div data-testid="history-conclusion-detail" style={{ marginTop: 6, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', borderTop: '1px solid var(--color-border-secondary)', paddingTop: 6 }}>
+                            {packageEventLines(conclusion).slice(1).map(line => <div key={line}>{line}</div>)}
+                          </div>
+                        ) : adjustment && (
+                          <div style={{ marginTop: 6, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', borderTop: '1px solid var(--color-border-secondary)', paddingTop: 6 }}>
+                            {Number(adjustment.finalPriceAfter) < Number(adjustment.finalPriceBefore) && (
+                              <div>Precio: S/. {Number(adjustment.finalPriceBefore).toFixed(2)} → S/. {Number(adjustment.finalPriceAfter).toFixed(2)}</div>
+                            )}
+                            <div style={{ fontWeight: 600 }}>
+                              Devuelto a saldo: S/. {Number(adjustment.balanceDelta).toFixed(2)}
+                            </div>
+                          </div>
+                        )}
                       </div>
+                      {isAdmin && (
+                        <div style={{ marginTop: 'var(--spacing-sm)', display: 'flex', justifyContent: 'flex-end' }}>
+                          <Button variant="secondary" size="small" onClick={() => setRevertingOrderId(order.id)}>
+                            Deshacer conclusión
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -468,6 +554,18 @@ export const PatientHistoryPage: React.FC = () => {
 
       {viewerImages.length > 0 && (
         <ImageViewer images={viewerImages} initialIndex={viewerIndex} onClose={closeViewer} />
+      )}
+
+      {/* Deshacer una conclusión (sólo administración) */}
+      {revertingOrderId && (
+        <RevertConclusionModal
+          serviceInstanceId={revertingOrderId}
+          onClose={() => setRevertingOrderId(null)}
+          onReverted={() => {
+            setRevertingOrderId(null);
+            if (id) loadHistory(id);
+          }}
+        />
       )}
     </div>
   );

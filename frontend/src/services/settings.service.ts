@@ -2,6 +2,8 @@ import api from './api';
 
 export interface SystemSettings {
   session_timeout_minutes: string;
+  /** Soles de comisión por cada unidad de producto vendida (las ya registradas no cambian). */
+  product_sale_commission_per_unit: string;
 }
 
 /** Integración con el CRM: el estado del token (nunca el token) y el usuario de respaldo. */

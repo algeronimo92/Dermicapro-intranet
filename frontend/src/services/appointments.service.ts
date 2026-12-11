@@ -1,5 +1,5 @@
 import api from './api';
-import { Appointment, PaginatedResponse, AppointmentStatus } from '../types';
+import { Appointment, PackageWithoutAppointment, PaginatedResponse, AppointmentStatus } from '../types';
 import { getLocalDateString } from '../utils/dateUtils';
 
 export interface AppointmentServiceDto {
@@ -21,7 +21,39 @@ export interface CreateAppointmentDto {
 
 export interface UpdateAppointmentDto extends Partial<CreateAppointmentDto> {
   status?: AppointmentStatus;
+  /** Por qué se cambia la fecha o el estado; queda en el historial de la cita. */
+  changeReason?: string;
+  /** Estado de la cita tal como se veía en pantalla: si ya es otro, el servidor no guarda nada (409). */
+  expectedStatus?: string;
+  /** Fecha de la cita (ISO) tal como se veía en pantalla: si ya es otra, el servidor no guarda nada (409). */
+  expectedScheduledDate?: string;
 }
+
+export interface RescheduleAppointmentDto {
+  /** Nueva fecha y hora en ISO (UTC); debe ser futura. */
+  scheduledDate: string;
+  reason?: string;
+  /** Estado de la cita tal como se veía en pantalla: si ya es otro, el servidor no guarda nada (409). */
+  expectedStatus?: string;
+  /** Fecha de la cita (ISO) tal como se veía en pantalla: si ya es otra, el servidor no guarda nada (409). */
+  expectedScheduledDate?: string;
+}
+
+export interface RescheduleAppointmentResult {
+  appointment: { id: string; scheduledDate: string; status: string };
+  /** `true`: se creó una cita nueva (la anterior quedó como «no asistió»). */
+  created: boolean;
+  /** Sesiones que pasaron a la nueva fecha. */
+  carriedSessions: number;
+  /** Sesiones de la cita que no pasaron: ya tenían otra cita o su tratamiento fue concluido. */
+  skippedSessions: number;
+}
+
+/** La cita tal como la devuelve `PUT /appointments/:id`. */
+export type UpdatedAppointment = Appointment & {
+  /** Sólo al cancelar: tratamientos de la cita que quedaron sin ninguna cita y nunca empezaron. */
+  packagesWithoutAppointment?: PackageWithoutAppointment[];
+};
 
 export interface AttendAppointmentDto {
   serviceId?: string;
@@ -61,13 +93,30 @@ export const appointmentsService = {
     return response.data;
   },
 
-  async updateAppointment(id: string, data: UpdateAppointmentDto): Promise<Appointment> {
-    const response = await api.put<Appointment>(`/appointments/${id}`, data);
+  /**
+   * Al cancelar (`status: 'cancelled'`) la respuesta trae además
+   * `packagesWithoutAppointment`: los tratamientos que quedaron sin ninguna cita.
+   */
+  async updateAppointment(id: string, data: UpdateAppointmentDto): Promise<UpdatedAppointment> {
+    const response = await api.put<UpdatedAppointment>(`/appointments/${id}`, data);
     return response.data;
   },
 
-  async deleteAppointment(id: string): Promise<void> {
-    await api.delete(`/appointments/${id}`);
+  /**
+   * Da una nueva fecha: mueve la cita si está reservada o, si el paciente no
+   * asistió, crea una cita nueva sólo para las sesiones que siguen sin fecha.
+   */
+  async reschedule(id: string, data: RescheduleAppointmentDto): Promise<RescheduleAppointmentResult> {
+    const response = await api.post<RescheduleAppointmentResult>(`/appointments/${id}/reschedule`, data);
+    return response.data;
+  },
+
+  /** Cancela la cita. Devuelve los tratamientos que quedaron sin ninguna cita (vacío = nada que preguntar). */
+  async deleteAppointment(id: string): Promise<PackageWithoutAppointment[]> {
+    const response = await api.delete<{ message: string; packagesWithoutAppointment?: PackageWithoutAppointment[] }>(
+      `/appointments/${id}`,
+    );
+    return response.data.packagesWithoutAppointment ?? [];
   },
 
   async markAsAttended(id: string, data?: AttendAppointmentDto): Promise<Appointment> {
@@ -130,18 +179,6 @@ export const appointmentsService = {
 
   async createAppointmentNote(appointmentId: string, note: string): Promise<any> {
     const response = await api.post(`/appointments/${appointmentId}/notes`, { note });
-    return response.data;
-  },
-
-  async updateBodyMeasurements(
-    appointmentId: string,
-    data: {
-      weight?: number | null;
-      bodyMeasurement?: any;
-      healthNotes?: string;
-    }
-  ): Promise<Appointment> {
-    const response = await api.put<Appointment>(`/appointments/${appointmentId}/body-measurements`, data);
     return response.data;
   },
 };

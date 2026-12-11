@@ -1,10 +1,87 @@
 .pie-chart-widget {
-  padding: var(--spacing-md) 0;
+  min-width: 0;
 }
 
-.pie-chart-widget__title {
-  font-size: var(--font-size-base);
-  font-weight: var(--font-weight-semibold);
+.pie-chart-widget__header {
+  margin-bottom: var(--spacing-md);
+}
+
+.pie-chart-widget__body {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) 1fr;
+  align-items: center;
+  gap: var(--spacing-lg);
+}
+
+.pie-chart-widget__chart {
+  position: relative;
+  min-width: 0;
+}
+
+.pie-chart-widget__center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  text-align: center;
+}
+
+.pie-chart-widget__center-value {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
   color: var(--color-text-primary);
-  margin: 0 0 var(--spacing-sm) 0;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  max-width: 62%;
+  overflow-wrap: anywhere;
+}
+
+.pie-chart-widget__center-label {
+  margin-top: 2px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+
+/* Segmento resaltado: nombre y porcentaje en el centro, en lugar de un tooltip */
+.pie-chart-widget__center-label--active {
+  max-width: 62%;
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.25;
+}
+
+.pie-chart-widget .chart-legend__item {
+  padding: 4px 6px;
+  margin: 0 -6px;
+  border-radius: var(--radius-md);
+  transition: opacity 120ms ease, background-color 120ms ease;
+  cursor: default;
+}
+
+.pie-chart-widget .chart-legend__item.is-active {
+  background: var(--color-bg-hover);
+}
+
+.pie-chart-widget .chart-legend__item.is-dimmed {
+  opacity: 0.45;
+}
+
+.pie-chart-widget .chart-legend__item:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 1px;
+}
+
+@media (max-width: 560px) {
+  .pie-chart-widget__body {
+    grid-template-columns: 1fr;
+  }
+
+  .pie-chart-widget__chart {
+    max-width: 240px;
+    width: 100%;
+    margin: 0 auto;
+  }
 }

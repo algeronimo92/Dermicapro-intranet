@@ -1,14 +1,23 @@
 import { Fragment, useState, useEffect, useMemo } from 'react';
 import { servicesService } from '../services/services.service';
+import { useAuth } from '../contexts/AuthContext';
 import { Service, ServicePackage } from '../types';
 import { Modal } from '../components/Modal';
 import { ServiceFormModal } from '../components/ServiceFormModal';
 import { ServicePackageFormModal } from '../components/ServicePackageFormModal';
+import { GoldenOffersPanel } from '../components/GoldenOffersPanel';
 import { Input } from '../components/Input';
 import { Button } from '../components/Button';
 import { PageListLayout } from '../components/templates';
+import { Pagination } from '../components/Pagination';
+import { useToast } from '../contexts/ToastContext';
+import { apiErrorMessage } from '../utils/apiError';
+import { commissionTableLabels, packageName, packageSavings } from '../utils/packagePricing';
 
 export function ServicesPage() {
+  const { user } = useAuth();
+  const toast = useToast();
+  const isAdmin = (typeof user?.role === 'string' ? user.role : user?.role?.name) === 'admin';
   const [services, setServices] = useState<Service[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -28,6 +37,15 @@ export function ServicesPage() {
     if (!q) return services;
     return services.filter(s => s.name.toLowerCase().includes(q));
   }, [services, search]);
+
+  // Paginación en cliente: el catálogo llega completo y se filtra aquí
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const totalPages = Math.max(1, Math.ceil(filteredServices.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const pagedServices = filteredServices.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  useEffect(() => { setPage(1); }, [search, showDeleted]);
 
   useEffect(() => {
     loadServices();
@@ -69,8 +87,9 @@ export function ServicesPage() {
       await servicesService.deleteService(deleteModal.id);
       setServices(prev => prev.filter(s => s.id !== deleteModal.id));
       setDeleteModal(null);
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Error al eliminar servicio');
+      toast.success(`Servicio «${deleteModal.name}» eliminado`);
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'No se pudo eliminar el servicio. Intenta de nuevo.'));
     }
   };
 
@@ -78,8 +97,9 @@ export function ServicesPage() {
     try {
       await servicesService.restoreService(id);
       await loadServices();
-    } catch {
-      alert('Error al restaurar servicio');
+      toast.success('Servicio restaurado');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'No se pudo restaurar el servicio. Intenta de nuevo.'));
     }
   };
 
@@ -87,8 +107,8 @@ export function ServicesPage() {
     try {
       const updated = await servicesService.updateService(service.id, { isActive: !service.isActive });
       setServices(prev => prev.map(s => (s.id === service.id ? { ...s, ...updated, packages: s.packages } : s)));
-    } catch {
-      alert('Error al actualizar servicio');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'No se pudo cambiar el estado del servicio. Intenta de nuevo.'));
     }
   };
 
@@ -115,8 +135,9 @@ export function ServicesPage() {
         packages: s.packages?.filter(p => p.id !== deletePackageModal.id),
       })));
       setDeletePackageModal(null);
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Error al eliminar paquete');
+      toast.success(`Paquete «${deletePackageModal.label}» eliminado`);
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'No se pudo eliminar el paquete. Intenta de nuevo.'));
     }
   };
 
@@ -124,28 +145,19 @@ export function ServicesPage() {
     try {
       const restored = await servicesService.restorePackage(id);
       handlePackageSaved(restored);
-    } catch {
-      alert('Error al restaurar paquete');
+      toast.success('Paquete restaurado');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'No se pudo restaurar el paquete. Intenta de nuevo.'));
     }
   };
 
   const formatPrice = (price: number) =>
     new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' }).format(price);
 
-  const formatCommission = (source: { commissionType?: string | null; commissionRate?: number | null; commissionFixedAmount?: number | null }) => {
-    if (source.commissionType === 'percentage' && source.commissionRate) {
-      return `${(parseFloat(source.commissionRate.toString()) * 100).toFixed(0)}%`;
-    }
-    if (source.commissionType === 'fixed' && source.commissionFixedAmount) {
-      return formatPrice(source.commissionFixedAmount);
-    }
-    return '-';
-  };
-
   return (
     <PageListLayout
       title="Servicios"
-      actions={
+      actions={isAdmin &&
         <Button variant="primary" onClick={() => setCreateModal(true)}>
           + Nuevo Servicio
         </Button>
@@ -178,6 +190,8 @@ export function ServicesPage() {
       loadingText="Cargando servicios..."
       error={error}
     >
+      <GoldenOffersPanel services={services} canManage={isAdmin} />
+
       <div className="table-container">
         <table className="table">
           <thead>
@@ -185,7 +199,7 @@ export function ServicesPage() {
               <th style={{ width: 32 }} />
               <th>Nombre</th>
               <th>Descripción</th>
-              <th style={{ textAlign: 'center' }}>Comisión Default</th>
+              <th style={{ textAlign: 'right' }} title="Precio de una sesión suelta, sin descuento de paquete">Sesión suelta</th>
               <th style={{ textAlign: 'center' }}>Paquetes</th>
               <th style={{ textAlign: 'center' }}>Estado</th>
               <th style={{ textAlign: 'center' }}>Acciones</th>
@@ -199,10 +213,14 @@ export function ServicesPage() {
                 </td>
               </tr>
             ) : (
-              filteredServices.map((service) => {
+              pagedServices.map((service) => {
                 const isDeleted = !!service.deletedAt;
                 const isExpanded = expandedIds.has(service.id);
                 const packages = service.packages ?? [];
+                // El precio de una sesión suelta es del servicio; el ahorro de cada paquete sale de él.
+                const unitPrice = service.unitPrice !== null && service.unitPrice !== undefined
+                  ? Number(service.unitPrice)
+                  : null;
                 return (
                   <Fragment key={service.id}>
                     <tr className={isDeleted ? 'row-deleted' : ''}>
@@ -241,10 +259,18 @@ export function ServicesPage() {
                         )}
                       </td>
                       <td className="text-secondary">{service.description || '-'}</td>
-                      <td style={{ textAlign: 'center' }}>
-                        <span className="badge" style={{ background: 'var(--color-info-alpha-10)', color: 'var(--color-info-dark)' }}>
-                          {formatCommission(service)}
-                        </span>
+                      <td style={{ textAlign: 'right' }}>
+                        {unitPrice !== null ? (
+                          formatPrice(unitPrice)
+                        ) : (
+                          <span
+                            className="badge"
+                            style={{ background: 'var(--color-warning-alpha-10)', color: 'var(--color-warning-dark)' }}
+                            title="Edite el servicio y complete el precio por sesión sin descuento"
+                          >
+                            Falta
+                          </span>
+                        )}
                       </td>
                       <td style={{ textAlign: 'center' }}>
                         <span className="badge badge-info">
@@ -257,7 +283,7 @@ export function ServicesPage() {
                         </span>
                       </td>
                       <td>
-                        <div className="table-actions">
+                        <div className="table-actions" style={isAdmin ? undefined : { display: 'none' }}>
                           {isDeleted ? (
                             <button className="btn btn-success btn-sm" onClick={() => handleRestore(service.id)}>
                               Restaurar
@@ -308,7 +334,7 @@ export function ServicesPage() {
                                   <div
                                     style={{
                                       display: 'grid',
-                                      gridTemplateColumns: '1.4fr 0.8fr 0.9fr 1.1fr 0.8fr 1.4fr',
+                                      gridTemplateColumns: '1.3fr 0.7fr 0.9fr 1fr 2fr 0.8fr 1.4fr',
                                       gap: 'var(--spacing-sm)',
                                       padding: 'var(--spacing-xs) var(--spacing-md)',
                                       background: 'rgba(0, 0, 0, 0.22)',
@@ -322,20 +348,24 @@ export function ServicesPage() {
                                     <span>Etiqueta</span>
                                     <span style={{ textAlign: 'center' }}>Sesiones</span>
                                     <span style={{ textAlign: 'right' }}>Precio</span>
-                                    <span style={{ textAlign: 'center' }}>Comisión</span>
+                                    <span style={{ textAlign: 'right' }} title="Lo que ahorra el paciente frente a comprar las mismas sesiones sueltas">Ahorro</span>
+                                    <span style={{ textAlign: 'center' }} title="Según quién vende: vendedores, o personal de cabina (médico, asistentes y administración) por cambio de servicio o por venta">Comisiones</span>
                                     <span style={{ textAlign: 'center' }}>Estado</span>
                                     <span style={{ textAlign: 'center' }}>Acciones</span>
                                   </div>
                                   {packages.map((pkg) => {
                                     const pkgDeleted = !!pkg.deletedAt;
-                                    const hasOverride = !!pkg.commissionType;
+                                    const savings = unitPrice === null
+                                      ? null
+                                      : packageSavings(pkg.sessions, Number(pkg.price), unitPrice);
+                                    const commissions = commissionTableLabels(pkg);
                                     return (
                                       <div
                                         key={pkg.id}
                                         className={pkgDeleted ? 'row-deleted' : ''}
                                         style={{
                                           display: 'grid',
-                                          gridTemplateColumns: '1.4fr 0.8fr 0.9fr 1.1fr 0.8fr 1.4fr',
+                                          gridTemplateColumns: '1.3fr 0.7fr 0.9fr 1fr 2fr 0.8fr 1.4fr',
                                           gap: 'var(--spacing-sm)',
                                           alignItems: 'center',
                                           padding: 'var(--spacing-sm) var(--spacing-md)',
@@ -343,26 +373,36 @@ export function ServicesPage() {
                                           fontSize: 'var(--font-size-sm)',
                                         }}
                                       >
-                                        <span>{pkg.label || 'Individual'}</span>
+                                        <span>{packageName(pkg)}</span>
                                         <span style={{ textAlign: 'center' }}>{pkg.sessions}</span>
                                         <span style={{ textAlign: 'right', fontWeight: 'var(--font-weight-bold)' }}>{formatPrice(pkg.price)}</span>
-                                        <span style={{ textAlign: 'center' }}>
-                                          {hasOverride ? (
-                                            <span className="badge" style={{ background: 'var(--color-warning-alpha-10)', color: 'var(--color-warning-dark)' }}>
-                                              {formatCommission(pkg)}
+                                        <span style={{ textAlign: 'right', color: 'var(--color-text-secondary)' }}>
+                                          {savings && savings.savings > 0 ? formatPrice(savings.savings) : '—'}
+                                        </span>
+                                        <span
+                                          data-testid="package-commissions-cell"
+                                          style={{ display: 'flex', flexWrap: 'wrap', gap: 4, justifyContent: 'center' }}
+                                        >
+                                          {([
+                                            ['Vendedores', commissions.sales],
+                                            ['Cabina cambio', commissions.cabinChange],
+                                            ['Cabina venta', commissions.cabinSale],
+                                          ] as const).map(([who, amount]) => (
+                                            <span
+                                              key={who}
+                                              className="badge"
+                                              style={{ background: 'var(--color-info-alpha-10)', color: 'var(--color-info-dark)' }}
+                                            >
+                                              {who}: {amount === 'Sin comisión' ? '—' : amount}
                                             </span>
-                                          ) : (
-                                            <span className="badge" style={{ background: 'var(--color-info-alpha-10)', color: 'var(--color-info-dark)' }}>
-                                              Hereda ({formatCommission(service)})
-                                            </span>
-                                          )}
+                                          ))}
                                         </span>
                                         <span style={{ textAlign: 'center' }}>
                                           <span className={pkg.isActive ? 'badge badge-success' : 'badge badge-error'}>
                                             {pkg.isActive ? 'Activo' : 'Inactivo'}
                                           </span>
                                         </span>
-                                        <span className="table-actions" style={{ justifyContent: 'center' }}>
+                                        <span className="table-actions" style={{ justifyContent: 'center', display: isAdmin ? undefined : 'none' }}>
                                           {pkgDeleted ? (
                                             <button className="btn btn-success btn-sm" onClick={() => handleRestorePackage(pkg.id)}>
                                               Restaurar
@@ -378,7 +418,7 @@ export function ServicesPage() {
                                               </button>
                                               <button
                                                 className="btn btn-danger btn-sm"
-                                                onClick={() => setDeletePackageModal({ id: pkg.id, label: pkg.label || 'Individual' })}
+                                                onClick={() => setDeletePackageModal({ id: pkg.id, label: packageName(pkg) })}
                                               >
                                                 Eliminar
                                               </button>
@@ -390,7 +430,7 @@ export function ServicesPage() {
                                   })}
                                 </div>
                               )}
-                              {!isDeleted && (
+                              {isAdmin && !isDeleted && (
                                 <div style={{ padding: 'var(--spacing-sm) var(--spacing-md)', borderTop: '1px solid var(--color-border-secondary)' }}>
                                   <button
                                     type="button"
@@ -401,7 +441,7 @@ export function ServicesPage() {
                                       background: 'rgba(0, 0, 0, 0.12)',
                                       border: '1px dashed var(--color-border-primary)',
                                       borderRadius: 'var(--radius-md)',
-                                      color: 'var(--color-primary)',
+                                      color: 'var(--color-primary-text)',
                                       fontSize: 'var(--font-size-sm)',
                                       fontWeight: 'var(--font-weight-medium)',
                                       cursor: 'pointer',
@@ -423,6 +463,15 @@ export function ServicesPage() {
           </tbody>
         </table>
       </div>
+      <Pagination
+        currentPage={currentPage}
+        totalPages={totalPages}
+        onPageChange={setPage}
+        totalItems={filteredServices.length}
+        pageSize={pageSize}
+        onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
+        itemLabel="servicios"
+      />
 
       <ServiceFormModal
         isOpen={createModal}

@@ -48,4 +48,3 @@ Regenerar pide confirmación, porque el token anterior deja de funcionar al
 instante.
 
 ![Confirmación antes de regenerar el token](erp-8-confirmar-regenerar.png)
-

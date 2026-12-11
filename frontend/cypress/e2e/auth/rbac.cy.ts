@@ -1,8 +1,8 @@
 describe('Control de acceso por rol (RBAC)', () => {
-  it('asistente no ve Empleados, Comisiones ni Analíticas en el menú', () => {
+  it('asistente no ve Empleados ni Analíticas en el menú, y sí sus Comisiones', () => {
     cy.loginAsAssistantAndVisit('/');
     cy.contains('a', 'Empleados').should('not.exist');
-    cy.contains('a', 'Comisiones').should('not.exist');
+    cy.contains('a', 'Comisiones').scrollIntoView().should('be.visible');
     cy.contains('a', 'Analíticas').should('not.exist');
   });
 
@@ -13,27 +13,29 @@ describe('Control de acceso por rol (RBAC)', () => {
     cy.contains('a', 'Citas').should('be.visible');
   });
 
-  it('médico no ve Empleados ni Comisiones en el menú', () => {
+  it('médico no ve Empleados ni Analíticas en el menú, y sí sus Comisiones', () => {
     cy.loginAsMedicalAndVisit('/');
     cy.contains('a', 'Empleados').should('not.exist');
-    cy.contains('a', 'Comisiones').should('not.exist');
+    cy.contains('a', 'Comisiones').scrollIntoView().should('be.visible');
     cy.contains('a', 'Analíticas').should('not.exist');
   });
 
-  it('ventas ve Servicios pero no Empleados ni Comisiones', () => {
+  it('ventas ve Servicios y sus Comisiones, pero no Empleados', () => {
     cy.loginAsSalesAndVisit('/');
     cy.contains('a', 'Servicios').should('be.visible');
     cy.contains('a', 'Empleados').should('not.exist');
-    cy.contains('a', 'Comisiones').should('not.exist');
+    cy.contains('a', 'Comisiones').scrollIntoView().should('be.visible');
     cy.contains('a', 'Analíticas').should('not.exist');
   });
 
   it('admin ve todas las secciones del menú', () => {
     cy.loginAsAdminAndVisit('/');
-    cy.contains('a', 'Empleados').should('be.visible');
-    cy.contains('a', 'Comisiones').should('be.visible');
-    cy.contains('a', 'Analíticas').should('be.visible');
-    cy.contains('a', 'Servicios').should('be.visible');
+    // El menú del admin no entra entero en 720px de alto y la navegación hace
+    // scroll: se comprueba que cada sección sea alcanzable, no que quepa sin
+    // desplazarse.
+    ['Empleados', 'Comisiones', 'Inventario', 'Analíticas', 'Servicios'].forEach((section) => {
+      cy.contains('a', section).scrollIntoView().should('be.visible');
+    });
   });
 
   it('la API de usuarios rechaza tokens inválidos', () => {

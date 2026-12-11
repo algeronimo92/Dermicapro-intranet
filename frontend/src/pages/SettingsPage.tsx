@@ -4,7 +4,10 @@ import { useAuth } from '../contexts/AuthContext';
 import { authService } from '../services/auth.service';
 import { useSystemSettings } from '../contexts/SystemSettingsContext';
 import { ShieldCheck, Save } from 'lucide-react';
-import { CrmIntegrationSettings } from '../components/CrmIntegrationSettings';
+import { MailSettingsSection } from '../components/settings/MailSettingsSection';
+import { IntegrationsSection } from '../components/settings/IntegrationsSection';
+import { ProductCommissionSetting } from '../components/settings/ProductCommissionSetting';
+import { LeadTierSetting } from '../components/settings/LeadTierSetting';
 
 const SettingsPage: React.FC = () => {
   const { mode, resolvedTheme, setMode } = useTheme();
@@ -217,7 +220,7 @@ const SettingsPage: React.FC = () => {
           <section className="settings-section">
             <div className="settings-section-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <ShieldCheck size={18} strokeWidth={1.75} color="var(--color-primary)" />
+                <ShieldCheck size={18} strokeWidth={1.75} color="var(--color-primary-text)" />
                 <h2 className="settings-section-title" style={{ margin: 0 }}>Configuración del Sistema</h2>
               </div>
               <p className="settings-section-description">
@@ -260,7 +263,7 @@ const SettingsPage: React.FC = () => {
                     borderRadius: 'var(--radius-md)',
                     border: 'none',
                     background: timeoutSaved ? 'var(--color-success)' : 'var(--color-primary)',
-                    color: '#fff',
+                    color: 'var(--color-on-primary)',
                     fontSize: 'var(--font-size-sm)',
                     fontWeight: 600,
                     cursor: timeoutSaving ? 'not-allowed' : 'pointer',
@@ -277,9 +280,16 @@ const SettingsPage: React.FC = () => {
               )}
             </div>
 
-            <CrmIntegrationSettings />
+            <ProductCommissionSetting />
+            <LeadTierSetting />
           </section>
         )}
+
+        {/* ── Correo de envío — solo admin ── */}
+        {isAdmin && <MailSettingsSection />}
+
+        {/* ── Integraciones (lectura de facturas con IA para Inventario) — solo admin ── */}
+        {isAdmin && <IntegrationsSection />}
 
       </div>
     </div>

@@ -20,7 +20,25 @@ interface StateTransitionSelectorProps {
   onTransition: (newStatus: AppointmentStatus) => Promise<void>;
   disabled?: boolean;
   fixedBottom?: boolean;
+  /**
+   * Tratamientos de la cita que ya fueron concluidos. Con alguno, la cita no se
+   * puede reabrir ni reactivar (el servidor lo rechaza: la conclusión contó
+   * esta sesión): en vez del botón se explica y, a administración, se le
+   * ofrece deshacer la conclusión.
+   */
+  concludedTreatments?: ConcludedTreatment[];
+  /** Deshacer una conclusión es sólo de administración. */
+  canRevertConclusion?: boolean;
+  onRevertConclusion?: (serviceInstanceId: string) => void;
 }
+
+export interface ConcludedTreatment {
+  serviceInstanceId: string;
+  name: string;
+}
+
+/** Lo que el servidor no permite mientras la cita tenga un tratamiento concluido. */
+const BLOCKED_BY_CONCLUSION: AppointmentStatus[] = [AppointmentStatus.reserved, AppointmentStatus.in_progress];
 
 // Transiciones del flujo principal (acción más probable)
 const PRIMARY_PATHS: [AppointmentStatus, AppointmentStatus][] = [
@@ -90,6 +108,9 @@ export const StateTransitionSelector: React.FC<StateTransitionSelectorProps> = (
   onTransition,
   disabled = false,
   fixedBottom = false,
+  concludedTreatments = [],
+  canRevertConclusion = false,
+  onRevertConclusion,
 }) => {
   const { user } = useAuth();
   const [isProcessing, setIsProcessing] = useState(false);
@@ -98,7 +119,13 @@ export const StateTransitionSelector: React.FC<StateTransitionSelectorProps> = (
   const [error, setError] = useState<string | null>(null);
 
   const context: TransitionContext = { appointment, user, metadata: {} };
-  const availableTransitions = getAvailableTransitions(currentStatus, user?.role, context);
+  const allTransitions = getAvailableTransitions(currentStatus, user?.role, context);
+  // Reabrir o reactivar no se ofrece si hay un tratamiento concluido: fallaría.
+  const blockedByConclusion = concludedTreatments.length > 0
+    && allTransitions.some(t => BLOCKED_BY_CONCLUSION.includes(t.to));
+  const availableTransitions = blockedByConclusion
+    ? allTransitions.filter(t => !BLOCKED_BY_CONCLUSION.includes(t.to))
+    : allTransitions;
 
   const primaryTransitions = availableTransitions.filter(t => isPrimary(currentStatus, t.to));
   const secondaryTransitions = availableTransitions.filter(t => !isPrimary(currentStatus, t.to));
@@ -138,6 +165,10 @@ export const StateTransitionSelector: React.FC<StateTransitionSelectorProps> = (
       setPendingTransition(null);
       setShowConfirmModal(false);
     } catch (err: any) {
+      // El cuadro de confirmación se cierra también al fallar: el error se
+      // muestra en la barra, y detrás del cuadro parecía que seguía esperando.
+      setPendingTransition(null);
+      setShowConfirmModal(false);
       if (!err.handled) {
         setError(err.response?.data?.error || err.message || 'Error al cambiar el estado');
       }
@@ -146,7 +177,7 @@ export const StateTransitionSelector: React.FC<StateTransitionSelectorProps> = (
     }
   };
 
-  if (availableTransitions.length === 0) return null;
+  if (availableTransitions.length === 0 && !blockedByConclusion) return null;
 
   const renderPrimaryBtn = (t: StateTransition) => (
     <button
@@ -202,6 +233,45 @@ export const StateTransitionSelector: React.FC<StateTransitionSelectorProps> = (
         <div className="sts-secondary-section">
           {revertTransitions.map(renderSecondaryBtn)}
           {destructiveTransitions.map(renderSecondaryBtn)}
+        </div>
+      )}
+
+      {/* Tratamiento concluido: por qué no se ofrece reabrir, y cómo seguir */}
+      {blockedByConclusion && (
+        <div className="sts-concluded" role="note" data-testid="concluded-treatment-notice">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="7" stroke="currentColor" strokeWidth="1.8"/>
+            <path d="M8 4.5v4M8 11h.01" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
+          </svg>
+          <div className="sts-concluded__body">
+            <p className="sts-concluded__text">
+              {concludedTreatments.length === 1
+                ? 'Este tratamiento ya fue concluido. Para reabrir o cancelar esta cita, primero deshaga la conclusión.'
+                : 'Estos tratamientos ya fueron concluidos. Para reabrir o cancelar esta cita, primero deshaga sus conclusiones.'}
+            </p>
+            <p className="sts-concluded__names">{concludedTreatments.map(t => t.name).join(' · ')}</p>
+            {canRevertConclusion && onRevertConclusion ? (
+              <div className="sts-concluded__actions">
+                {concludedTreatments.map(t => (
+                  <button
+                    key={t.serviceInstanceId}
+                    type="button"
+                    className="sts-secondary-btn sts-secondary-btn--neutral"
+                    data-testid="revert-conclusion-button"
+                    onClick={() => onRevertConclusion(t.serviceInstanceId)}
+                    disabled={disabled || isProcessing}
+                  >
+                    {ICONS.refresh}
+                    <span>{concludedTreatments.length === 1 ? 'Deshacer conclusión' : `Deshacer conclusión de ${t.name}`}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="sts-concluded__hint" data-testid="concluded-treatment-ask-admin">
+                Sólo administración puede deshacer una conclusión: pídaselo.
+              </p>
+            )}
+          </div>
         </div>
       )}
 

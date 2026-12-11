@@ -1,9 +1,10 @@
-import { BaseDashboardStrategy } from './base.strategy';
+import { BaseDashboardStrategy, DateRange } from './base.strategy';
 import {
   SalesDashboardData,
   DashboardFilters,
 } from '../../../types/dashboard.types';
 import { Prisma } from '@prisma/client';
+import { EARNED_COMMISSION_STATUSES } from '../../commission.service';
 type Decimal = Prisma.Decimal;
 
 /**
@@ -38,7 +39,7 @@ export class SalesDashboardStrategy extends BaseDashboardStrategy {
   /**
    * Obtiene estadísticas de ventas del vendedor
    */
-  private async getSales(userId: string, dateRange: { gte: Date; lte: Date }) {
+  private async getSales(userId: string, dateRange: DateRange) {
     // Aggregate de órdenes del vendedor
     const ordersAggregate = await this.prisma.serviceInstance.aggregate({
       _count: true,
@@ -49,23 +50,21 @@ export class SalesDashboardStrategy extends BaseDashboardStrategy {
       },
     });
 
-    // Ingresos mensuales
-    const monthlyOrders = await this.prisma.serviceInstance.groupBy({
-      by: ['createdAt'],
-      _sum: { finalPrice: true },
+    // Vendido por mes (valor de los paquetes vendidos, no dinero cobrado)
+    const monthlyOrders = await this.prisma.serviceInstance.findMany({
       where: {
         createdById: userId,
         createdAt: dateRange,
       },
-      orderBy: {
-        createdAt: 'asc',
-      },
+      select: { createdAt: true, finalPrice: true },
     });
 
     return {
       totalOrders: ordersAggregate._count,
       totalRevenue: this.decimalToNumber(ordersAggregate._sum.finalPrice) || 0,
-      monthlyRevenue: this.groupByMonth(monthlyOrders),
+      monthlyRevenue: this.groupByMonth(
+        monthlyOrders.map((o) => ({ date: o.createdAt, amount: o.finalPrice }))
+      ),
     };
   }
 
@@ -74,7 +73,7 @@ export class SalesDashboardStrategy extends BaseDashboardStrategy {
    */
   private async getCommissions(
     userId: string,
-    dateRange: { gte: Date; lte: Date }
+    dateRange: DateRange
   ) {
     // Resumen de comisiones por estado
     const summary = await this.prisma.commission.groupBy({
@@ -84,6 +83,8 @@ export class SalesDashboardStrategy extends BaseDashboardStrategy {
       where: {
         salesPersonId: userId,
         createdAt: dateRange,
+        // Las canceladas y rechazadas no son comisión ganada.
+        status: { in: [...EARNED_COMMISSION_STATUSES] },
       },
     });
 
@@ -170,7 +171,7 @@ export class SalesDashboardStrategy extends BaseDashboardStrategy {
   /**
    * Calcula el progreso de metas del vendedor
    */
-  private async getGoals(userId: string, dateRange: { gte: Date; lte: Date }) {
+  private async getGoals(userId: string, dateRange: DateRange) {
     // Meta mensual hardcodeada (TODO: hacer configurable por usuario)
     const monthlyGoal = 10000;
 

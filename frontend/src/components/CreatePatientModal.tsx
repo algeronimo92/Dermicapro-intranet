@@ -199,7 +199,7 @@ export const CreatePatientModal: React.FC<CreatePatientModalProps> = ({
   return (
     <Modal isOpen={isOpen} onClose={handleClose} title={title}>
       {isLoadingPatient ? (
-        <div style={{ padding: '40px', textAlign: 'center', color: '#6b7280' }}>
+        <div style={{ padding: '40px', textAlign: 'center', color: 'var(--color-text-tertiary)' }}>
           Cargando datos del paciente...
         </div>
       ) : (

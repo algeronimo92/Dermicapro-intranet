@@ -3,11 +3,13 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { NAV_ITEMS, canAccessNav } from './config/navigation.config';
 import { Sidebar } from './components/Sidebar';
 import { useIdleTimeout } from './hooks/useIdleTimeout';
-import { Timer } from 'lucide-react';
+import { authService } from './services/auth.service';
+import { IdleWarningModal } from './components/IdleWarningModal';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { PatientAuthProvider, usePatientAuth } from './contexts/PatientAuthContext';
-import { ThemeProvider } from './contexts/ThemeContext';
+import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { SystemSettingsProvider, useSystemSettings } from './contexts/SystemSettingsContext';
+import { ToastProvider } from './contexts/ToastContext';
 import { PatientsPage } from './pages/PatientsPage';
 import { PatientFormPage } from './pages/PatientFormPage';
 import { PatientDetailPage } from './pages/PatientDetailPage';
@@ -23,21 +25,48 @@ import { EmployeeDetailPage } from './pages/EmployeeDetailPage';
 import { ServicesPage } from './pages/ServicesPage';
 import CommissionsPage from './pages/CommissionsPage';
 import { PaymentsAdminPage } from './pages/PaymentsAdminPage';
+import { DebtsPage } from './pages/DebtsPage';
+import { LeadsPage } from './pages/LeadsPage';
 import { InvoicesPage } from './pages/InvoicesPage';
+import { InventoryPage } from './pages/InventoryPage';
+import { InventoryLayout } from './components/inventory/InventoryLayout';
+import { PurchasesPage } from './pages/inventory/PurchasesPage';
+import { PurchaseFormPage } from './pages/inventory/PurchaseFormPage';
+import { PurchaseDetailPage } from './pages/inventory/PurchaseDetailPage';
+import { StockAlertsPage } from './pages/inventory/StockAlertsPage';
+import { ShoppingListPage } from './pages/inventory/ShoppingListPage';
+import { SupplierReturnsPage } from './pages/inventory/SupplierReturnsPage';
+import { SupplierReturnFormPage } from './pages/inventory/SupplierReturnFormPage';
+import { SupplierReturnDetailPage } from './pages/inventory/SupplierReturnDetailPage';
+import { StockCountsPage } from './pages/inventory/StockCountsPage';
+import { StockCountFormPage } from './pages/inventory/StockCountFormPage';
+import { StockCountDetailPage } from './pages/inventory/StockCountDetailPage';
+import { StockFlowPage } from './pages/inventory/StockFlowPage';
+import { ProductDetailPage } from './pages/ProductDetailPage';
+import { ProductSalesPage } from './pages/productSales/ProductSalesPage';
+import { ProductSaleFormPage } from './pages/productSales/ProductSaleFormPage';
+import { ProductSaleDetailPage } from './pages/productSales/ProductSaleDetailPage';
+import { DbPrivilegesPage } from './pages/DbPrivilegesPage';
 import SettingsPage from './pages/SettingsPage';
 import { StyleGuidePage } from './pages/StyleGuidePage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { AnalyticsPage } from './pages/analytics/AnalyticsPage';
 import { LoginPage } from './pages/LoginPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { FirstLoginModal } from './components/FirstLoginModal';
+import { VersionReloadOnNavigation } from './components/VersionReloadOnNavigation';
 // Portal de Pacientes
 import { PatientLoginPage, PatientDashboardPage, PatientChangePasswordPage } from './pages/patient';
 import './styles/design-tokens.css';
 import './styles/auth.css';
 import './styles/dashboard.css';
+import './styles/sidebar.css';
+import './styles/controls.css';
 import './styles/settings.css';
 import './styles/commissions-page.css';
+import './styles/product-sales.css';
 
 // Wrapper interno para SystemSettingsProvider (necesita acceso a useAuth)
 function SystemSettingsWrapper({ children }: { children: React.ReactNode }) {
@@ -52,37 +81,42 @@ function SystemSettingsWrapper({ children }: { children: React.ReactNode }) {
 function App() {
   return (
     <ThemeProvider>
-      <AuthProvider>
-        <PatientAuthProvider>
-          <SystemSettingsWrapper>
-            <Router>
-              <Routes>
-                {/* Rutas del Portal de Pacientes */}
-                <Route path="/patient/login" element={<PatientLoginPage />} />
-                <Route
-                  path="/patient/*"
-                  element={
-                    <ProtectedPatientRoute>
-                      <PatientPortalRoutes />
-                    </ProtectedPatientRoute>
-                  }
-                />
-
-                {/* Rutas del Sistema de Staff */}
-                <Route path="/login" element={<LoginPage />} />
-                <Route
-                  path="/*"
-                  element={
-                    <ProtectedRoute>
-                      <DashboardLayout />
-                    </ProtectedRoute>
-                  }
-                />
-              </Routes>
-            </Router>
-          </SystemSettingsWrapper>
-        </PatientAuthProvider>
-      </AuthProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <PatientAuthProvider>
+            <SystemSettingsWrapper>
+              <Router>
+                <VersionReloadOnNavigation />
+                <Routes>
+                  {/* Rutas del Portal de Pacientes */}
+                  <Route path="/patient/login" element={<PatientLoginPage />} />
+                  <Route
+                    path="/patient/*"
+                    element={
+                      <ProtectedPatientRoute>
+                        <PatientPortalRoutes />
+                      </ProtectedPatientRoute>
+                    }
+                  />
+  
+                  {/* Rutas del Sistema de Staff */}
+                  <Route path="/login" element={<LoginPage />} />
+                  <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                  <Route path="/reset-password" element={<ResetPasswordPage />} />
+                  <Route
+                    path="/*"
+                    element={
+                      <ProtectedRoute>
+                        <DashboardLayout />
+                      </ProtectedRoute>
+                    }
+                  />
+                </Routes>
+              </Router>
+            </SystemSettingsWrapper>
+          </PatientAuthProvider>
+        </AuthProvider>
+      </ToastProvider>
     </ThemeProvider>
   );
 }
@@ -131,29 +165,36 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 const IDLE_WARNING_MS = 60 * 1000; // advertencia 1 min antes (fijo)
 
 function DashboardLayout() {
-  const { user, logout, mustChangePassword } = useAuth();
+  const { user, logout, mustChangePassword, updateUser, modules } = useAuth();
   const { sessionTimeoutMs } = useSystemSettings();
+  const { resolvedTheme, setMode } = useTheme();
+
+  // El tema vive en el perfil (themeMode): si solo se cambiara localmente,
+  // el próximo login volvería a aplicar el guardado.
+  const handleToggleTheme = async () => {
+    const next = resolvedTheme === 'dark' ? 'light' : 'dark';
+    setMode(next);
+    try {
+      updateUser(await authService.updateMe({ themeMode: next }));
+    } catch {
+      // el cambio visual ya se aplicó; se reintenta la próxima vez
+    }
+  };
 
   const roleName    = typeof user?.role === 'string' ? user.role : (user?.role?.name ?? '');
   const roleDisplay = typeof user?.role === 'string' ? user.role : (user?.role?.displayName ?? '');
   const isAdmin     = roleName === 'admin';
-  const isAccountant = roleName === 'accountant';
+  // Contador e inventario sólo usan los módulos que les asigna Empleados -> Privilegios.
+  const isLimitedRole = roleName === 'accountant' || roleName === 'inventory';
+  // Inventario también puede ver Facturas (las de Productos): su inicio sigue siendo Inventario.
+  const limitedHome = roleName === 'inventory' && modules.inventory.view ? '/inventory'
+    : modules.invoices.view ? '/invoices' : modules.inventory.view ? '/inventory' : null;
 
-  const { showWarning, secondsLeft, percentageRemaining, msRemaining, extendSession } = useIdleTimeout({
+  const { showWarning, getMsRemaining, extendSession } = useIdleTimeout({
     timeout:       sessionTimeoutMs,
     warningBefore: IDLE_WARNING_MS,
     onTimeout:     logout,
   });
-
-  // Anillo de cuenta regresiva del modal
-  const warningTotal  = Math.floor(IDLE_WARNING_MS / 1000); // 60 s
-  const pct           = secondsLeft / warningTotal;
-  const isCritical    = secondsLeft <= 15;
-  const ringColor     = isCritical ? 'var(--color-error)' : 'var(--color-warning)';
-  const r    = 28;
-  const circ = 2 * Math.PI * r;
-
-  const fmtCountdown = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
   return (
     <>
@@ -161,16 +202,43 @@ function DashboardLayout() {
       <div className="dashboard-layout">
         <Sidebar
           user={{ firstName: user?.firstName, lastName: user?.lastName, roleDisplay, photoUrl: user?.photoUrl }}
-          navItems={NAV_ITEMS.filter(item => canAccessNav(item, roleName))}
+          navItems={NAV_ITEMS.filter(item => canAccessNav(item, roleName, modules))}
           onLogout={logout}
-          idleInfo={isAdmin ? { percentage: percentageRemaining, msRemaining } : undefined}
+          onToggleTheme={handleToggleTheme}
+          idle={isAdmin ? { getMsRemaining, timeout: sessionTimeoutMs } : undefined}
         />
         <main className="dashboard-main">
           <div className="dashboard-content">
             <Routes>
-              <Route path="/invoices/*" element={isAdmin || isAccountant ? <InvoicesPage /> : <Navigate to="/" replace />} />
-              {isAccountant ? (
-                <Route path="*" element={<Navigate to="/invoices" replace />} />
+              <Route path="/invoices/*" element={modules.invoices.view ? <InvoicesPage /> : <Navigate to="/" replace />} />
+              <Route path="/inventory" element={modules.inventory.view ? <InventoryLayout /> : <Navigate to="/" replace />}>
+                <Route index element={<InventoryPage />} />
+                <Route path="purchases" element={modules.inventory.purchases ? <PurchasesPage /> : <Navigate to="/inventory" replace />} />
+                <Route path="purchases/new" element={modules.inventory.purchase ? <PurchaseFormPage /> : <Navigate to="/inventory" replace />} />
+                <Route path="purchases/:id" element={modules.inventory.purchases ? <PurchaseDetailPage /> : <Navigate to="/inventory" replace />} />
+                <Route path="alerts" element={<StockAlertsPage />} />
+                <Route path="summary" element={<StockFlowPage />} />
+                <Route path="shopping-list" element={<ShoppingListPage />} />
+                <Route path="returns" element={modules.inventory.returns ? <SupplierReturnsPage /> : <Navigate to="/inventory" replace />} />
+                <Route path="returns/new" element={modules.inventory.return ? <SupplierReturnFormPage /> : <Navigate to="/inventory" replace />} />
+                <Route path="returns/:id" element={modules.inventory.returns ? <SupplierReturnDetailPage /> : <Navigate to="/inventory" replace />} />
+                <Route path="counts" element={modules.inventory.counts ? <StockCountsPage /> : <Navigate to="/inventory" replace />} />
+                <Route path="counts/new" element={modules.inventory.count ? <StockCountFormPage /> : <Navigate to="/inventory" replace />} />
+                <Route path="counts/:id" element={modules.inventory.counts ? <StockCountDetailPage /> : <Navigate to="/inventory" replace />} />
+                <Route path=":id" element={<ProductDetailPage />} />
+              </Route>
+              <Route path="/product-sales" element={modules.productSales.view ? <ProductSalesPage /> : <Navigate to="/" replace />} />
+              <Route path="/product-sales/new" element={modules.productSales.sell ? <ProductSaleFormPage /> : <Navigate to={modules.productSales.view ? '/product-sales' : '/'} replace />} />
+              <Route path="/product-sales/:id" element={modules.productSales.view ? <ProductSaleDetailPage /> : <Navigate to="/" replace />} />
+              {isLimitedRole ? (
+                <Route
+                  path="*"
+                  element={limitedHome ? <Navigate to={limitedHome} replace /> : (
+                    <div className="alert alert-info">
+                      Tu rol todavía no tiene módulos asignados. Pide al administrador que te los otorgue en Empleados → Privilegios.
+                    </div>
+                  )}
+                />
               ) : (
                 <>
                   <Route path="/" element={<DashboardPage />} />
@@ -187,9 +255,12 @@ function DashboardLayout() {
                   <Route path="/appointments/:id/edit" element={<AppointmentFormPage />} />
                   <Route path="/services" element={<ServicesPage />} />
                   <Route path="/employees" element={<EmployeesPage />} />
+                  <Route path="/employees/privileges" element={isAdmin ? <DbPrivilegesPage /> : <Navigate to="/" replace />} />
                   <Route path="/employees/:id" element={<EmployeeDetailPage />} />
                   <Route path="/commissions" element={<CommissionsPage />} />
                   <Route path="/payments" element={<PaymentsAdminPage />} />
+                  <Route path="/debts" element={isAdmin ? <DebtsPage /> : <Navigate to="/" replace />} />
+                  <Route path="/leads" element={isAdmin ? <LeadsPage /> : <Navigate to="/" replace />} />
                   <Route path="/profile" element={<ProfilePage />} />
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="/analytics" element={<AnalyticsPage />} />
@@ -201,97 +272,15 @@ function DashboardLayout() {
         </main>
       </div>
 
-      {/* Modal de inactividad */}
       {showWarning && (
-        <div
-          style={{
-            position: 'fixed', inset: 0,
-            background: 'var(--color-bg-overlay)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            zIndex: 'var(--z-modal-backdrop)' as any,
-            padding: 'var(--spacing-md)',
-          }}
-        >
-          <div style={{
-            background: 'var(--color-bg-primary)',
-            borderRadius: 'var(--radius-2xl)',
-            boxShadow: 'var(--shadow-2xl)',
-            border: '1px solid var(--color-border-secondary)',
-            width: '100%', maxWidth: 360,
-            overflow: 'hidden',
-            padding: 'var(--spacing-xl)',
-            display: 'flex', flexDirection: 'column', alignItems: 'center',
-            gap: 'var(--spacing-md)', textAlign: 'center',
-          }}>
-            {/* Anillo de cuenta regresiva */}
-            <div style={{ position: 'relative', width: 80, height: 80 }}>
-              <svg width="80" height="80" style={{ transform: 'rotate(-90deg)' }}>
-                <circle cx="40" cy="40" r={r} fill="none"
-                  stroke="var(--color-border-secondary)" strokeWidth="5" />
-                <circle cx="40" cy="40" r={r} fill="none"
-                  stroke={ringColor}
-                  strokeWidth="5"
-                  strokeDasharray={circ}
-                  strokeDashoffset={circ * (1 - pct)}
-                  strokeLinecap="round"
-                  style={{ transition: 'stroke-dashoffset 1s linear, stroke 0.3s' }}
-                />
-              </svg>
-              <div style={{
-                position: 'absolute', inset: 0,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}>
-                <Timer size={22} strokeWidth={1.75} color={ringColor} />
-              </div>
-            </div>
-
-            <div>
-              <div style={{ fontSize: 'var(--font-size-lg)', fontWeight: 'var(--font-weight-bold)', color: 'var(--color-text-primary)', marginBottom: 6 }}>
-                ¿Sigues ahí?
-              </div>
-              <div style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', lineHeight: 'var(--line-height-normal)' }}>
-                La sesión cerrará en{' '}
-                <strong style={{ color: ringColor }}>
-                  {fmtCountdown(secondsLeft)}
-                </strong>{' '}
-                por inactividad.
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: 'var(--spacing-sm)', width: '100%' }}>
-              <button
-                onClick={logout}
-                style={{
-                  flex: 1, padding: '10px var(--spacing-md)',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1.5px solid var(--color-border-primary)',
-                  background: 'var(--color-bg-secondary)',
-                  color: 'var(--color-text-secondary)',
-                  fontSize: 'var(--font-size-sm)', fontWeight: 'var(--font-weight-medium)',
-                  cursor: 'pointer',
-                }}
-              >
-                Cerrar sesión
-              </button>
-              <button
-                autoFocus
-                onClick={extendSession}
-                style={{
-                  flex: 2, padding: '10px var(--spacing-md)',
-                  borderRadius: 'var(--radius-md)',
-                  border: 'none',
-                  background: 'var(--color-primary)',
-                  color: '#fff',
-                  fontSize: 'var(--font-size-sm)', fontWeight: 'var(--font-weight-semibold)',
-                  cursor: 'pointer',
-                }}
-              >
-                Continuar sesión
-              </button>
-            </div>
-          </div>
-        </div>
+        <IdleWarningModal
+          getMsRemaining={getMsRemaining}
+          warningMs={IDLE_WARNING_MS}
+          onLogout={logout}
+          onContinue={extendSession}
+        />
       )}
+
     </>
   );
 }

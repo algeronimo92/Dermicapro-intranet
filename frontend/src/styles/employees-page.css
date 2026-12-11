@@ -26,12 +26,18 @@
   gap: var(--spacing-sm);
 }
 
+/* El buscador es un Input de formulario: sin su margen inferior quedaría 20px
+   más arriba que los Select de la misma fila. */
+.employees-page__filters-grid .input-group {
+  margin-bottom: 0;
+}
+
 /* ── Results bar ─────────────────────────────────────────────────────────────── */
 
 .employees-page__filter-tag {
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   background: var(--color-primary-alpha-10);
   border: 1px solid var(--color-primary-alpha-20);
   padding: var(--spacing-xs) var(--spacing-md);

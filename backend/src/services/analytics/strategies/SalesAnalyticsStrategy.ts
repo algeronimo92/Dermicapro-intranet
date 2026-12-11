@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
-import { BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
+import { AnalyticsRange, BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
+import { EARNED_COMMISSION_STATUSES } from '../../commission.service';
 import {
   AnalyticsFilters,
   SalesAnalyticsData,
@@ -30,13 +31,12 @@ export class SalesAnalyticsStrategy extends BaseAnalyticsStrategy<SalesAnalytics
   }
 
   private async getOverview(
-    dateRange: { gte: Date; lte: Date },
+    dateRange: AnalyticsRange,
     filters?: AnalyticsFilters
   ): Promise<SalesAnalyticsData['overview']> {
     const where: any = {
       createdAt: {
-        gte: dateRange.gte,
-        lte: dateRange.lte,
+        gte: dateRange.gte, lt: dateRange.lt,
       },
     };
 
@@ -61,8 +61,7 @@ export class SalesAnalyticsStrategy extends BaseAnalyticsStrategy<SalesAnalytics
     const appointmentsCount = await this.prisma.appointment.count({
       where: {
         scheduledDate: {
-          gte: dateRange.gte,
-          lte: dateRange.lte,
+          gte: dateRange.gte, lt: dateRange.lt,
         },
       },
     });
@@ -78,10 +77,7 @@ export class SalesAnalyticsStrategy extends BaseAnalyticsStrategy<SalesAnalytics
     };
   }
 
-  private async getSalesPeopleRanking(dateRange: {
-    gte: Date;
-    lte: Date;
-  }): Promise<SalesAnalyticsData['salesPeople']> {
+  private async getSalesPeopleRanking(dateRange: AnalyticsRange): Promise<SalesAnalyticsData['salesPeople']> {
     // Obtener datos de ventas por vendedor
     const salesByPerson = await this.prisma.serviceInstance.groupBy({
       by: ['createdById'],
@@ -91,8 +87,7 @@ export class SalesAnalyticsStrategy extends BaseAnalyticsStrategy<SalesAnalytics
       },
       where: {
         createdAt: {
-          gte: dateRange.gte,
-          lte: dateRange.lte,
+          gte: dateRange.gte, lt: dateRange.lt,
         },
       },
       orderBy: {
@@ -120,9 +115,10 @@ export class SalesAnalyticsStrategy extends BaseAnalyticsStrategy<SalesAnalytics
           },
           where: {
             salesPersonId: sale.createdById,
+            // Las canceladas y rechazadas no son comisión ganada.
+            status: { in: [...EARNED_COMMISSION_STATUSES] },
             createdAt: {
-              gte: dateRange.gte,
-              lte: dateRange.lte,
+              gte: dateRange.gte, lt: dateRange.lt,
             },
           },
         });
@@ -143,10 +139,7 @@ export class SalesAnalyticsStrategy extends BaseAnalyticsStrategy<SalesAnalytics
     return salesPeople;
   }
 
-  private async getCommissionsData(dateRange: {
-    gte: Date;
-    lte: Date;
-  }): Promise<SalesAnalyticsData['commissions']> {
+  private async getCommissionsData(dateRange: AnalyticsRange): Promise<SalesAnalyticsData['commissions']> {
     const commissionsByStatus = await this.prisma.commission.groupBy({
       by: ['status'],
       _count: true,
@@ -155,17 +148,18 @@ export class SalesAnalyticsStrategy extends BaseAnalyticsStrategy<SalesAnalytics
       },
       where: {
         createdAt: {
-          gte: dateRange.gte,
-          lte: dateRange.lte,
+          gte: dateRange.gte, lt: dateRange.lt,
         },
       },
     });
 
+    // El total es lo ganado: las canceladas y rechazadas siguen en byStatus,
+    // pero no suman.
+    const earnedStatuses: readonly string[] = EARNED_COMMISSION_STATUSES;
     const totalAmount =
-      commissionsByStatus.reduce(
-        (sum, item) => sum + (Number(item._sum.commissionAmount) || 0),
-        0
-      ) || 0;
+      commissionsByStatus
+        .filter((item) => earnedStatuses.includes(item.status))
+        .reduce((sum, item) => sum + (Number(item._sum.commissionAmount) || 0), 0) || 0;
 
     const pendingData = commissionsByStatus.find((item) => item.status === 'pending');
     const approvedData = commissionsByStatus.find((item) => item.status === 'approved');
@@ -199,10 +193,7 @@ export class SalesAnalyticsStrategy extends BaseAnalyticsStrategy<SalesAnalytics
     };
   }
 
-  private async getTopServices(dateRange: {
-    gte: Date;
-    lte: Date;
-  }): Promise<SalesAnalyticsData['topServices']> {
+  private async getTopServices(dateRange: AnalyticsRange): Promise<SalesAnalyticsData['topServices']> {
     const servicesSales = await this.prisma.serviceInstance.groupBy({
       by: ['serviceId'],
       _count: true,
@@ -211,8 +202,7 @@ export class SalesAnalyticsStrategy extends BaseAnalyticsStrategy<SalesAnalytics
       },
       where: {
         createdAt: {
-          gte: dateRange.gte,
-          lte: dateRange.lte,
+          gte: dateRange.gte, lt: dateRange.lt,
         },
       },
       orderBy: {

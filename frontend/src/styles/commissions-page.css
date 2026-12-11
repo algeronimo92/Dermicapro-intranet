@@ -13,8 +13,19 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--spacing-md);
   margin-bottom: var(--spacing-xl);
 }
+
+.commissions-page .page-header .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex-shrink: 0;
+}
+
+.commissions-page .subtitle { max-width: 70ch; line-height: 1.45; }
 
 .commissions-page .page-header h1 {
   margin: 0 0 var(--spacing-xs) 0;
@@ -141,7 +152,7 @@
 .batch-actions span {
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   margin-right: auto;
 }
 
@@ -195,22 +206,35 @@
   color: var(--color-success-dark);
 }
 
+/* La celda sigue siendo una celda de tabla: con display:flex dejaba de
+   centrarse con el resto de la fila y su borde inferior quedaba desfasado.
+   El flex va en el contenido. */
 .commissions-table td.actions {
-  display: flex;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.commissions-table td.actions .icon-btn-group {
+  display: inline-flex;
   gap: var(--spacing-xs);
   align-items: center;
-  flex-wrap: wrap;
+  vertical-align: middle;
+}
+
+.commissions-table td.actions .text-muted {
+  display: block;
+  white-space: normal;
 }
 
 /* ============================================================
    MODAL FORM FIELDS (scoped to commissions modals)
    ============================================================ */
 
-.commissions-page .form-group {
+:is(.commissions-page, .commission-modal) .form-group {
   margin-bottom: var(--spacing-md);
 }
 
-.commissions-page .form-group label {
+:is(.commissions-page, .commission-modal) .form-group label {
   display: block;
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
@@ -220,9 +244,9 @@
   margin-bottom: var(--spacing-xs);
 }
 
-.commissions-page .form-group input,
-.commissions-page .form-group select,
-.commissions-page .form-group textarea {
+:is(.commissions-page, .commission-modal) .form-group input,
+:is(.commissions-page, .commission-modal) .form-group select,
+:is(.commissions-page, .commission-modal) .form-group textarea {
   width: 100%;
   height: var(--control-height);
   padding: 0 var(--spacing-md);
@@ -236,16 +260,16 @@
   transition: border-color var(--transition-base), box-shadow var(--transition-base);
 }
 
-.commissions-page .form-group textarea {
+:is(.commissions-page, .commission-modal) .form-group textarea {
   height: auto;
   padding: var(--spacing-sm) var(--spacing-md);
   resize: vertical;
   min-height: 80px;
 }
 
-.commissions-page .form-group input:focus,
-.commissions-page .form-group select:focus,
-.commissions-page .form-group textarea:focus {
+:is(.commissions-page, .commission-modal) .form-group input:focus,
+:is(.commissions-page, .commission-modal) .form-group select:focus,
+:is(.commissions-page, .commission-modal) .form-group textarea:focus {
   outline: none;
   border-color: var(--color-primary);
   box-shadow: 0 0 0 4px var(--color-primary-alpha-10);
@@ -288,7 +312,7 @@
 .commissions-page .pagination button:hover:not(:disabled) {
   background-color: var(--color-primary-alpha-10);
   border-color: var(--color-primary);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .commissions-page .pagination button:disabled {
@@ -338,4 +362,155 @@
   .batch-actions span {
     margin-right: 0;
   }
+}
+
+/* Datos de la comisión en los modales (vendedor, monto...) */
+.commission-modal__facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--spacing-xs) var(--spacing-md);
+  margin: 0 0 var(--spacing-md);
+}
+.commission-modal__facts dt { color: var(--color-text-tertiary); font-size: var(--font-size-sm); }
+.commission-modal__facts dd { margin: 0; color: var(--color-text-primary); font-weight: var(--font-weight-semibold); }
+
+
+/* ============================================================
+   TIPO, «VINO POR / SE HIZO», LIBERACIÓN
+   ============================================================ */
+
+.commissions-page .commissions-clear { align-self: flex-end; }
+
+.commissions-table th.num,
+.commissions-table td.num { text-align: right; white-space: nowrap; }
+
+.commissions-table td { vertical-align: top; }
+
+.commission-amount {
+  display: block;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-success-dark);
+}
+
+.commission-check { width: 18px; height: 18px; accent-color: var(--color-primary); cursor: pointer; }
+.commission-check:disabled { cursor: not-allowed; }
+
+.commission-kind,
+.commission-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+}
+
+.commission-kind__service { font-weight: var(--font-weight-semibold); }
+
+.commission-kind__badge {
+  padding: 2px var(--spacing-sm);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
+}
+.commission-kind__badge--manual { background: var(--color-info-alpha-10); color: var(--color-info-dark); }
+.commission-kind__badge--interest { background: var(--color-primary-alpha-10); color: var(--color-primary-text); }
+
+.commission-kind__meta {
+  display: block;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-normal, 400);
+  color: var(--color-text-tertiary);
+  line-height: 1.4;
+}
+.commission-kind__note {
+  max-width: 32ch;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.commission-waiting {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-warning-dark);
+  white-space: nowrap;
+}
+
+.commissions-empty {
+  padding: var(--spacing-xl) var(--spacing-lg);
+  text-align: center;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+
+.commission-modal__note {
+  margin: 0 0 var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--radius-lg);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.commission-modal .form-group .error-message { margin-top: var(--spacing-xs); }
+.commission-modal .form-group .commission-kind__meta { margin-top: var(--spacing-xs); text-transform: none; letter-spacing: 0; }
+
+/* Celular: una tarjeta por comisión en vez de la tabla */
+.commission-cards { display: none; list-style: none; margin: 0 0 var(--spacing-md); padding: 0; }
+
+.commission-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+}
+.commission-card + .commission-card { margin-top: var(--spacing-sm); }
+.commission-card__top { display: flex; align-items: flex-start; gap: var(--spacing-sm); }
+.commission-card__who { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.commission-card__person { font-weight: var(--font-weight-semibold); color: var(--color-text-primary); }
+.commission-card__patient { font-size: var(--font-size-xs); color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.commission-card__amount { text-align: right; white-space: nowrap; font-size: var(--font-size-lg); }
+.commission-card__bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--color-border-secondary);
+}
+.commission-card .commission-kind__note { max-width: none; }
+.commission-card .icon-btn-group { display: inline-flex; gap: var(--spacing-sm); }
+
+@media (max-width: 768px) {
+  .commissions-page .commissions-desktop { display: none; }
+  .commission-cards { display: block; }
+  .commissions-page .page-header .btn { width: 100%; justify-content: center; min-height: 44px; }
+  .commissions-page .commissions-clear { align-self: stretch; }
+  .commission-cards .commissions-empty {
+    background: var(--color-bg-primary);
+    border: 1px solid var(--color-border-secondary);
+    border-radius: var(--radius-lg);
+  }
+}
+
+@media (pointer: coarse) {
+  .commission-card .commission-check { width: 24px; height: 24px; margin: 10px; }
+}
+
+@media (pointer: coarse) {
+  .commission-card .icon-btn { width: 44px; height: 44px; }
 }

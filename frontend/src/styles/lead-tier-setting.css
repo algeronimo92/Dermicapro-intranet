@@ -1,0 +1,41 @@
+/* Configuración → Categorías de gasto (Leads) */
+.settings-tier-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-md);
+  margin-top: var(--spacing-sm);
+}
+
+.settings-tier-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+}
+
+.settings-tier-field .settings-inline-field { margin-top: 0; }
+
+.settings-tier-preview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--spacing-sm);
+  margin: var(--spacing-md) 0 var(--spacing-sm);
+  padding: 0;
+  list-style: none;
+}
+
+.settings-tier-preview li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-secondary);
+}
+
+.settings-tier-preview__name { font-weight: var(--font-weight-semibold); color: var(--color-text-primary); }
+.settings-tier-preview__range { font-size: var(--font-size-xs); color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+.settings-tier-preview__count { font-variant-numeric: tabular-nums; color: var(--color-primary-text); }

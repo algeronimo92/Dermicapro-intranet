@@ -1,0 +1,130 @@
+/* Modales para actuar sobre una cita desde otra pantalla:
+   «Registrar que no asistió», «Reagendar cita» y «Cancelar cita». */
+
+.aptact { display: flex; flex-direction: column; gap: var(--spacing-md); }
+.aptact .alert { margin: 0; }
+.aptact .modal-actions { margin-top: var(--spacing-xs); flex-wrap: wrap; }
+
+/* De qué cita se trata y, en una frase, qué va a pasar */
+.aptact-intro { display: flex; flex-direction: column; gap: var(--spacing-sm); }
+
+.aptact-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--radius-lg);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+}
+
+.aptact-summary__patient { font-size: var(--font-size-base); }
+.aptact-summary__date { color: var(--color-text-secondary); }
+
+.aptact-lead {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+  line-height: var(--line-height-normal);
+}
+
+/* Qué va a pasar */
+.aptact-text {
+  margin: 0;
+  padding-left: var(--spacing-lg);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  line-height: var(--line-height-normal);
+}
+
+.aptact-text li + li { margin-top: var(--spacing-xs); }
+.aptact-text a,
+.aptact-link { color: var(--color-text-link); text-decoration: underline; }
+
+/* Atajo dentro de una viñeta: se lee como enlace, es un botón */
+.aptact-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.aptact-link:disabled { color: var(--color-text-disabled); cursor: default; }
+
+.aptact-text a:focus-visible,
+.aptact-link:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+
+/* Aviso que conviene leer antes de seguir */
+.aptact-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  margin: 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-lg);
+  background: var(--color-warning-alpha-10);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+}
+
+.aptact-warning svg { flex-shrink: 0; margin-top: 2px; color: var(--color-warning); }
+
+/* Por qué no se pudo guardar: va sobre los botones */
+.aptact-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--color-error);
+  border-radius: var(--radius-lg);
+  background: var(--color-error-alpha-10);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+}
+
+.aptact-error svg { flex-shrink: 0; color: var(--color-error); }
+.aptact-error > span { flex: 1 1 200px; }
+
+.aptact-field { display: flex; flex-direction: column; gap: var(--spacing-xs); }
+
+.aptact-label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.aptact-label__hint { font-weight: var(--font-weight-normal); color: var(--color-text-tertiary); }
+
+.aptact-input {
+  width: 100%;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  font-family: inherit;
+  transition: border-color var(--transition-fast);
+}
+
+input.aptact-input { height: var(--control-height); padding-top: 0; padding-bottom: 0; }
+textarea.aptact-input { min-height: 64px; resize: vertical; }
+
+.aptact-input:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+.aptact-input:disabled { background: var(--color-bg-secondary); opacity: 0.6; }
+
+@media (pointer: coarse) {
+  .aptact .modal-actions .btn,
+  .aptact-error .btn { min-height: 44px; }
+  .aptact-text a,
+  .aptact-link { display: inline-block; padding: 10px 0; }
+  input.aptact-input { height: var(--control-height-lg); }
+}

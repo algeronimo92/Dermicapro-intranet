@@ -272,6 +272,11 @@ export function clinicDateKey(date: Date): string {
 /**
  * Día de la semana en hora de la clínica: 1 = lunes ... 7 = domingo (ISO-8601)
  */
+/** Hora (0-23) en el reloj de la clínica, sin importar la zona del servidor. */
+export function clinicHour(date: Date): number {
+  return toClinicWallClock(date).getUTCHours();
+}
+
 export function clinicWeekday(date: Date): number {
   const jsDay = toClinicWallClock(date).getUTCDay(); // 0 = domingo
   return jsDay === 0 ? 7 : jsDay;
@@ -293,6 +298,27 @@ export function weekdayOfDateKey(dateKey: string): number {
 export function clinicDayStartUtc(dateKey: string): Date {
   const [year, month, day] = dateKey.split('-').map(Number);
   return new Date(Date.UTC(year, month - 1, day) - CLINIC_OFFSET_MS);
+}
+
+/**
+ * Rango de consulta para días de la clínica: `dateFrom` y `dateTo` (YYYY-MM-DD)
+ * son días del calendario de la clínica, los dos incluidos.
+ *
+ * `prepareDateRange` los toma como días UTC: con «hasta el 31» dejaba fuera las
+ * citas del 31 desde las 7:00 p. m. (ya son día 1 en UTC) y con «desde el 1»
+ * traía las de la noche del día anterior. Una fecha ilegible devuelve `null`.
+ */
+export function clinicDayRange(dateFrom?: string, dateTo?: string): { gte?: Date; lt?: Date } | null {
+  const range: { gte?: Date; lt?: Date } = {};
+  if (dateFrom) {
+    if (!isValidDateString(dateFrom)) return null;
+    range.gte = clinicDayStartUtc(dateFrom);
+  }
+  if (dateTo) {
+    if (!isValidDateString(dateTo)) return null;
+    range.lt = clinicDayStartUtc(shiftDateKey(dateTo, 1));
+  }
+  return range;
 }
 
 /**

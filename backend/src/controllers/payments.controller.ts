@@ -3,43 +3,33 @@ import fs from 'fs';
 import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import { parseStartOfDay } from '../utils/dateUtils';
+import {
+  correctPayment as correctPaymentInTransaction,
+  createPaymentInTx,
+  lockOrderForPayment,
+  parseVoidReason,
+  settleNewPayment,
+  validateNewPayment,
+  voidPayment as voidPaymentInTransaction,
+} from '../services/payments.service';
+import { getAppointmentSalesSummary } from '../services/appointmentSales.service';
+import { getPaymentTotals, parsePaymentListQuery, paymentListWhere } from '../services/paymentListing';
 
 export const getAllPayments = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { page = '1', limit = '10', patientId, paymentOrderId, appointmentId, paymentType, includeVoided } = req.query;
-
-    const skip = (parseInt(page as string) - 1) * parseInt(limit as string);
-    const take = parseInt(limit as string);
-
-    const where: any = {};
+    const filters = parsePaymentListQuery(req.query);
+    const skip = (filters.page - 1) * filters.limit;
+    const take = filters.limit;
 
     // Por defecto excluye anulados; pasar includeVoided=true para verlos todos
-    if (includeVoided !== 'true') {
-      where.voidedAt = null;
-    }
+    const where = { ...paymentListWhere(filters), ...(filters.includeVoided ? {} : { voidedAt: null }) };
 
-    if (patientId) {
-      where.patientId = patientId;
-    }
-
-    if (paymentOrderId) {
-      where.paymentOrderId = paymentOrderId;
-    }
-
-    if (appointmentId) {
-      where.appointmentId = appointmentId;
-    }
-
-    if (paymentType) {
-      where.paymentType = paymentType;
-    }
-
-    const [payments, total] = await Promise.all([
+    const [payments, total, totals, appointmentSales] = await Promise.all([
       prisma.payment.findMany({
         where,
         skip,
         take,
-        orderBy: { paymentDate: 'desc' },
+        orderBy: [{ paymentDate: 'desc' }, { id: 'desc' }],
         include: {
           patient: {
             select: {
@@ -81,18 +71,29 @@ export const getAllPayments = async (req: Request, res: Response): Promise<void>
         },
       }),
       prisma.payment.count({ where }),
+      // De todo lo que cumple los filtros, no sólo de la página.
+      getPaymentTotals(prisma, filters),
+      // Lo separado en las citas del periodo y lo vendido en cabina (sólo por fechas).
+      getAppointmentSalesSummary(prisma, filters),
     ]);
 
     res.json({
       data: payments,
       pagination: {
-        page: parseInt(page as string),
+        page: filters.page,
         limit: take,
         total,
         totalPages: Math.ceil(total / take),
       },
+      totals,
+      appointmentSales,
+      range: { dateFrom: filters.dateFrom, dateTo: filters.dateTo },
     });
   } catch (error) {
+    if (error instanceof AppError) {
+      res.status(error.statusCode).json({ error: error.message });
+      return;
+    }
     logUnexpectedError(req, error);
     res.status(500).json({ error: 'Error al obtener pagos' });
   }
@@ -147,58 +148,32 @@ export const getPaymentById = async (req: Request, res: Response): Promise<void>
 
 export const createPayment = async (req: Request, res: Response): Promise<void> => {
   try {
-    const {
-      patientId,
-      paymentOrderId,
-      appointmentId,
-      amountPaid,
-      paymentMethod,
-      paymentType,
-      paymentDate,
-      receiptUrl,
-      notes,
-    } = req.body;
-
-    if (!patientId || !amountPaid || !paymentMethod || !paymentType) {
-      throw new AppError('Faltan campos requeridos: patientId, amountPaid, paymentMethod, paymentType', 400);
-    }
-
-    const amount = parseFloat(amountPaid);
-    if (amount <= 0) throw new AppError('El monto pagado debe ser mayor a 0', 400);
-
-    if (paymentType === 'payment_order_payment' && !paymentOrderId) {
-      throw new AppError('paymentOrderId es requerido para pagos de orden de pago', 400);
-    }
-    if ((paymentType === 'reservation' || paymentType === 'service_payment') && !appointmentId) {
-      throw new AppError('Se requiere appointmentId para pagos de tipo reserva o servicio', 400);
-    }
-
-    // Si se usa saldo a favor, validar que el paciente tenga suficiente balance
-    if (paymentMethod === 'account_credit') {
-      const patient = await prisma.patient.findUnique({ where: { id: patientId }, select: { accountBalance: true } });
-      if (!patient) throw new AppError('Paciente no encontrado', 404);
-      if (parseFloat(patient.accountBalance.toString()) < amount) {
-        throw new AppError(
-          `Saldo insuficiente. Disponible: S/. ${parseFloat(patient.accountBalance.toString()).toFixed(2)}`,
-          400
-        );
-      }
-    }
+    const { paymentDate, receiptUrl, notes } = req.body;
+    // Qué tipos y combinaciones se aceptan: ver validateNewPayment.
+    const payment = validateNewPayment(req.body);
 
     const result = await prisma.$transaction(async (tx) => {
-      const payment = await tx.payment.create({
-        data: {
-          patientId,
-          paymentOrderId: paymentOrderId || null,
-          appointmentId: appointmentId || null,
-          amountPaid: amount,
-          paymentMethod,
-          paymentType,
-          paymentDate: paymentDate ? parseStartOfDay(paymentDate) : new Date(),
-          receiptUrl,
-          notes,
-          createdById: req.user!.id,
-        },
+      // Bloqueos siempre en este orden: orden de pago -> paciente.
+      await lockOrderForPayment(tx, payment);
+
+      if (!payment.paymentOrderId) {
+        const patient = await tx.patient.findUnique({ where: { id: payment.patientId }, select: { id: true } });
+        if (!patient) throw new AppError('Paciente no encontrado', 404);
+      }
+
+      const created = await createPaymentInTx(tx, payment, {
+        paymentDate: paymentDate ? parseStartOfDay(paymentDate) : new Date(),
+        receiptUrl,
+        notes,
+        createdById: req.user!.id,
+      });
+
+      // Descuenta el saldo si se pagó con saldo a favor (409 si no alcanza) y
+      // recalcula la orden con el recálculo único.
+      await settleNewPayment(tx, payment);
+
+      return tx.payment.findUniqueOrThrow({
+        where: { id: created.id },
         include: {
           patient: true,
           paymentOrder: true,
@@ -206,41 +181,6 @@ export const createPayment = async (req: Request, res: Response): Promise<void> 
           createdBy: { select: { id: true, firstName: true, lastName: true } },
         },
       });
-
-      // Agregar saldo a favor: incrementar accountBalance del paciente
-      if (paymentType === 'account_credit') {
-        await tx.patient.update({
-          where: { id: patientId },
-          data: { accountBalance: { increment: amount } },
-        });
-      }
-
-      // Usar saldo a favor: decrementar accountBalance del paciente
-      if (paymentMethod === 'account_credit') {
-        await tx.patient.update({
-          where: { id: patientId },
-          data: { accountBalance: { decrement: amount } },
-        });
-      }
-
-      // Actualizar status de orden de pago si corresponde (excluye anulados)
-      if (paymentOrderId) {
-        const paymentOrder = await tx.paymentOrder.findUnique({
-          where: { id: paymentOrderId },
-          include: { payments: { where: { voidedAt: null } } },
-        });
-        if (paymentOrder) {
-          const totalPaid = paymentOrder.payments.reduce((sum, p) => sum + parseFloat(p.amountPaid.toString()), 0);
-          let newStatus = paymentOrder.status;
-          if (totalPaid >= parseFloat(paymentOrder.totalAmount.toString())) newStatus = 'paid';
-          else if (totalPaid > 0) newStatus = 'partial';
-          if (newStatus !== paymentOrder.status) {
-            await tx.paymentOrder.update({ where: { id: paymentOrderId }, data: { status: newStatus } });
-          }
-        }
-      }
-
-      return payment;
     });
 
     res.status(201).json(result);
@@ -338,82 +278,12 @@ export const updatePayment = async (req: Request, res: Response): Promise<void> 
 export const voidPayment = async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
-    const { reason } = req.body;
+    const reason = parseVoidReason(req.body?.reason);
 
-    const payment = await prisma.payment.findUnique({
-      where: { id },
-      select: {
-        paymentOrderId: true,
-        voidedAt: true,
-        paymentType: true,
-        paymentMethod: true,
-        appointmentId: true,
-        patientId: true,
-        amountPaid: true,
-      },
-    });
-
-    if (!payment) throw new AppError('Pago no encontrado', 404);
-    if (payment.voidedAt) throw new AppError('El pago ya fue anulado', 409);
-
-    await prisma.$transaction(async (tx) => {
-      // Soft delete: marcar como anulado
-      await tx.payment.update({
-        where: { id },
-        data: {
-          voidedAt: new Date(),
-          voidedById: req.user!.id,
-          voidReason: reason ?? null,
-        },
-      });
-
-      // Si es pago de reserva: limpiar reserva en la cita y revertir saldo a favor
-      if (payment.paymentType === 'reservation') {
-        // appointment.reservationAmount field removed — payment.voidedAt is the source of truth
-
-        if (payment.patientId) {
-          await tx.patient.update({
-            where: { id: payment.patientId },
-            data: { accountBalance: { decrement: parseFloat(payment.amountPaid.toString()) } },
-          });
-        }
-      }
-
-      // Si se usó saldo a favor para pagar una orden, devolver el monto al balance
-      if (payment.paymentMethod === 'account_credit' && payment.patientId) {
-        await tx.patient.update({
-          where: { id: payment.patientId },
-          data: { accountBalance: { increment: parseFloat(payment.amountPaid.toString()) } },
-        });
-      }
-
-      // Recalcular status de la orden de pago excluyendo pagos anulados
-      if (payment.paymentOrderId) {
-        const paymentOrder = await tx.paymentOrder.findUnique({
-          where: { id: payment.paymentOrderId },
-          include: { payments: { where: { voidedAt: null } } },
-        });
-
-        if (paymentOrder) {
-          const totalPaid = paymentOrder.payments.reduce(
-            (sum, p) => sum + parseFloat(p.amountPaid.toString()),
-            0
-          );
-
-          let newStatus: 'pending' | 'partial' | 'paid' = 'pending';
-          if (totalPaid >= parseFloat(paymentOrder.totalAmount.toString())) {
-            newStatus = 'paid';
-          } else if (totalPaid > 0) {
-            newStatus = 'partial';
-          }
-
-          await tx.paymentOrder.update({
-            where: { id: payment.paymentOrderId },
-            data: { status: newStatus },
-          });
-        }
-      }
-    });
+    // Todo dentro de la transacción y con la orden y el pago bloqueados: la
+    // comprobación de "ya anulado" y el ajuste de saldo no se pueden cruzar con
+    // otra anulación ni con una devolución a saldo de la misma orden.
+    await prisma.$transaction((tx) => voidPaymentInTransaction(tx, id, req.user!.id, reason));
 
     res.json({ message: 'Pago anulado correctamente' });
   } catch (error) {
@@ -422,6 +292,41 @@ export const voidPayment = async (req: Request, res: Response): Promise<void> =>
       res.status(error.statusCode).json({ error: error.message });
     } else {
       res.status(500).json({ error: 'Error al anular pago' });
+    }
+  }
+};
+
+/**
+ * Corrige el monto o el método de un pago de una orden: anula el original y
+ * registra el correcto en una sola transacción (ver correctPayment).
+ */
+export const correctPayment = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const { amountPaid, paymentMethod, notes } = req.body ?? {};
+    const reason = parseVoidReason(req.body?.reason, 'Indique por qué se corrige el pago');
+
+    const corrected = await prisma.$transaction((tx) =>
+      correctPaymentInTransaction(tx, id, req.user!.id, { reason, amountPaid, paymentMethod, notes }));
+
+    const payment = await prisma.payment.findUniqueOrThrow({
+      where: { id: corrected.paymentId },
+      include: {
+        patient: true,
+        paymentOrder: true,
+        appointment: true,
+        createdBy: { select: { id: true, firstName: true, lastName: true } },
+      },
+    });
+
+    res.status(201).json({ payment, voidedPaymentId: corrected.voidedPaymentId });
+  } catch (error) {
+    logUnexpectedError(req, error);
+    if (error instanceof AppError) {
+      res.status(error.statusCode).json({ error: error.message });
+    } else {
+      console.error('Error correcting payment:', error);
+      res.status(500).json({ error: 'Error al corregir pago' });
     }
   }
 };

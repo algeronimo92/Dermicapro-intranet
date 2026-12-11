@@ -1,0 +1,324 @@
+/* Modal «Registrar pago» (RegisterPaymentModal) */
+
+.regpay { display: flex; flex-direction: column; gap: var(--spacing-lg); }
+
+.regpay-eyebrow,
+.regpay-label {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.regpay-eyebrow { color: var(--color-text-tertiary); margin-bottom: var(--spacing-sm); }
+.regpay-label { display: block; color: var(--color-text-secondary); margin-bottom: var(--spacing-sm); padding: 0; }
+.regpay-label__aside { color: var(--color-text-tertiary); font-weight: var(--font-weight-normal); text-transform: none; letter-spacing: 0; }
+.regpay-hint { font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); color: var(--color-text-tertiary); }
+.regpay-error { margin: 4px 0 0; font-size: var(--font-size-xs); color: var(--color-error); }
+.regpay-fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+
+/* Resumen de la orden */
+.regpay-summary {
+  padding: var(--spacing-md);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border-secondary);
+  border-radius: var(--radius-xl);
+}
+.regpay-summary__figures {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+}
+.regpay-figure { padding: var(--spacing-sm); background: var(--color-bg-primary); border-radius: var(--radius-lg); }
+.regpay-figure__label {
+  margin-bottom: 2px;
+  font-size: 11px;
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+}
+.regpay-figure__value { font-size: var(--font-size-base); font-weight: var(--font-weight-bold); color: var(--color-text-primary); font-variant-numeric: tabular-nums; }
+.regpay-figure__value--paid { color: var(--color-success); }
+.regpay-figure__value--pending { color: var(--color-error); }
+
+.regpay-progress__labels {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+}
+.regpay-progress__labels strong { color: var(--color-primary-text); }
+.regpay-progress__track {
+  position: relative;
+  height: 8px;
+  overflow: hidden;
+  background: var(--color-bg-tertiary);
+  border-radius: var(--radius-full);
+}
+.regpay-progress__paid,
+.regpay-progress__new {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-radius: var(--radius-full);
+  transition: width var(--transition-slow), left var(--transition-slow);
+}
+.regpay-progress__paid { left: 0; background: linear-gradient(90deg, var(--color-success), var(--color-success-dark)); }
+.regpay-progress__new { background: linear-gradient(90deg, var(--color-primary-light), var(--color-primary)); opacity: 0.7; }
+
+/* Saldo a favor */
+.regpay-credit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  font: inherit;
+  text-align: left;
+  background: var(--color-bg-secondary);
+  border: 1.5px solid var(--color-border-primary);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+.regpay-credit.is-on { background: var(--color-success-alpha-10); border-color: var(--color-success); }
+.regpay-credit:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
+.regpay-credit__text { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.regpay-credit__title { font-size: 13px; font-weight: var(--font-weight-semibold); color: var(--color-text-secondary); }
+.regpay-credit__amount { font-size: 13px; font-weight: var(--font-weight-bold); color: var(--color-text-tertiary); }
+.regpay-credit.is-on .regpay-credit__title,
+.regpay-credit.is-on .regpay-credit__amount { color: var(--color-success); }
+
+.regpay-switch {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  background: var(--color-border-primary);
+  border-radius: 11px;
+  transition: background-color var(--transition-base);
+}
+.regpay-switch__knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  background: var(--color-bg-primary);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-sm);
+  transition: left var(--transition-base);
+}
+.regpay-credit.is-on .regpay-switch { background: var(--color-success); }
+.regpay-credit.is-on .regpay-switch__knob { left: 19px; }
+
+/* Cobrar al paciente */
+.regpay-charge {
+  padding: 18px 20px;
+  background: var(--color-bg-secondary);
+  border: 2px solid var(--color-primary);
+  border-radius: var(--radius-xl);
+  transition: border-color var(--transition-base), background-color var(--transition-base);
+}
+.regpay-charge.is-covered { background: var(--color-success-alpha-10); border-color: var(--color-success); }
+.regpay-charge__covered { text-align: center; }
+.regpay-charge.is-covered .regpay-eyebrow,
+.regpay-charge.is-covered .regpay-charge__amount,
+.regpay-charge__note { color: var(--color-success); }
+.regpay-charge__note { margin-top: 6px; font-size: 12px; font-weight: var(--font-weight-semibold); }
+.regpay-charge__row { display: flex; align-items: baseline; gap: 6px; }
+.regpay-charge__currency { font-size: 13px; font-weight: var(--font-weight-bold); color: var(--color-text-tertiary); }
+.regpay-charge__amount {
+  font-size: 40px;
+  font-weight: var(--font-weight-extrabold);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--color-primary-text);
+  font-variant-numeric: tabular-nums;
+}
+.regpay-charge.is-covered .regpay-charge__amount { font-size: 32px; }
+.regpay-charge__breakdown {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border-secondary);
+  font-size: 12px;
+  color: var(--color-text-tertiary);
+}
+.regpay-charge__credit { color: var(--color-success); font-weight: var(--font-weight-semibold); }
+
+/* Pago parcial */
+.regpay-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-tertiary);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.regpay-toggle:hover { color: var(--color-text-primary); }
+.regpay-toggle svg { transition: transform var(--transition-fast); }
+.regpay-toggle.is-open svg { transform: rotate(90deg); }
+
+.regpay-partial { margin-top: 10px; }
+.regpay-partial__field { position: relative; }
+.regpay-partial__prefix {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-tertiary);
+  pointer-events: none;
+}
+.regpay-partial__input {
+  width: 100%;
+  padding: 10px 14px 10px 40px;
+  font: inherit;
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+  background: var(--color-bg-primary);
+  border: 2px solid var(--color-border-primary);
+  border-radius: var(--radius-lg);
+  outline: none;
+}
+.regpay-partial__input:focus { border-color: var(--color-primary); }
+.regpay-partial__input.has-error { border-color: var(--color-error); }
+.regpay-partial__presets { display: flex; gap: 8px; margin-top: 8px; }
+
+/* Botones pequeños: porcentajes y agregar comprobante */
+.regpay-chip {
+  flex: 1;
+  min-height: 32px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-secondary);
+  border: 1.5px solid var(--color-border-primary);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+.regpay-chip:hover { border-color: var(--color-primary); }
+.regpay-chip.is-selected { color: var(--color-primary-text); background: var(--color-primary-alpha-10); border-color: var(--color-primary); }
+.regpay-chip--icon { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+
+/* Método de pago */
+.regpay-methods { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.regpay-method {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 4px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-primary);
+  border: 2px solid var(--color-border-primary);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+.regpay-method:hover { border-color: var(--color-primary-light); }
+.regpay-method.is-selected { color: var(--color-primary-text); background: var(--color-primary-alpha-10); border-color: var(--color-primary); }
+.regpay-method__icon { font-size: 20px; }
+
+/* Comprobantes */
+.regpay-upload { display: grid; grid-template-columns: 1fr 1fr; gap: var(--spacing-sm); }
+.regpay-upload .upload-receipt-button { padding: var(--spacing-md) var(--spacing-sm); }
+
+.regpay-receipts { display: flex; flex-direction: column; gap: var(--spacing-sm); }
+.regpay-receipts__grid { display: grid; gap: var(--spacing-sm); }
+.regpay-receipt {
+  position: relative;
+  overflow: hidden;
+  background: #111;
+  border: 2px solid var(--color-border-secondary);
+  border-radius: var(--radius-lg);
+}
+.regpay-receipt__open { display: block; width: 100%; padding: 0; background: none; border: none; cursor: zoom-in; }
+.regpay-receipt__open img { display: block; width: 100%; height: 120px; object-fit: cover; }
+.regpay-receipt__file {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 120px;
+  padding: var(--spacing-sm);
+  color: rgba(255, 255, 255, 0.7);
+}
+.regpay-receipt__name {
+  max-width: 100%;
+  padding: 0 4px;
+  overflow: hidden;
+  font-size: 10px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.regpay-receipt__size {
+  position: absolute;
+  bottom: 4px;
+  left: 4px;
+  padding: 1px 5px;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.75);
+  background: rgba(0, 0, 0, 0.6);
+  border-radius: var(--radius-sm);
+}
+.regpay-receipt__remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+.regpay-receipt__remove:hover { background: var(--color-error); }
+.regpay-receipts__footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--spacing-sm); }
+.regpay-receipts__more { display: flex; gap: var(--spacing-sm); }
+
+/* Celular: cinco métodos no entran en una fila; botones más fáciles de tocar */
+@media (max-width: 480px) {
+  .regpay-methods { grid-template-columns: repeat(3, 1fr); }
+  .regpay-charge__amount { font-size: 34px; }
+  .regpay-figure__value { font-size: var(--font-size-sm); }
+}
+
+@media (pointer: coarse) {
+  .regpay-chip, .regpay-toggle { min-height: 44px; }
+  .regpay-method { min-height: 64px; }
+  .regpay-receipt__remove { width: 36px; height: 36px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .regpay-progress__paid, .regpay-progress__new, .regpay-switch, .regpay-switch__knob, .regpay-toggle svg { transition: none; }
+}

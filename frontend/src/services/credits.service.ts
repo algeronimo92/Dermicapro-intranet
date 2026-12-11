@@ -1,5 +1,5 @@
 import api from './api';
-import { CreditTransaction, PaymentMethod } from '../types';
+import { BalanceMovement, CreditTransaction, PaymentMethod } from '../types';
 
 export interface AddCreditDto {
   amount: number;
@@ -10,6 +10,8 @@ export interface AddCreditDto {
 export interface CreditHistoryResponse {
   accountBalance: number;
   credits: CreditTransaction[];
+  /** Todo lo que movió el saldo, del más reciente al más antiguo, con su sentido. */
+  movements: BalanceMovement[];
 }
 
 export const creditsService = {
@@ -26,6 +28,7 @@ export const creditsService = {
     return {
       accountBalance: Number(res.data.accountBalance),
       credits: res.data.credits,
+      movements: (res.data.movements ?? []).map((movement) => ({ ...movement, amount: Number(movement.amount) })),
     };
   },
 };

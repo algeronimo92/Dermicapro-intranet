@@ -14,7 +14,7 @@ const router = Router();
 router.use(authenticate);
 
 router.get('/', getSettings);
-router.patch('/', updateSetting);
+router.patch('/', authorize(ROLES.ADMIN), updateSetting);
 
 // Integración con el CRM: solo administradores, también para leer. El token
 // da acceso a crear pacientes, citas y pagos.

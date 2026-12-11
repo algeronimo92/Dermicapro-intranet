@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Navigate } from 'react-router-dom';
-import { Eye, EyeOff, Lock, Mail, Sparkles, ChevronLeft, X } from 'lucide-react';
+import { Link, Navigate } from 'react-router-dom';
+import { Eye, EyeOff, Lock, Mail, ChevronLeft, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { getRememberedUsers, removeRememberedUser, RememberedUser } from '../contexts/AuthContext';
 import { Role } from '../types';
-import { APP_VERSION } from '../config/version';
 import { PinInput } from '../components/PinInput';
+import { AuthLayout } from '../components/AuthLayout';
 
 type LoginView = 'cards' | 'quick' | 'full';
 
@@ -115,50 +115,12 @@ export function LoginPage() {
   };
 
   return (
-    <div className="login-page">
-      {/* ── Panel de marca (izquierda) ── */}
-      <div className="login-brand-panel">
-        <div className="login-brand-blobs">
-          <div className="login-blob login-blob-1" />
-          <div className="login-blob login-blob-2" />
-          <div className="login-blob login-blob-3" />
-        </div>
-
-        <div className="login-brand-content">
-          <div className="login-brand-logo">
-            <Sparkles className="login-brand-icon" size={32} />
-            <span className="login-brand-name">DermicaPro</span>
-          </div>
-          <p className="login-brand-tagline">
-            Gestión integral para tu clínica de estética y dermatología
-          </p>
-          <ul className="login-brand-features">
-            <li><span className="login-feature-dot" />Historial clínico y seguimiento de pacientes</li>
-            <li><span className="login-feature-dot" />Agenda y gestión de citas en tiempo real</li>
-            <li><span className="login-feature-dot" />Órdenes de pago y comisiones automáticas</li>
-            <li><span className="login-feature-dot" />Analíticas y reportes ejecutivos</li>
-          </ul>
-        </div>
-
-        <div className="login-brand-footer">
-          <span>DermicaPro v{APP_VERSION}</span>
-          <span>Trujillo, Perú</span>
-        </div>
-      </div>
-
-      {/* ── Panel derecho ── */}
-      <div className="login-form-panel">
-        <div className="login-form-container">
-          <div className="login-mobile-logo">
-            <Sparkles size={20} />
-            <span>DermicaPro</span>
-          </div>
-
+    <AuthLayout>
           {/* ── VISTA: cards de usuarios recordados ── */}
           {view === 'cards' && (
             <>
               <div className="login-form-header">
-                <h1 className="login-welcome">Bienvenido de vuelta!!</h1>
+                <h1 className="login-welcome">Bienvenido de vuelta</h1>
                 <p className="login-subtitle">Selecciona tu cuenta para continuar</p>
               </div>
 
@@ -298,6 +260,9 @@ export function LoginPage() {
                       </button>
                     </div>
                   </div>
+                  <Link to="/forgot-password" state={{ email: selectedUser.email }} className="login-forgot-link">
+                    ¿Olvidaste tu contraseña?
+                  </Link>
 
                   {error && (
                     <div className="login-error" role="alert">
@@ -385,6 +350,9 @@ export function LoginPage() {
                     </button>
                   </div>
                 </div>
+                <Link to="/forgot-password" state={{ email }} className="login-forgot-link">
+                  ¿Olvidaste tu contraseña?
+                </Link>
 
                 {error && (
                   <div className="login-error" role="alert">
@@ -404,9 +372,6 @@ export function LoginPage() {
             </>
           )}
 
-          <div className="login-form-version">v{APP_VERSION}</div>
-        </div>
-      </div>
-    </div>
+    </AuthLayout>
   );
 }

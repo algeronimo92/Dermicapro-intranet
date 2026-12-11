@@ -23,13 +23,19 @@ patientApi.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
+// En el login y el refresh un 401 significa «credenciales incorrectas», no
+// «sesión vencida»: el error vuelve a la pantalla para mostrarlo. Si pasaran
+// por el interceptor, se intentaría renovar una sesión que no existe y se
+// recargaría la página antes de mostrar el mensaje.
+const isAuthRequest = (url?: string) => !!url && /\/patient-auth\/(login|refresh)$/.test(url);
+
 // Interceptor para manejar refresh token automático
 patientApi.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && !originalRequest._retry && !isAuthRequest(originalRequest?.url)) {
       originalRequest._retry = true;
 
       try {

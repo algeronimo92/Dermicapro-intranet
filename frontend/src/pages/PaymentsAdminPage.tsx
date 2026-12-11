@@ -1,612 +1,493 @@
-import { useState, useEffect, useCallback } from 'react';
-import {
-  Banknote, Search, Filter, X, AlertTriangle,
-  ChevronLeft, ChevronRight, Receipt, RefreshCw,
-  CreditCard, Ban, Eye, EyeOff,
-} from 'lucide-react';
-import { paymentsService, PaymentsFilters } from '../services/payments.service';
-import { Payment } from '../types';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { AlertTriangle, Ban, CalendarRange, Receipt, RefreshCw, Search, X } from 'lucide-react';
+import { paymentsService, type PaymentList, type PaymentPeriod } from '../services/payments.service';
+import type { Payment } from '../types';
+import { DatePicker } from '../components/DatePicker';
+import { Pagination } from '../components/Pagination';
+import { Select } from '../components/Select';
+import { TableSkeleton } from '../components/ui/Skeleton';
+import { AppointmentSalesCard } from '../components/payments/AppointmentSalesCard';
+import { PaymentsSummary } from '../components/payments/PaymentsSummary';
+import { WithdrawalsPanel } from '../components/payments/WithdrawalsPanel';
+import { VoidPaymentModal } from '../components/VoidPaymentModal';
+import { apiErrorMessage } from '../utils/apiError';
+import { formatDate, getLocalDateString, parseLocalDate } from '../utils/dateUtils';
+import { plural } from '../utils/debtTexts';
+import { isDateKey } from '../utils/leadTexts';
+import { formatSoles } from '../utils/money';
+import { PAYMENT_METHOD_LABELS, paymentMethodLabel } from '../utils/paymentMethods';
+import { PAYMENT_TYPE_LABELS, PERIOD_OPTIONS, paymentConcept, rangeText, type PeriodChoice } from '../utils/paymentsTexts';
+import '../styles/payments-page.css';
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
+const PRESETS: readonly string[] = ['today', 'week', 'month', '3months'];
+const PAGE_SIZES = [15, 30, 50, 100];
+const TABS = [['payments', 'Cobros'], ['withdrawals', 'Dinero devuelto']] as const;
+type TabKey = typeof TABS[number][0];
+const SEARCH_DELAY_MS = 350;
 
-const METHOD_LABELS: Record<string, string> = {
-  cash: 'Efectivo',
-  card: 'Tarjeta',
-  transfer: 'Transferencia',
-  yape: 'Yape',
-  plin: 'Plin',
-  account_credit: 'Saldo a favor',
+const EMPTY: PaymentList = {
+  data: [],
+  pagination: { page: 1, limit: PAGE_SIZES[0], total: 0, totalPages: 1 },
+  totals: {
+    collected: 0, collectedCount: 0, paidWithBalance: 0, paidWithBalanceCount: 0, byMethod: [],
+    period: { collected: 0, productSales: 0, withdrawn: 0, net: 0 },
+  },
+  range: { dateFrom: null, dateTo: null },
 };
 
-const TYPE_LABELS: Record<string, string> = {
-  payment_order_payment: 'Orden de pago',
-  reservation: 'Reserva',
-  service_payment: 'Servicio',
-  account_credit: 'Saldo a favor',
-  penalty: 'Penalidad',
-  other: 'Otro',
-};
+const fullName = (person?: { firstName?: string; lastName?: string } | null) =>
+  `${person?.firstName ?? ''} ${person?.lastName ?? ''}`.trim();
 
-const METHOD_COLORS: Record<string, { bg: string; text: string }> = {
-  cash:           { bg: 'var(--color-success-alpha-10)',  text: 'var(--color-success-dark)' },
-  card:           { bg: 'var(--color-info-alpha-10)',     text: 'var(--color-info-dark)' },
-  transfer:       { bg: 'var(--color-primary-alpha-10)', text: 'var(--color-primary-dark)' },
-  yape:           { bg: 'rgba(99,67,195,0.1)',            text: '#6343C3' },
-  plin:           { bg: 'rgba(0,179,103,0.1)',            text: '#00B367' },
-  account_credit: { bg: 'var(--color-warning-alpha-10)', text: 'var(--color-warning-dark)' },
-};
-
-const TYPE_COLORS: Record<string, { bg: string; text: string }> = {
-  payment_order_payment: { bg: 'var(--color-primary-alpha-10)', text: 'var(--color-primary-dark)' },
-  reservation:           { bg: 'var(--color-accent-alpha-10)',  text: 'var(--color-accent-dark)' },
-  service_payment:       { bg: 'var(--color-info-alpha-10)',    text: 'var(--color-info-dark)' },
-  account_credit:        { bg: 'var(--color-warning-alpha-10)', text: 'var(--color-warning-dark)' },
-  penalty:               { bg: 'var(--color-error-alpha-10)',   text: 'var(--color-error-dark)' },
-  other:                 { bg: 'var(--color-bg-tertiary)',      text: 'var(--color-text-secondary)' },
-};
-
-function formatCurrency(amount: number) {
-  return `S/. ${Number(amount).toFixed(2)}`;
-}
-
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString('es-PE', {
-    day: '2-digit', month: 'short', year: 'numeric',
-  });
-}
-
-function Badge({ label, style }: { label: string; style: { bg: string; text: string } }) {
-  return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center',
-      padding: '2px 10px', borderRadius: 'var(--radius-full)',
-      fontSize: 'var(--font-size-xs)', fontWeight: 'var(--font-weight-semibold)',
-      letterSpacing: '0.02em', whiteSpace: 'nowrap',
-      background: style.bg, color: style.text,
-    }}>
-      {label}
-    </span>
-  );
-}
-
-// ─── Component ───────────────────────────────────────────────────────────────
-
+/**
+ * Pagos de toda la clínica (sólo administración): cuánto dinero entró en un
+ * periodo, la lista de pagos para revisarlos o anularlos, y el dinero devuelto.
+ * Los filtros viven en la URL y los resuelve el servidor sobre todo el
+ * historial; los totales también vienen del servidor.
+ */
 export function PaymentsAdminPage() {
-  const [payments, setPayments] = useState<Payment[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
 
-  // Pagination
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [total, setTotal] = useState(0);
+  const tab = params.get('tab') === 'withdrawals' ? 'withdrawals' : 'payments';
+  const from = isDateKey(params.get('from') ?? '') ? params.get('from')! : '';
+  const to = isDateKey(params.get('to') ?? '') ? params.get('to')! : '';
+  const preset = PRESETS.includes(params.get('period') ?? '') ? (params.get('period') as PaymentPeriod) : null;
+  const period: PeriodChoice = from && to ? 'custom' : preset ?? 'all';
+  const method = params.get('method') ?? '';
+  const type = params.get('type') ?? '';
+  const query = params.get('q') ?? '';
+  const showVoided = params.get('voided') === '1';
+  const page = Math.max(1, Number(params.get('page')) || 1);
+  const limit = PAGE_SIZES.includes(Number(params.get('limit'))) ? Number(params.get('limit')) : PAGE_SIZES[0];
 
-  // Filters
-  const [search, setSearch] = useState('');
-  const [appliedSearch, setAppliedSearch] = useState('');
-  const [methodFilter, setMethodFilter] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
-  const [showVoided, setShowVoided] = useState(false);
+  const cabinOpen = params.get('cabin') === '1';
 
-  // Void modal
-  const [voidTarget, setVoidTarget] = useState<Payment | null>(null);
-  const [voidReason, setVoidReason] = useState('');
-  const [voidLoading, setVoidLoading] = useState(false);
-  const [voidError, setVoidError] = useState<string | null>(null);
-
-  const LIMIT = 15;
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const filters: PaymentsFilters = {
-        page,
-        limit: LIMIT,
-        includeVoided: showVoided || undefined,
-        paymentType: typeFilter || undefined,
-      };
-
-      const res = await paymentsService.getPayments(filters);
-      let data = res.data ?? [];
-
-      if (methodFilter) data = data.filter(p => p.paymentMethod === methodFilter);
-
-      if (appliedSearch) {
-        const q = appliedSearch.toLowerCase();
-        data = data.filter(p => {
-          const name = `${p.patient?.firstName ?? ''} ${p.patient?.lastName ?? ''}`.toLowerCase();
-          const dni = p.patient?.dni?.toLowerCase() ?? '';
-          return name.includes(q) || dni.includes(q);
-        });
+  /**
+   * Cambia filtros en la URL; todo cambio que no sea de página vuelve a la primera.
+   * Con `push`, el cambio queda en el historial (cambiar de pestaña): «atrás» regresa a él.
+   */
+  const update = useCallback((changes: Record<string, string | null>, push = false) => {
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      if (!('page' in changes)) next.delete('page');
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === null || value === '') next.delete(key);
+        else next.set(key, value);
       }
+      return next;
+    }, { replace: !push });
+  }, [setParams]);
 
-      setPayments(data);
-      setTotalPages(res.pagination?.totalPages ?? 1);
-      setTotal(res.pagination?.total ?? 0);
-    } catch (e: any) {
-      setError(e?.response?.data?.error ?? 'Error al cargar los pagos');
-    } finally {
-      setLoading(false);
-    }
-  }, [page, typeFilter, methodFilter, appliedSearch, showVoided]);
-
-  useEffect(() => { load(); }, [load]);
-
-  const handleSearch = () => { setPage(1); setAppliedSearch(search); };
-  const handleClearFilters = () => {
-    setSearch(''); setAppliedSearch('');
-    setMethodFilter(''); setTypeFilter('');
-    setShowVoided(false); setPage(1);
+  const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({ payments: null, withdrawals: null });
+  const listHeaderRef = useRef<HTMLDivElement>(null);
+  const openTab = (key: TabKey, changes: Record<string, string | null> = {}) => {
+    update({ ...changes, tab: key === 'payments' ? null : key }, true);
+    tabRefs.current[key]?.focus();
   };
 
-  const hasFilters = !!appliedSearch || !!methodFilter || !!typeFilter || showVoided;
+  const [result, setResult] = useState<PaymentList | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [voidTarget, setVoidTarget] = useState<Payment | null>(null);
+  const reload = () => setAttempt((n) => n + 1);
 
-  const openVoid = (p: Payment) => {
-    setVoidTarget(p);
-    setVoidReason('');
-    setVoidError(null);
+  // La búsqueda se aplica sola al dejar de escribir. Si la dirección cambia por
+  // otro lado (atrás, «Quitar filtros»), la caja toma lo que diga la dirección.
+  const [search, setSearch] = useState(query);
+  const [urlQuery, setUrlQuery] = useState(query);
+  // Lo último que esta caja escribió en la dirección: ese cambio no debe pisar lo que se sigue tecleando.
+  const [sentQuery, setSentQuery] = useState(query);
+  if (urlQuery !== query) {
+    setUrlQuery(query);
+    if (query !== sentQuery) { setSearch(query); setSentQuery(query); }
+  }
+  useEffect(() => {
+    const typed = search.trim();
+    if (typed === query) return undefined;
+    const timer = window.setTimeout(() => { setSentQuery(typed); update({ q: typed }); }, SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [search, query, update]);
+
+  // El periodo tal como se le pide al servidor; vale para las dos pestañas.
+  const requestPeriod = useMemo(
+    () => (period === 'custom' ? { dateFrom: from, dateTo: to } : period === 'all' ? {} : { period }),
+    [period, from, to],
+  );
+
+  // Está cargando mientras lo último que llegó no sea lo que se pide ahora.
+  const periodKey = JSON.stringify([period, from, to]);
+  const filtersKey = JSON.stringify([page, limit, periodKey, method, type, query, showVoided]);
+  const queryKey = JSON.stringify([filtersKey, attempt]);
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+  // De qué consulta es lo que hay en pantalla: completa (con el reintento), sus filtros y su periodo.
+  const [resultKeys, setResultKeys] = useState<{ query: string; filters: string; period: string } | null>(null);
+  const loading = tab === 'payments' && settledKey !== queryKey;
+  // Se está cargando otra cosa (no un «Actualizar» de lo mismo): lo que se ve aún es de la consulta anterior.
+  const otherQuery = loading && resultKeys?.filters !== filtersKey;
+
+  useEffect(() => {
+    if (tab !== 'payments') return undefined;
+    // Sólo cuenta la respuesta de la última consulta: una lenta no pisa a una nueva.
+    let cancelled = false;
+    paymentsService.getPayments({
+      page, limit,
+      ...requestPeriod,
+      paymentMethod: method || undefined,
+      paymentType: type || undefined,
+      search: query || undefined,
+      includeVoided: showVoided || undefined,
+    })
+      .then((response) => {
+        if (cancelled) return;
+        setResult(response);
+        setResultKeys({ query: queryKey, filters: filtersKey, period: periodKey });
+        setError(null);
+        // La página pedida ya no existe (se anuló un pago o cambió un filtro): a la última.
+        if (response.data.length === 0 && response.pagination.total > 0 && page > response.pagination.totalPages) {
+          update({ page: String(response.pagination.totalPages) });
+        }
+      })
+      .catch((err) => { if (!cancelled) setError(apiErrorMessage(err, 'No se pudieron cargar los pagos.')); })
+      .finally(() => { if (!cancelled) setSettledKey(queryKey); });
+    return () => { cancelled = true; };
+    // queryKey resume todos los filtros (y el reintento).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, queryKey]);
+
+  const loaded = result !== null;
+  const list = result ?? EMPTY;
+  // Si la consulta falló, lo que hay en pantalla es de otros filtros: no se muestra como si fuera de estos.
+  const stale = !!error && resultKeys?.query !== queryKey;
+
+  const choosePeriod = (choice: PeriodChoice) => {
+    if (choice === 'custom') {
+      // Parte de lo que se estaba viendo; si era todo, del primer día de este mes a hoy.
+      const today = getLocalDateString();
+      update({ period: null, from: list.range.dateFrom ?? `${today.slice(0, 8)}01`, to: list.range.dateTo ?? today });
+    } else update({ period: choice === 'all' ? null : choice, from: null, to: null });
   };
-  const closeVoid = () => { if (voidLoading) return; setVoidTarget(null); };
-
-  const confirmVoid = async () => {
-    if (!voidTarget) return;
-    setVoidLoading(true);
-    setVoidError(null);
-    try {
-      await paymentsService.voidPayment(voidTarget.id, voidReason || undefined);
-      setVoidTarget(null);
-      load();
-    } catch (e: any) {
-      setVoidError(e?.response?.data?.error ?? 'Error al anular el pago');
-    } finally {
-      setVoidLoading(false);
-    }
+  // Una fecha vacía o al revés no se aplica: se queda la anterior.
+  const changeDate = (key: 'from' | 'to', value: string) => {
+    const next = { from, to, [key]: value };
+    if (isDateKey(next.from) && isDateKey(next.to) && next.from <= next.to) update({ [key]: value });
   };
 
-  const activePayments = payments.filter(p => !p.voidedAt);
-  const totalAmount    = activePayments.reduce((s, p) => s + Number(p.amountPaid), 0);
-  const voidedCount    = payments.filter(p => !!p.voidedAt).length;
-
-  // ── Render ────────────────────────────────────────────────────────────────
+  const { data: payments, pagination, totals, range } = list;
+  const filtered = !!query || !!method || !!type;
+  const hasFilters = filtered || showVoided;
+  const rangeLabel = rangeText(range);
+  // Las fechas que aplicó el servidor, mientras sean de este periodo. «Dinero devuelto» no las trae:
+  // usa las de la última respuesta de Cobros si es del mismo periodo y, si no, el nombre del periodo.
+  const periodLabel = period === 'all' ? rangeText({ dateFrom: null, dateTo: null })
+    : resultKeys?.period === periodKey && !stale ? rangeLabel
+      : loading ? 'Cargando…'
+        : PERIOD_OPTIONS.find((option) => option.value === period)?.label ?? '';
+  const balanceOnly = method === 'account_credit';
+  const listCount = showVoided
+    ? <><strong>{plural(pagination.total, 'pago', 'pagos')}</strong>, con anulados</>
+    : totals.paidWithBalanceCount > 0 && !method
+      ? <><strong>{plural(pagination.total, 'pago', 'pagos')}</strong> · {totals.paidWithBalanceCount} con saldo a favor ({totals.paidWithBalanceCount === 1 ? 'no es ingreso' : 'no son ingreso'})</>
+      : <strong>{plural(pagination.total, 'pago', 'pagos')}</strong>;
+  const seeBalancePayments = () => {
+    update({ method: 'account_credit' });
+    // La lista queda varias pantallas más abajo: se lleva la vista y el foco a su cabecera.
+    listHeaderRef.current?.scrollIntoView({ block: 'start' });
+    listHeaderRef.current?.focus({ preventScroll: true });
+  };
+  const onTabKey = (e: ReactKeyboardEvent, key: TabKey) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    openTab(key === 'payments' ? 'withdrawals' : 'payments');
+  };
+  const today = new Date();
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-xl)' }}>
-
-      {/* ── Page Header ── */}
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 'var(--spacing-md)', flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-md)' }}>
-          <div style={{
-            width: 48, height: 48, borderRadius: 'var(--radius-xl)',
-            background: 'var(--color-error-alpha-10)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-          }}>
-            <Banknote size={24} strokeWidth={1.75} color="var(--color-error)" />
-          </div>
-          <div>
-            <h1 style={{ margin: 0, fontSize: 'var(--font-size-2xl)', fontWeight: 'var(--font-weight-bold)', color: 'var(--color-text-primary)', lineHeight: 1.2 }}>
-              Anulación de Pagos
-            </h1>
-            <p style={{ margin: '4px 0 0', fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)' }}>
-              Gestiona y anula pagos registrados · Solo administradores
-            </p>
-          </div>
+    <div className="pay-page">
+      <header className="page-header">
+        <div className="page-header__text">
+          <h1>Pagos</h1>
+          <p className="page-header__subtitle">
+            Cuánto dinero entró, los pagos registrados (para revisarlos o anularlos) y el dinero devuelto a pacientes.
+          </p>
         </div>
-        <button
-          onClick={load}
-          style={btnOutline}
-          onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--color-primary)'; e.currentTarget.style.color = 'var(--color-primary)'; }}
-          onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--color-border-primary)'; e.currentTarget.style.color = 'var(--color-text-secondary)'; }}
-        >
-          <RefreshCw size={15} strokeWidth={2} />
-          Actualizar
-        </button>
-      </div>
-
-      {/* ── Summary Cards ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--spacing-md)' }}>
-        <SummaryCard icon={<Receipt size={20} strokeWidth={1.75} color="var(--color-primary)" />} iconBg="var(--color-primary-alpha-10)" label="Total en página" value={String(payments.length)} sub={`de ${total} registros`} />
-        <SummaryCard icon={<Banknote size={20} strokeWidth={1.75} color="var(--color-success)" />} iconBg="var(--color-success-alpha-10)" label="Monto activo" value={formatCurrency(totalAmount)} sub="excluye anulados" />
-        <SummaryCard icon={<CreditCard size={20} strokeWidth={1.75} color="var(--color-info)" />} iconBg="var(--color-info-alpha-10)" label="Métodos distintos" value={String(new Set(activePayments.map(p => p.paymentMethod)).size)} sub="en esta página" />
-        <SummaryCard icon={<Ban size={20} strokeWidth={1.75} color="var(--color-error)" />} iconBg="var(--color-error-alpha-10)" label="Anulados en página" value={String(voidedCount)} sub={showVoided ? 'visibles' : 'ocultos'} valueColor={voidedCount > 0 ? 'var(--color-error)' : undefined} />
-      </div>
-
-      {/* ── Filters ── */}
-      <div style={{ background: 'var(--color-bg-primary)', border: '1px solid var(--color-border-secondary)', borderRadius: 'var(--radius-xl)', padding: 'var(--spacing-lg)', boxShadow: 'var(--shadow-sm)', display: 'flex', flexDirection: 'column', gap: 'var(--spacing-md)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Filter size={15} strokeWidth={2} color="var(--color-text-tertiary)" />
-          <span style={{ fontSize: 'var(--font-size-sm)', fontWeight: 'var(--font-weight-semibold)', color: 'var(--color-text-secondary)' }}>Filtros</span>
-          <div style={{ marginLeft: 'auto', display: 'flex', gap: 'var(--spacing-sm)', alignItems: 'center' }}>
-            {/* Toggle anulados */}
-            <button
-              onClick={() => { setShowVoided(v => !v); setPage(1); }}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 5,
-                padding: '4px 12px', borderRadius: 'var(--radius-full)',
-                border: '1.5px solid',
-                borderColor: showVoided ? 'var(--color-error)' : 'var(--color-border-primary)',
-                background: showVoided ? 'var(--color-error-alpha-10)' : 'transparent',
-                color: showVoided ? 'var(--color-error)' : 'var(--color-text-tertiary)',
-                fontSize: 'var(--font-size-xs)', fontWeight: 'var(--font-weight-semibold)',
-                cursor: 'pointer', transition: 'all var(--transition-fast)',
-              }}
-            >
-              {showVoided ? <Eye size={12} strokeWidth={2.5} /> : <EyeOff size={12} strokeWidth={2.5} />}
-              {showVoided ? 'Ocultando anulados' : 'Ver anulados'}
-            </button>
-            {hasFilters && (
-              <button onClick={handleClearFilters} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '3px 10px', borderRadius: 'var(--radius-full)', background: 'var(--color-error-alpha-10)', border: 'none', color: 'var(--color-error)', fontSize: 'var(--font-size-xs)', fontWeight: 'var(--font-weight-semibold)', cursor: 'pointer' }}>
-                <X size={12} strokeWidth={2.5} />
-                Limpiar
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto auto', gap: 'var(--spacing-sm)', alignItems: 'end' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <label style={labelStyle}>Paciente</label>
-            <div style={{ position: 'relative' }}>
-              <Search size={15} strokeWidth={2} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--color-text-tertiary)', pointerEvents: 'none' }} />
-              <input
-                type="text" value={search}
-                onChange={e => setSearch(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && handleSearch()}
-                placeholder="Nombre o DNI..."
-                style={{ ...inputStyle, paddingLeft: 36 }}
-                onFocus={e => e.currentTarget.style.borderColor = 'var(--color-primary)'}
-                onBlur={e => e.currentTarget.style.borderColor = 'var(--color-border-primary)'}
-              />
-            </div>
-          </div>
-          <FilterSelect label="Método" value={methodFilter} onChange={v => { setMethodFilter(v); setPage(1); }} options={[
-            { value: '', label: 'Todos' }, { value: 'cash', label: 'Efectivo' },
-            { value: 'card', label: 'Tarjeta' }, { value: 'transfer', label: 'Transferencia' },
-            { value: 'yape', label: 'Yape' }, { value: 'plin', label: 'Plin' },
-            { value: 'account_credit', label: 'Saldo a favor' },
-          ]} />
-          <FilterSelect label="Tipo" value={typeFilter} onChange={v => { setTypeFilter(v); setPage(1); }} options={[
-            { value: '', label: 'Todos' }, { value: 'payment_order_payment', label: 'Orden de pago' },
-            { value: 'reservation', label: 'Reserva' }, { value: 'service_payment', label: 'Servicio' },
-            { value: 'account_credit', label: 'Saldo a favor' }, { value: 'penalty', label: 'Penalidad' },
-            { value: 'other', label: 'Otro' },
-          ]} />
-          <button
-            onClick={handleSearch}
-            style={{ height: 'var(--control-height)', paddingInline: 'var(--spacing-md)', borderRadius: 'var(--radius-md)', border: 'none', background: 'var(--color-primary)', color: '#fff', fontSize: 'var(--font-size-sm)', fontWeight: 'var(--font-weight-semibold)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, transition: 'background var(--transition-fast)', whiteSpace: 'nowrap' }}
-            onMouseEnter={e => e.currentTarget.style.background = 'var(--color-primary-dark)'}
-            onMouseLeave={e => e.currentTarget.style.background = 'var(--color-primary)'}
-          >
-            <Search size={14} strokeWidth={2.5} />
-            Buscar
+        {tab === 'payments' && (
+          <button type="button" className="btn btn-secondary pay-refresh" onClick={reload} disabled={loading} aria-label="Actualizar">
+            <RefreshCw size={15} strokeWidth={2} aria-hidden="true" />
+            <span>Actualizar</span>
           </button>
+        )}
+      </header>
+
+      {/* ── Periodo: lo primero, porque manda sobre los totales y la lista ── */}
+      <section className="pay-period" aria-label="Periodo">
+        <div className="pay-period__choices" role="group" aria-label="Periodo">
+          {PERIOD_OPTIONS.map(({ value, label }) => (
+            <button
+              key={value}
+              type="button"
+              className={`pay-period__choice${period === value ? ' pay-period__choice--active' : ''}`}
+              aria-pressed={period === value}
+              data-testid={`payments-period-${value}`}
+              onClick={() => choosePeriod(value)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
+        {period === 'custom' ? (
+          <div className="pay-period__dates">
+            <DatePicker label="Desde" value={from} onChange={(value) => changeDate('from', value)} maxDate={parseLocalDate(to)} clearable={false} />
+            <DatePicker label="Hasta" value={to} onChange={(value) => changeDate('to', value)} minDate={parseLocalDate(from)} maxDate={today} clearable={false} />
+          </div>
+        ) : (
+          <p className="pay-period__range" data-testid="payments-range">
+            <CalendarRange size={15} strokeWidth={2} aria-hidden="true" />
+            {periodLabel}
+          </p>
+        )}
+      </section>
+
+      <div role="tablist" aria-label="Qué ver" className="pay-tabs">
+        {TABS.map(([key, title]) => (
+          <button
+            key={key}
+            ref={(node) => { tabRefs.current[key] = node; }}
+            type="button"
+            role="tab"
+            id={`pay-tab-${key}`}
+            aria-selected={tab === key}
+            aria-controls={`pay-panel-${key}`}
+            tabIndex={tab === key ? 0 : -1}
+            data-testid={`payments-tab-${key}`}
+            className={`pay-tab${tab === key ? ' pay-tab--active' : ''}`}
+            onClick={() => { if (tab !== key) openTab(key); }}
+            onKeyDown={(e) => onTabKey(e, key)}
+          >
+            {title}
+          </button>
+        ))}
       </div>
 
-      {/* ── Table ── */}
-      <div style={{ background: 'var(--color-bg-primary)', border: '1px solid var(--color-border-secondary)', borderRadius: 'var(--radius-xl)', boxShadow: 'var(--shadow-sm)', overflow: 'hidden' }}>
-        <div style={{ padding: 'var(--spacing-md) var(--spacing-lg)', borderBottom: '1px solid var(--color-border-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--color-bg-secondary)' }}>
-          <span style={{ fontSize: 'var(--font-size-sm)', fontWeight: 'var(--font-weight-semibold)', color: 'var(--color-text-secondary)' }}>
-            {loading ? 'Cargando…' : `${total} pago${total !== 1 ? 's' : ''}`}
-          </span>
-          {showVoided && voidedCount > 0 && (
-            <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-error)', fontWeight: 'var(--font-weight-semibold)', display: 'flex', alignItems: 'center', gap: 4 }}>
-              <Ban size={12} strokeWidth={2.5} />
-              {voidedCount} anulado{voidedCount !== 1 ? 's' : ''} incluido{voidedCount !== 1 ? 's' : ''}
-            </span>
-          )}
-        </div>
-
-        {error && (
-          <div style={{ margin: 'var(--spacing-lg)', padding: 'var(--spacing-md)', borderRadius: 'var(--radius-lg)', background: 'var(--color-error-alpha-10)', border: '1px solid var(--color-error)', color: 'var(--color-error)', fontSize: 'var(--font-size-sm)', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <AlertTriangle size={16} strokeWidth={2} />{error}
-          </div>
-        )}
-
-        {loading && (
-          <div style={{ padding: 'var(--spacing-xl)', display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} style={{ height: 52, borderRadius: 'var(--radius-md)', background: 'var(--color-bg-secondary)', opacity: 1 - i * 0.12 }} />
-            ))}
-          </div>
-        )}
-
-        {!loading && !error && payments.length === 0 && (
-          <div style={{ padding: 'var(--spacing-3xl)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--spacing-md)', color: 'var(--color-text-tertiary)' }}>
-            <div style={{ width: 56, height: 56, borderRadius: 'var(--radius-full)', background: 'var(--color-bg-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Receipt size={24} strokeWidth={1.5} />
-            </div>
-            <p style={{ margin: 0, fontSize: 'var(--font-size-base)', fontWeight: 'var(--font-weight-medium)' }}>No se encontraron pagos</p>
-            {hasFilters && <p style={{ margin: 0, fontSize: 'var(--font-size-sm)' }}>Intenta con otros filtros</p>}
-          </div>
-        )}
-
-        {!loading && payments.length > 0 && (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--font-size-sm)' }}>
-              <thead>
-                <tr style={{ background: 'var(--color-bg-secondary)', borderBottom: '2px solid var(--color-border-secondary)' }}>
-                  {['Fecha', 'Paciente', 'Monto', 'Método', 'Tipo', 'Orden de pago', 'Registrado por', 'Estado', 'Acciones'].map(h => (
-                    <th key={h} style={{ padding: '10px var(--spacing-md)', textAlign: 'left', fontSize: 'var(--font-size-xs)', fontWeight: 'var(--font-weight-bold)', color: 'var(--color-text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap' }}>
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {payments.map((p, idx) => (
-                  <PaymentRow key={p.id} payment={p} striped={idx % 2 === 0} onVoid={() => openVoid(p)} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {!loading && totalPages > 1 && (
-          <div style={{ padding: 'var(--spacing-md) var(--spacing-lg)', borderTop: '1px solid var(--color-border-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--color-bg-secondary)' }}>
-            <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)' }}>Página {page} de {totalPages}</span>
-            <div style={{ display: 'flex', gap: 'var(--spacing-xs)' }}>
-              <PaginationBtn disabled={page <= 1} onClick={() => setPage(p => p - 1)}><ChevronLeft size={16} strokeWidth={2.5} /></PaginationBtn>
-              {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
-                const n = totalPages <= 5 ? i + 1 : Math.max(1, page - 2) + i;
-                if (n > totalPages) return null;
-                return <PaginationBtn key={n} active={n === page} onClick={() => setPage(n)}>{n}</PaginationBtn>;
-              })}
-              <PaginationBtn disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}><ChevronRight size={16} strokeWidth={2.5} /></PaginationBtn>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* ── Void Modal ── */}
-      {voidTarget && (
-        <div onClick={closeVoid} style={{ position: 'fixed', inset: 0, background: 'var(--color-bg-overlay)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 'var(--z-modal-backdrop)' as any, padding: 'var(--spacing-md)' }}>
-          <div onClick={e => e.stopPropagation()} style={{ background: 'var(--color-bg-primary)', borderRadius: 'var(--radius-2xl)', boxShadow: 'var(--shadow-2xl)', border: '1px solid var(--color-border-secondary)', width: '100%', maxWidth: 460, overflow: 'hidden' }}>
-
-            {/* Header */}
-            <div style={{ padding: 'var(--spacing-xl) var(--spacing-xl) var(--spacing-md)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--spacing-md)', textAlign: 'center' }}>
-              <div style={{ width: 56, height: 56, borderRadius: 'var(--radius-full)', background: 'var(--color-error-alpha-10)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Ban size={26} strokeWidth={1.75} color="var(--color-error)" />
-              </div>
-              <div>
-                <div style={{ fontSize: 'var(--font-size-xl)', fontWeight: 'var(--font-weight-bold)', color: 'var(--color-text-primary)', marginBottom: 6 }}>
-                  ¿Anular este pago?
-                </div>
-                <div style={{ fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', lineHeight: 'var(--line-height-normal)' }}>
-                  El pago quedará como <strong>anulado</strong> en el historial. El estado de la orden de pago asociada se recalculará excluyendo este monto.
-                </div>
-              </div>
-            </div>
-
-            {/* Payment details */}
-            <div style={{ margin: '0 var(--spacing-xl)', padding: 'var(--spacing-md)', borderRadius: 'var(--radius-lg)', background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border-secondary)', display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <DetailRow label="Paciente" value={`${voidTarget.patient?.firstName ?? ''} ${voidTarget.patient?.lastName ?? ''}`.trim() || '—'} />
-              <DetailRow label="Monto" value={formatCurrency(Number(voidTarget.amountPaid))} valueColor="var(--color-success-dark)" bold />
-              <DetailRow label="Método" value={METHOD_LABELS[voidTarget.paymentMethod] ?? voidTarget.paymentMethod} />
-              <DetailRow label="Tipo" value={TYPE_LABELS[voidTarget.paymentType] ?? voidTarget.paymentType} />
-              <DetailRow label="Fecha" value={formatDate(voidTarget.paymentDate)} />
-              {voidTarget.paymentOrderId && (
-                <DetailRow label="Orden de pago" value={`#${voidTarget.paymentOrderId.slice(-8).toUpperCase()}`} valueColor="var(--color-primary)" />
-              )}
-              {voidTarget.notes && <DetailRow label="Notas" value={voidTarget.notes} />}
-            </div>
-
-            {/* Reason input */}
-            <div style={{ margin: 'var(--spacing-md) var(--spacing-xl) 0', display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <label style={labelStyle}>Motivo de anulación <span style={{ color: 'var(--color-text-disabled)', fontWeight: 'normal', textTransform: 'none', letterSpacing: 0 }}>(opcional)</span></label>
-              <textarea
-                value={voidReason}
-                onChange={e => setVoidReason(e.target.value)}
-                placeholder="Ej: Error en el monto, pago duplicado, etc."
-                rows={2}
-                style={{
-                  width: '100%', boxSizing: 'border-box',
-                  padding: '10px var(--spacing-md)',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1.5px solid var(--color-border-primary)',
-                  background: 'var(--color-bg-secondary)',
-                  color: 'var(--color-text-primary)',
-                  fontSize: 'var(--font-size-sm)', resize: 'vertical', outline: 'none',
-                  fontFamily: 'var(--font-family-base)',
-                  transition: 'border-color var(--transition-fast)',
-                }}
-                onFocus={e => e.currentTarget.style.borderColor = 'var(--color-primary)'}
-                onBlur={e => e.currentTarget.style.borderColor = 'var(--color-border-primary)'}
-              />
-            </div>
-
-            {voidError && (
-              <div style={{ margin: 'var(--spacing-sm) var(--spacing-xl) 0', padding: '10px var(--spacing-md)', borderRadius: 'var(--radius-md)', background: 'var(--color-error-alpha-10)', border: '1px solid var(--color-error)', color: 'var(--color-error)', fontSize: 'var(--font-size-sm)', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <AlertTriangle size={14} strokeWidth={2} />{voidError}
-              </div>
-            )}
-
-            {/* Actions */}
-            <div style={{ padding: 'var(--spacing-md) var(--spacing-xl) var(--spacing-xl)', display: 'flex', gap: 'var(--spacing-sm)' }}>
-              <button onClick={closeVoid} disabled={voidLoading} style={{ flex: 1, padding: '10px var(--spacing-md)', borderRadius: 'var(--radius-md)', border: '1.5px solid var(--color-border-primary)', background: 'var(--color-bg-secondary)', color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)', fontWeight: 'var(--font-weight-medium)', cursor: 'pointer', opacity: voidLoading ? 0.6 : 1 }}
-                onMouseEnter={e => { if (!voidLoading) e.currentTarget.style.background = 'var(--color-bg-tertiary)'; }}
-                onMouseLeave={e => e.currentTarget.style.background = 'var(--color-bg-secondary)'}
-              >
-                Cancelar
-              </button>
-              <button onClick={confirmVoid} disabled={voidLoading} style={{ flex: 1, padding: '10px var(--spacing-md)', borderRadius: 'var(--radius-md)', border: 'none', background: voidLoading ? 'var(--color-error-light)' : 'var(--color-error)', color: '#fff', fontSize: 'var(--font-size-sm)', fontWeight: 'var(--font-weight-semibold)', cursor: voidLoading ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
-                onMouseEnter={e => { if (!voidLoading) e.currentTarget.style.background = 'var(--color-error-dark)'; }}
-                onMouseLeave={e => { if (!voidLoading) e.currentTarget.style.background = 'var(--color-error)'; }}
-              >
-                {voidLoading
-                  ? <><RefreshCw size={14} strokeWidth={2} style={{ animation: 'spin 1s linear infinite' }} />Anulando…</>
-                  : <><Ban size={14} strokeWidth={2} />Confirmar anulación</>
-                }
-              </button>
-            </div>
-          </div>
+      {tab === 'withdrawals' && (
+        <div role="tabpanel" id="pay-panel-withdrawals" aria-labelledby="pay-tab-withdrawals" className="pay-panel">
+          <WithdrawalsPanel period={requestPeriod} />
         </div>
       )}
 
-      <style>{`
-        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-      `}</style>
+      {tab === 'payments' && (
+        <div role="tabpanel" id="pay-panel-payments" aria-labelledby="pay-tab-payments" className="pay-panel">
+          {!stale && <PaymentsSummary
+            totals={totals}
+            rangeLabel={rangeLabel}
+            filtered={filtered}
+            balanceOnly={balanceOnly}
+            loading={loading}
+            onSeeBalancePayments={seeBalancePayments}
+            onSeeAllPayments={() => update({ method: null })}
+            onSeeWithdrawals={() => openTab('withdrawals', { q: null, method: null, type: null, voided: null })}
+          />}
+          {!stale && list.appointmentSales && (
+            <AppointmentSalesCard
+              sales={list.appointmentSales}
+              rangeLabel={rangeLabel}
+              loading={loading}
+              eventsOpen={cabinOpen}
+              onToggleEvents={(open) => update({ cabin: open ? '1' : null, page: page > 1 ? String(page) : null })}
+            />
+          )}
+
+          {/* ── Lista ── */}
+          <section className="pay-card pay-list" aria-label="Pagos">
+            <div className="pay-filters">
+              <label className="pay-search">
+                <Search size={16} strokeWidth={2} aria-hidden="true" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Buscar paciente por nombre o DNI"
+                  aria-label="Buscar paciente por nombre o DNI"
+                />
+              </label>
+              <Select
+                aria-label="Método de pago"
+                value={method}
+                onChange={(e) => update({ method: e.target.value })}
+                options={[{ value: '', label: 'Todos los métodos' }, ...Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => ({ value, label }))]}
+              />
+              <Select
+                aria-label="Tipo de pago"
+                value={type}
+                onChange={(e) => update({ type: e.target.value })}
+                options={[{ value: '', label: 'Todos los tipos' }, ...Object.entries(PAYMENT_TYPE_LABELS).map(([value, label]) => ({ value, label }))]}
+              />
+              <label className="pay-check">
+                <input type="checkbox" checked={showVoided} onChange={(e) => update({ voided: e.target.checked ? '1' : null })} />
+                Mostrar anulados
+              </label>
+            </div>
+
+            <div className="pay-list__header" ref={listHeaderRef} tabIndex={-1}>
+              <span aria-live="polite">
+                {error ? 'No se pudo cargar la lista'
+                  : !loaded || otherQuery ? 'Cargando…'
+                    : <>{listCount} · {rangeLabel.toLowerCase()}</>}
+              </span>
+              {hasFilters && (
+                <button type="button" className="pay-clear" onClick={() => { setSearch(''); update({ q: null, method: null, type: null, voided: null }); }}>
+                  <X size={13} strokeWidth={2.5} aria-hidden="true" />
+                  Quitar filtros
+                </button>
+              )}
+            </div>
+
+            {error && (
+              <div role="alert" className="pay-error">
+                <AlertTriangle size={16} strokeWidth={2} aria-hidden="true" />
+                <span>{error}</span>
+                <button type="button" className="btn btn-secondary" onClick={reload}>Reintentar</button>
+              </div>
+            )}
+
+            {!loaded && !error && <TableSkeleton rows={8} columns={7} />}
+
+            {loaded && !error && payments.length === 0 && (
+              <div className="pay-empty">
+                <Receipt size={28} strokeWidth={1.5} aria-hidden="true" />
+                <p>{hasFilters ? 'Ningún pago cumple esos filtros en este periodo.' : 'No hay pagos registrados en este periodo.'}</p>
+                {period !== 'all' && <button type="button" className="pay-link" onClick={() => choosePeriod('all')}>Ver todo el historial</button>}
+              </div>
+            )}
+
+            {payments.length > 0 && !stale && (
+              <div className={`pay-table-wrap${loading ? ' pay-table-wrap--loading' : ''}`}>
+                <table className="pay-table">
+                  <thead>
+                    <tr>
+                      <th>Fecha</th>
+                      <th className="sticky-col">Paciente</th>
+                      <th className="pay-table__num">Monto</th>
+                      <th>Método</th>
+                      <th>Concepto</th>
+                      <th>Registró</th>
+                      <th><span className="pay-sr">Estado y acciones</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {payments.map((payment) => (
+                      <PaymentRow key={payment.id} payment={payment} onVoid={() => setVoidTarget(payment)} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {payments.length > 0 && !stale && (
+              <Pagination
+                className="pager--in-card"
+                currentPage={pagination.page}
+                totalPages={pagination.totalPages}
+                onPageChange={(next) => update({ page: next > 1 ? String(next) : null })}
+                totalItems={pagination.total}
+                pageSize={limit}
+                onPageSizeChange={(size) => update({ limit: size === PAGE_SIZES[0] ? null : String(size) })}
+                pageSizeOptions={PAGE_SIZES}
+                itemLabel="pagos"
+              />
+            )}
+          </section>
+        </div>
+      )}
+
+      {voidTarget && (
+        <VoidPaymentModal
+          payment={voidTarget}
+          patientName={fullName(voidTarget.patient) || undefined}
+          onClose={() => setVoidTarget(null)}
+          onVoided={() => { setVoidTarget(null); reload(); }}
+        />
+      )}
     </div>
   );
 }
 
-// ─── Shared styles ────────────────────────────────────────────────────────────
-
-const btnOutline: React.CSSProperties = {
-  display: 'flex', alignItems: 'center', gap: 6,
-  padding: '9px var(--spacing-md)', borderRadius: 'var(--radius-md)',
-  border: '1.5px solid var(--color-border-primary)',
-  background: 'var(--color-bg-primary)', color: 'var(--color-text-secondary)',
-  fontSize: 'var(--font-size-sm)', fontWeight: 'var(--font-weight-medium)',
-  cursor: 'pointer', transition: 'all var(--transition-fast)',
-};
-
-const labelStyle: React.CSSProperties = {
-  fontSize: 'var(--font-size-xs)', fontWeight: 'var(--font-weight-semibold)',
-  color: 'var(--color-text-tertiary)', textTransform: 'uppercase',
-  letterSpacing: '0.05em', whiteSpace: 'nowrap',
-};
-
-const inputStyle: React.CSSProperties = {
-  width: '100%', boxSizing: 'border-box',
-  paddingInline: 12, height: 'var(--control-height)',
-  borderRadius: 'var(--radius-md)',
-  border: '1.5px solid var(--color-border-primary)',
-  background: 'var(--color-bg-secondary)', color: 'var(--color-text-primary)',
-  fontSize: 'var(--font-size-sm)', outline: 'none',
-  transition: 'border-color var(--transition-fast)',
-};
-
-// ─── Sub-components ───────────────────────────────────────────────────────────
-
-function SummaryCard({ icon, iconBg, label, value, sub, valueColor }: {
-  icon: React.ReactNode; iconBg: string; label: string; value: string; sub: string; valueColor?: string;
-}) {
-  return (
-    <div
-      style={{ background: 'var(--color-bg-primary)', border: '1px solid var(--color-border-secondary)', borderRadius: 'var(--radius-xl)', padding: 'var(--spacing-lg)', boxShadow: 'var(--shadow-sm)', display: 'flex', alignItems: 'flex-start', gap: 'var(--spacing-md)', transition: 'box-shadow var(--transition-base)' }}
-      onMouseEnter={e => (e.currentTarget.style.boxShadow = 'var(--shadow-md)')}
-      onMouseLeave={e => (e.currentTarget.style.boxShadow = 'var(--shadow-sm)')}
-    >
-      <div style={{ width: 40, height: 40, borderRadius: 'var(--radius-lg)', background: iconBg, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{icon}</div>
-      <div>
-        <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', fontWeight: 'var(--font-weight-semibold)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</p>
-        <p style={{ margin: '4px 0 2px', fontSize: 'var(--font-size-xl)', fontWeight: 'var(--font-weight-bold)', color: valueColor ?? 'var(--color-text-primary)', lineHeight: 1 }}>{value}</p>
-        <p style={{ margin: 0, fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)' }}>{sub}</p>
-      </div>
-    </div>
-  );
+/**
+ * A dónde lleva hacer clic en un pago: su orden de pago; si no tiene (reservas,
+ * saldo a favor, otros), la cita asociada; y si tampoco, las órdenes de pago
+ * del paciente.
+ */
+function paymentDestination(p: Pick<Payment, 'paymentOrderId' | 'appointmentId' | 'patientId'>): { to: string; label: string } | null {
+  if (p.paymentOrderId) return { to: `/payment-orders/${p.paymentOrderId}`, label: 'Ver orden de pago' };
+  if (p.appointmentId) return { to: `/appointments/${p.appointmentId}`, label: 'Ver cita' };
+  if (p.patientId) return { to: `/patients/${p.patientId}/payment-orders`, label: 'Ver órdenes de pago del paciente' };
+  return null;
 }
 
-function FilterSelect({ label, value, onChange, options }: {
-  label: string; value: string; onChange: (v: string) => void;
-  options: { value: string; label: string }[];
-}) {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <label style={labelStyle}>{label}</label>
-      <select value={value} onChange={e => onChange(e.target.value)}
-        style={{ height: 'var(--control-height)', paddingInline: 12, borderRadius: 'var(--radius-md)', border: '1.5px solid var(--color-border-primary)', background: 'var(--color-bg-secondary)', color: 'var(--color-text-primary)', fontSize: 'var(--font-size-sm)', outline: 'none', cursor: 'pointer' }}
-        onFocus={e => e.currentTarget.style.borderColor = 'var(--color-primary)'}
-        onBlur={e => e.currentTarget.style.borderColor = 'var(--color-border-primary)'}
-      >
-        {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-      </select>
-    </div>
-  );
-}
-
-function PaymentRow({ payment: p, striped, onVoid }: { payment: Payment; striped: boolean; onVoid: () => void }) {
-  const isVoided    = !!p.voidedAt;
-  const patientName = `${p.patient?.firstName ?? ''} ${p.patient?.lastName ?? ''}`.trim() || '—';
-  const createdBy   = `${p.createdBy?.firstName ?? ''} ${p.createdBy?.lastName ?? ''}`.trim() || '—';
-
-  const rowBg = isVoided
-    ? 'var(--color-bg-secondary)'
-    : striped ? 'var(--color-bg-primary)' : 'var(--color-bg-secondary)';
-
-  const textStyle: React.CSSProperties = isVoided
-    ? { textDecoration: 'line-through', opacity: 0.5 }
-    : {};
+function PaymentRow({ payment: p, onVoid }: { payment: Payment; onVoid: () => void }) {
+  const navigate = useNavigate();
+  const destination = paymentDestination(p);
+  const open = (e: ReactMouseEvent | ReactKeyboardEvent) => {
+    if (!destination) return;
+    // Ctrl/Cmd o clic central: en otra pestaña, como un enlace normal.
+    if ('button' in e && (e.ctrlKey || e.metaKey || e.button === 1)) {
+      window.open(destination.to, '_blank', 'noopener');
+      return;
+    }
+    navigate(destination.to);
+  };
+  const voided = !!p.voidedAt;
+  // Pagado con saldo a favor: mueve la deuda, pero no es dinero que entra.
+  const withBalance = p.paymentMethod === 'account_credit';
+  const patientName = fullName(p.patient) || '—';
+  const classes = ['pay-row', destination && 'pay-row--link', voided && 'pay-row--voided', withBalance && 'pay-row--balance'].filter(Boolean).join(' ');
 
   return (
     <tr
-      style={{ background: rowBg, borderBottom: '1px solid var(--color-border-secondary)', transition: 'background var(--transition-fast)' }}
-      onMouseEnter={e => { if (!isVoided) e.currentTarget.style.background = 'var(--color-bg-tertiary)'; }}
-      onMouseLeave={e => e.currentTarget.style.background = rowBg}
+      className={classes}
+      data-testid="payment-row"
+      onClick={open}
+      onAuxClick={(e) => { if (e.button === 1) open(e); }}
+      onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) open(e); }}
+      tabIndex={destination ? 0 : undefined}
+      title={destination?.label}
     >
-      <td style={{ padding: '12px var(--spacing-md)', whiteSpace: 'nowrap', color: 'var(--color-text-secondary)', fontSize: 'var(--font-size-xs)', fontFamily: 'var(--font-family-mono)', ...textStyle }}>
-        {formatDate(p.paymentDate)}
+      <td className="pay-cell--date">{formatDate(p.paymentDate, { day: '2-digit', month: 'short', year: 'numeric' })}</td>
+      <td className="sticky-col">
+        <span className="pay-row__name">{patientName}</span>
+        {p.patient?.dni && <span className="pay-row__sub">DNI {p.patient.dni}</span>}
       </td>
-      <td style={{ padding: '12px var(--spacing-md)', minWidth: 160 }}>
-        <div style={{ fontWeight: 'var(--font-weight-semibold)', color: isVoided ? 'var(--color-text-disabled)' : 'var(--color-text-primary)', lineHeight: 1.3, textDecoration: isVoided ? 'line-through' : undefined }}>
-          {patientName}
-        </div>
-        {p.patient?.dni && <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', fontFamily: 'var(--font-family-mono)' }}>DNI {p.patient.dni}</div>}
+      <td className="pay-table__num">
+        <span className="pay-row__amount">{formatSoles(p.amountPaid)}</span>
+        {withBalance && !voided && <span className="pay-row__sub">no es ingreso</span>}
       </td>
-      <td style={{ padding: '12px var(--spacing-md)', whiteSpace: 'nowrap' }}>
-        <span style={{ fontSize: 'var(--font-size-base)', fontWeight: 'var(--font-weight-bold)', color: isVoided ? 'var(--color-text-disabled)' : 'var(--color-success-dark)', fontFamily: 'var(--font-family-mono)', textDecoration: isVoided ? 'line-through' : undefined }}>
-          {formatCurrency(Number(p.amountPaid))}
-        </span>
+      <td className="pay-cell--method">
+        <span className={`pay-badge${withBalance ? ' pay-badge--balance' : ''}`}>{paymentMethodLabel(p.paymentMethod)}</span>
       </td>
-      <td style={{ padding: '12px var(--spacing-md)', ...textStyle }}>
-        <Badge label={METHOD_LABELS[p.paymentMethod] ?? p.paymentMethod} style={isVoided ? { bg: 'var(--color-bg-tertiary)', text: 'var(--color-text-disabled)' } : (METHOD_COLORS[p.paymentMethod] ?? { bg: 'var(--color-bg-tertiary)', text: 'var(--color-text-secondary)' })} />
+      <td className="pay-cell--concept">
+        <span className="pay-row__concept">{paymentConcept(p)}</span>
+        {p.paymentOrderId && <span className="pay-row__sub pay-row__order">#{p.paymentOrderId.slice(-8).toUpperCase()}</span>}
       </td>
-      <td style={{ padding: '12px var(--spacing-md)' }}>
-        <Badge label={TYPE_LABELS[p.paymentType] ?? p.paymentType} style={isVoided ? { bg: 'var(--color-bg-tertiary)', text: 'var(--color-text-disabled)' } : (TYPE_COLORS[p.paymentType] ?? { bg: 'var(--color-bg-tertiary)', text: 'var(--color-text-secondary)' })} />
-      </td>
-      <td style={{ padding: '12px var(--spacing-md)', fontSize: 'var(--font-size-xs)', fontFamily: 'var(--font-family-mono)', color: 'var(--color-text-tertiary)', ...textStyle }}>
-        {p.paymentOrderId ? `#${p.paymentOrderId.slice(-8).toUpperCase()}` : '—'}
-      </td>
-      <td style={{ padding: '12px var(--spacing-md)', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-secondary)', whiteSpace: 'nowrap', ...textStyle }}>
-        {createdBy}
-      </td>
-      <td style={{ padding: '12px var(--spacing-md)' }}>
-        {isVoided ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <Badge label="Anulado" style={{ bg: 'var(--color-error-alpha-10)', text: 'var(--color-error)' }} />
-            {p.voidReason && (
-              <span style={{ fontSize: 10, color: 'var(--color-text-tertiary)', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block' }} title={p.voidReason}>
-                {p.voidReason}
-              </span>
-            )}
-          </div>
-        ) : (
-          <Badge label="Activo" style={{ bg: 'var(--color-success-alpha-10)', text: 'var(--color-success-dark)' }} />
-        )}
-      </td>
-      <td style={{ padding: '12px var(--spacing-md)' }}>
-        {isVoided ? (
-          <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-disabled)' }}>—</span>
+      <td className="pay-cell--by"><span className="pay-row__by-label">Registró: </span>{fullName(p.createdBy) || '—'}</td>
+      <td className="pay-cell--action">
+        {voided ? (
+          <span className="pay-voided" title={p.voidReason ?? undefined}>
+            <span className="pay-badge pay-badge--void">Anulado</span>
+            {p.voidReason && <span className="pay-row__sub pay-voided__reason">{p.voidReason}</span>}
+          </span>
         ) : (
           <button
-            onClick={onVoid}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 12px', borderRadius: 'var(--radius-md)', border: '1.5px solid var(--color-error)', background: 'var(--color-error-alpha-10)', color: 'var(--color-error)', fontSize: 'var(--font-size-xs)', fontWeight: 'var(--font-weight-semibold)', cursor: 'pointer', whiteSpace: 'nowrap', transition: 'all var(--transition-fast)' }}
-            onMouseEnter={e => { e.currentTarget.style.background = 'var(--color-error)'; e.currentTarget.style.color = '#fff'; }}
-            onMouseLeave={e => { e.currentTarget.style.background = 'var(--color-error-alpha-10)'; e.currentTarget.style.color = 'var(--color-error)'; }}
+            type="button"
+            className="pay-void-btn"
+            onClick={(e) => { e.stopPropagation(); onVoid(); }}
+            onAuxClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+            aria-label={`Anular pago de ${patientName} por ${formatSoles(p.amountPaid)}`}
           >
-            <Ban size={12} strokeWidth={2.5} />
+            <Ban size={13} strokeWidth={2.25} aria-hidden="true" />
             Anular
           </button>
         )}
       </td>
     </tr>
-  );
-}
-
-function DetailRow({ label, value, valueColor, bold }: { label: string; value: string; valueColor?: string; bold?: boolean }) {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-      <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-tertiary)', fontWeight: 'var(--font-weight-semibold)', textTransform: 'uppercase', letterSpacing: '0.05em', whiteSpace: 'nowrap' }}>{label}</span>
-      <span style={{ fontSize: 'var(--font-size-sm)', color: valueColor ?? 'var(--color-text-primary)', fontWeight: bold ? 'var(--font-weight-bold)' : 'var(--font-weight-medium)', textAlign: 'right', wordBreak: 'break-word' }}>{value}</span>
-    </div>
-  );
-}
-
-function PaginationBtn({ children, onClick, disabled, active }: { children: React.ReactNode; onClick: () => void; disabled?: boolean; active?: boolean }) {
-  return (
-    <button onClick={onClick} disabled={disabled} style={{ width: 32, height: 32, borderRadius: 'var(--radius-md)', border: active ? 'none' : '1.5px solid var(--color-border-primary)', background: active ? 'var(--color-primary)' : 'var(--color-bg-primary)', color: active ? '#fff' : disabled ? 'var(--color-text-disabled)' : 'var(--color-text-secondary)', fontSize: 'var(--font-size-sm)', fontWeight: active ? 'var(--font-weight-semibold)' : 'var(--font-weight-medium)', cursor: disabled ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      {children}
-    </button>
   );
 }

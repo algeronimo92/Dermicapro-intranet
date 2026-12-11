@@ -1,3 +1,5 @@
+import { addAppointmentInterests } from '../appointmentInterest.service';
+import { adjustPatientBalance } from '../patientBalance.service';
 import { Prisma } from '@prisma/client';
 import prisma from '../../config/database';
 import { hashPassword } from '../../utils/password';
@@ -26,6 +28,9 @@ jest.mock('../../config/database', () => {
 jest.mock('../../utils/password', () => ({ hashPassword: jest.fn() }));
 jest.mock('../crmIntegrationConfig.service', () => ({ getCrmFallbackUserId: jest.fn() }));
 
+jest.mock('../appointmentInterest.service', () => ({ addAppointmentInterests: jest.fn() }));
+jest.mock('../patientBalance.service', () => ({ adjustPatientBalance: jest.fn() }));
+
 const fallbackUser = getCrmFallbackUserId as jest.Mock;
 
 type Mocked = Record<string, Record<string, jest.Mock>> & { $transaction: jest.Mock };
@@ -44,7 +49,7 @@ const INPUT: CrmAppointmentInput = {
   notes: 'Viene por manchas',
 };
 
-const PACKAGE = { id: 'pkg-3', serviceId: 'svc-1', sessions: 3, price: new Prisma.Decimal('400.00') };
+const PACKAGE = { id: 'pkg-3', serviceId: 'svc-1', sessions: 3, price: new Prisma.Decimal('400.00'), unitPrice: new Prisma.Decimal('160.00') };
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -117,6 +122,7 @@ describe('Cita agendada en el CRM', () => {
         originalPrice: PACKAGE.price, finalPrice: PACKAGE.price, discount: 0,
       }),
     }));
+    expect(addAppointmentInterests).toHaveBeenCalledWith(db, 'apt-1', ['instance-1']);
     expect(db.session.create).toHaveBeenCalledWith({
       data: { appointmentId: 'apt-1', serviceInstanceId: 'instance-1', sessionNumber: 1 },
     });
@@ -159,9 +165,7 @@ describe('Cita agendada en el CRM', () => {
         createdById: 'user-grecia',
       },
     });
-    expect(db.patient.update).toHaveBeenCalledWith({
-      where: { id: 'patient-new' }, data: { accountBalance: { increment: 50 } },
-    });
+    expect(adjustPatientBalance).toHaveBeenCalledWith(db, 'patient-new', 50);
   });
 
   it('registra el adelanto aunque no haya comprobante', async () => {

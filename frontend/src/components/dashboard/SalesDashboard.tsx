@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { SalesDashboardData } from '../../types/dashboard.types';
 import { StatCard } from './widgets/StatCard';
+import { DashboardSkeleton } from '../ui/Skeleton';
 import { RevenueChart } from './widgets/RevenueChart';
 
 const COMMISSION_STATUS_LABELS: Record<string, string> = {
@@ -39,14 +40,7 @@ const computeRevenueTrend = (monthly: Array<{ month: string; amount: number }>) 
 };
 
 export const SalesDashboard: React.FC<SalesDashboardProps> = ({ data, isLoading }) => {
-  if (isLoading) {
-    return (
-      <div className="dashboard-loading">
-        <div className="spinner"></div>
-        <p>Cargando dashboard...</p>
-      </div>
-    );
-  }
+  if (isLoading) return <DashboardSkeleton />;
 
   if (!data) {
     return (
@@ -86,7 +80,7 @@ export const SalesDashboard: React.FC<SalesDashboardProps> = ({ data, isLoading 
         <h2 className="dashboard__section-title">Mis Ventas</h2>
         <div className="stats-grid stats-grid--2">
           <StatCard
-            title="Ingresos Totales"
+            title="Total vendido"
             value={formatCurrency(data.sales.totalRevenue)}
             icon={<TrendingUp size={20} />}
             color="success"
@@ -106,8 +100,10 @@ export const SalesDashboard: React.FC<SalesDashboardProps> = ({ data, isLoading 
           <div className="dashboard__chart-container">
             <RevenueChart
               data={data.sales.monthlyRevenue}
-              title="Mis Ingresos Mensuales"
-              color="#BE185D"
+              title="Mis ventas por mes"
+              subtitle="Vendido por mes"
+              seriesLabel="Vendido"
+              emptyText="Sin ventas en el período seleccionado"
             />
           </div>
         )}

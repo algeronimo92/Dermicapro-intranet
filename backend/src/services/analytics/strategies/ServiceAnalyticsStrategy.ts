@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
+import { AnalyticsRange, BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
 import {
   AnalyticsFilters,
   ServiceAnalyticsData,
@@ -29,10 +29,7 @@ export class ServiceAnalyticsStrategy extends BaseAnalyticsStrategy<ServiceAnaly
     };
   }
 
-  private async getOverview(dateRange: {
-    gte: Date;
-    lte: Date;
-  }): Promise<ServiceAnalyticsData['overview']> {
+  private async getOverview(dateRange: AnalyticsRange): Promise<ServiceAnalyticsData['overview']> {
     const totalServices = await this.prisma.service.count();
     const activeServices = await this.prisma.service.count({
       where: {
@@ -46,8 +43,7 @@ export class ServiceAnalyticsStrategy extends BaseAnalyticsStrategy<ServiceAnaly
       },
       where: {
         createdAt: {
-          gte: dateRange.gte,
-          lte: dateRange.lte,
+          gte: dateRange.gte, lt: dateRange.lt,
         },
       },
     });
@@ -60,13 +56,12 @@ export class ServiceAnalyticsStrategy extends BaseAnalyticsStrategy<ServiceAnaly
   }
 
   private async getPerformanceData(
-    dateRange: { gte: Date; lte: Date },
+    dateRange: AnalyticsRange,
     filters?: AnalyticsFilters
   ): Promise<ServiceAnalyticsData['performance']> {
     const where: any = {
       createdAt: {
-        gte: dateRange.gte,
-        lte: dateRange.lte,
+        gte: dateRange.gte, lt: dateRange.lt,
       },
     };
 
@@ -114,8 +109,7 @@ export class ServiceAnalyticsStrategy extends BaseAnalyticsStrategy<ServiceAnaly
             serviceInstance: {
               serviceId: order.serviceId,
               createdAt: {
-                gte: dateRange.gte,
-                lte: dateRange.lte,
+                gte: dateRange.gte, lt: dateRange.lt,
               },
             },
           },
@@ -127,8 +121,7 @@ export class ServiceAnalyticsStrategy extends BaseAnalyticsStrategy<ServiceAnaly
               serviceInstance: {
                 serviceId: order.serviceId,
                 createdAt: {
-                  gte: dateRange.gte,
-                  lte: dateRange.lte,
+                  gte: dateRange.gte, lt: dateRange.lt,
                 },
               },
               appointment: {
@@ -184,10 +177,7 @@ export class ServiceAnalyticsStrategy extends BaseAnalyticsStrategy<ServiceAnaly
     };
   }
 
-  private async getPackagesData(dateRange: {
-    gte: Date;
-    lte: Date;
-  }): Promise<ServiceAnalyticsData['packages']> {
+  private async getPackagesData(dateRange: AnalyticsRange): Promise<ServiceAnalyticsData['packages']> {
     // Paquetes reales del catálogo (antes: heurística por nombre "Paquete"/"Package")
     const packages = await this.prisma.servicePackage.findMany({
       where: {
@@ -215,8 +205,7 @@ export class ServiceAnalyticsStrategy extends BaseAnalyticsStrategy<ServiceAnaly
           where: {
             servicePackageId: pkg.id,
             createdAt: {
-              gte: dateRange.gte,
-              lte: dateRange.lte,
+              gte: dateRange.gte, lt: dateRange.lt,
             },
           },
         });

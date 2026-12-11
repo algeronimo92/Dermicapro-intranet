@@ -12,7 +12,8 @@ export default [
     languageOptions: {
       parser: tsParser,
       ecmaVersion: 2020,
-      globals: globals.browser,
+      // __BUILD_ID__ lo inyecta vite.config.ts (define).
+      globals: { ...globals.browser, __BUILD_ID__: 'readonly' },
     },
     plugins: {
       '@typescript-eslint': tsPlugin,
@@ -28,5 +29,10 @@ export default [
         { allowConstantExport: true },
       ],
     },
+  },
+  // Pruebas: describe/it/expect de jest son globales.
+  {
+    files: ['**/__tests__/**/*.{ts,tsx}', '**/*.test.{ts,tsx}'],
+    languageOptions: { globals: { ...globals.browser, ...globals.jest } },
   },
 ]

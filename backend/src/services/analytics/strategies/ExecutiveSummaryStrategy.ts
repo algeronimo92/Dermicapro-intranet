@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
-import { BaseAnalyticsStrategy } from './BaseAnalyticsStrategy';
+import { AnalyticsRange, BaseAnalyticsStrategy, clinicMonthKey } from './BaseAnalyticsStrategy';
 import { ExecutiveSummaryData, AnalyticsFilters } from '../../../types/analytics.types';
+import { COLLECTED_PAYMENTS } from '../../collectedPayments';
 
 export class ExecutiveSummaryStrategy extends BaseAnalyticsStrategy<ExecutiveSummaryData> {
   constructor(prisma: PrismaClient) {
@@ -8,7 +9,7 @@ export class ExecutiveSummaryStrategy extends BaseAnalyticsStrategy<ExecutiveSum
   }
 
   protected async fetchData(
-    dateRange: { gte: Date; lte: Date },
+    dateRange: AnalyticsRange,
     _filters?: AnalyticsFilters
   ): Promise<any> {
     // Execute queries in parallel for better performance
@@ -28,11 +29,11 @@ export class ExecutiveSummaryStrategy extends BaseAnalyticsStrategy<ExecutiveSum
 
   // ==================== PRIVATE METHODS ====================
 
-  private async getKPIs(dateRange: { gte: Date; lte: Date }) {
+  private async getKPIs(dateRange: AnalyticsRange) {
     // Revenue
     const revenueResult = await this.prisma.payment.aggregate({
       _sum: { amountPaid: true },
-      where: { paymentDate: dateRange }
+      where: { ...COLLECTED_PAYMENTS, paymentDate: dateRange }
     });
 
     // Appointments
@@ -65,18 +66,16 @@ export class ExecutiveSummaryStrategy extends BaseAnalyticsStrategy<ExecutiveSum
     };
   }
 
-  private async getRevenueTrend(dateRange: { gte: Date; lte: Date }) {
+  private async getRevenueTrend(dateRange: AnalyticsRange) {
     const payments = await this.prisma.payment.findMany({
-      where: { paymentDate: dateRange },
+      where: { ...COLLECTED_PAYMENTS, paymentDate: dateRange },
       select: { paymentDate: true, amountPaid: true }
     });
 
-    // Group by month
+    // Por mes del calendario de la clínica, no el del servidor (UTC)
     const grouped = new Map<string, number>();
     payments.forEach((payment) => {
-      const monthKey = `${payment.paymentDate.getFullYear()}-${String(
-        payment.paymentDate.getMonth() + 1
-      ).padStart(2, '0')}`;
+      const monthKey = clinicMonthKey(payment.paymentDate);
       const current = grouped.get(monthKey) || 0;
       grouped.set(monthKey, current + this.decimalToNumber(payment.amountPaid));
     });
@@ -86,7 +85,7 @@ export class ExecutiveSummaryStrategy extends BaseAnalyticsStrategy<ExecutiveSum
       .sort((a, b) => a.month.localeCompare(b.month));
   }
 
-  private async getTopServices(dateRange: { gte: Date; lte: Date }) {
+  private async getTopServices(dateRange: AnalyticsRange) {
     const services = await this.prisma.service.findMany({
       where: {
         serviceInstances: {
@@ -119,7 +118,7 @@ export class ExecutiveSummaryStrategy extends BaseAnalyticsStrategy<ExecutiveSum
     return ranked;
   }
 
-  private async getAppointmentsByStatus(dateRange: { gte: Date; lte: Date }) {
+  private async getAppointmentsByStatus(dateRange: AnalyticsRange) {
     const grouped = await this.prisma.appointment.groupBy({
       by: ['status'],
       _count: true,

@@ -6,10 +6,8 @@ export interface ServiceFormData {
   description?: string;
   icon?: string;
   isActive?: boolean;
-  commissionType?: 'percentage' | 'fixed';
-  commissionRate?: number | null;
-  commissionFixedAmount?: number | null;
-  commissionNotes?: string;
+  /** Precio de una sesión suelta, sin descuento de paquete. */
+  unitPrice: number;
 }
 
 export interface ServicePackageFormData {
@@ -17,9 +15,20 @@ export interface ServicePackageFormData {
   price: number;
   label?: string;
   isActive?: boolean;
-  commissionType?: 'percentage' | 'fixed' | null;
-  commissionRate?: number | null;
-  commissionFixedAmount?: number | null;
+  /** La comisión es de cada paquete y va completa (0 = no paga comisión). */
+  commissionType: 'percentage' | 'fixed';
+  commissionRate: number | null;
+  commissionFixedAmount: number | null;
+  /**
+   * Cuadros del personal de cabina (médico, asistentes y administración): «por
+   * cambio» del servicio de interés y «por venta». El de arriba es el de vendedores.
+   */
+  cabinChangeCommissionType: 'percentage' | 'fixed';
+  cabinChangeCommissionRate: number | null;
+  cabinChangeCommissionFixedAmount: number | null;
+  cabinSaleCommissionType: 'percentage' | 'fixed';
+  cabinSaleCommissionRate: number | null;
+  cabinSaleCommissionFixedAmount: number | null;
 }
 
 export const servicesService = {

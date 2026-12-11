@@ -1,18 +1,25 @@
 import React, { useState, useEffect } from 'react';
+import { GiftBadge } from '../components/GiftBadge';
 import { ImageViewer } from '../components/ImageViewer';
 import { useParams, useNavigate } from 'react-router-dom';
 import { paymentOrdersService } from '../services/paymentOrders.service';
 import { paymentsService } from '../services/payments.service';
 import { creditsService } from '../services/credits.service';
-import { PaymentOrder, PaymentOrderStatus } from '../types';
+import { Payment, PaymentOrder, PaymentOrderStatus } from '../types';
 import { formatDate } from '../utils/dateUtils';
-import { Loading } from '../components/Loading';
+import { DetailSkeleton } from '../components/ui/Skeleton';
 import { Button } from '../components/Button';
 import { RegisterPaymentModal } from '../components/RegisterPaymentModal';
 import { CameraCapture } from '../components/CameraCapture';
 import { VoidPaymentOrderModal } from '../components/VoidPaymentOrderModal';
+import { VoidPaymentModal } from '../components/VoidPaymentModal';
+import { CorrectPaymentModal } from '../components/CorrectPaymentModal';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import '../styles/patient-payment-orders.css';
+import { paymentMethodIcon, paymentMethodLabel } from '../utils/paymentMethods';
+import { orderFigures } from '../utils/paymentOrderBalance';
+import { PackageEventNote } from '../components/PackageEventNote';
 
 const getReceiptUrl = (url: string | null | undefined): string | null => {
   if (!url) return null;
@@ -21,12 +28,6 @@ const getReceiptUrl = (url: string | null | undefined): string | null => {
   return url;
 };
 
-const METHOD_LABEL: Record<string, string> = {
-  cash: 'Efectivo', card: 'Tarjeta', transfer: 'Transferencia', yape: 'Yape', plin: 'Plin',
-};
-const METHOD_ICON: Record<string, string> = {
-  cash: '💵', card: '💳', transfer: '🏦', yape: '📲', plin: '📱',
-};
 
 const StatusBadge: React.FC<{ status: PaymentOrderStatus }> = ({ status }) => {
   const map: Record<string, { label: string; cls: string }> = {
@@ -45,6 +46,7 @@ export const PaymentOrderDetailPage: React.FC = () => {
   const { user } = useAuth();
   const roleName = typeof user?.role === 'string' ? user.role : (user?.role?.name ?? '');
   const isAdmin = roleName === 'admin';
+  const toast = useToast();
 
   const [paymentOrder, setPaymentOrder] = useState<PaymentOrder | null>(null);
   const [loading, setLoading] = useState(true);
@@ -55,6 +57,8 @@ export const PaymentOrderDetailPage: React.FC = () => {
   const [cameraPaymentId, setCameraPaymentId] = useState<string | null>(null);
   const [lightboxUrls, setLightboxUrls] = useState<string[]>([]);
   const [patientBalance, setPatientBalance] = useState(0);
+  const [paymentToVoid, setPaymentToVoid] = useState<Payment | null>(null);
+  const [paymentToCorrect, setPaymentToCorrect] = useState<Payment | null>(null);
 
   useEffect(() => { if (id) load(id); }, [id]);
 
@@ -88,7 +92,7 @@ export const PaymentOrderDetailPage: React.FC = () => {
     }
   };
 
-  if (loading) return <Loading text="Cargando orden de pago..." />;
+  if (loading && !paymentOrder) return <DetailSkeleton cards={2} />;
 
   if (error || !paymentOrder) {
     return (
@@ -99,15 +103,22 @@ export const PaymentOrderDetailPage: React.FC = () => {
     );
   }
 
-  const totalPaid = paymentOrder.payments?.reduce((s, p) => s + Number(p.amountPaid), 0) || 0;
-  const balance   = Number(paymentOrder.totalAmount) - totalPaid;
+  // Pagado y pendiente con la cuenta única (sin pagos anulados).
+  const { totalPaid, balance } = orderFigures(paymentOrder);
+  // Lo que la orden ya devolvió a saldo a favor (por un tratamiento concluido).
+  const refundedNet = Number(paymentOrder.refundedNet ?? 0);
+  // Anular o corregir un pago: sólo administración, y no en una orden anulada o
+  // que ya devolvió dinero a saldo (el servidor lo rechaza).
+  const canFixPayments = isAdmin && paymentOrder.status !== 'cancelled' && !(refundedNet > 0);
   const pct       = Number(paymentOrder.totalAmount) > 0 ? Math.min((totalPaid / Number(paymentOrder.totalAmount)) * 100, 100) : 0;
 
   return (
     <div className="page-container" style={{ maxWidth: 760 }}>
 
       {/* ── Back ── */}
-      <button className="pd-back" onClick={() => navigate(-1)}>
+      {/* Siempre a las órdenes del paciente: volver atrás en el historial
+          llevaba a la página de la que se vino (p. ej. Pagos). */}
+      <button className="pd-back" onClick={() => navigate(`/patients/${paymentOrder.patientId}/payment-orders`)}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
           <path d="M10 12L6 8l4-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
         </svg>
@@ -155,7 +166,11 @@ export const PaymentOrderDetailPage: React.FC = () => {
         <div className="summary-card summary-card-paid">
           <div className="summary-label">Total Pagado</div>
           <div className="summary-amount">S/. {totalPaid.toFixed(2)}</div>
-          <div className="summary-subtitle">{pct.toFixed(0)}% completado</div>
+          <div className="summary-subtitle">
+            {refundedNet > 0
+              ? `Cobrado S/. ${(totalPaid + refundedNet).toFixed(2)} · Devuelto a saldo S/. ${refundedNet.toFixed(2)}`
+              : `${pct.toFixed(0)}% completado`}
+          </div>
         </div>
         <div className="summary-card summary-card-pending">
           <div className="summary-label">{balance > 0 ? 'Saldo Pendiente' : 'Sin Deuda'}</div>
@@ -237,14 +252,23 @@ export const PaymentOrderDetailPage: React.FC = () => {
         {paymentOrder.orders && paymentOrder.orders.length > 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)' }}>
             {paymentOrder.orders.map(order => (
-              <div key={order.id} className="cinv-order" style={{ cursor: 'default' }}>
-                <div style={{ flex: 1 }}>
-                  <div className="cinv-order__name">{order.service?.name || 'Servicio'}</div>
-                  <div className="cinv-order__meta">
-                    {order.totalSessions} {order.totalSessions === 1 ? 'sesión' : 'sesiones'} · {order.completedSessions} completadas
+              <div key={order.id}>
+                <div className="cinv-order" style={{ cursor: 'default' }}>
+                  <div style={{ flex: 1 }}>
+                    <div className="cinv-order__name">{order.service?.name || 'Servicio'} <GiftBadge isGift={order.isGift} /></div>
+                    <div className="cinv-order__meta">
+                      {order.totalSessions} {order.totalSessions === 1 ? 'sesión' : 'sesiones'} · {order.attendedSessions ?? 0} {(order.attendedSessions ?? 0) === 1 ? 'realizada' : 'realizadas'}
+                      {order.concludedAt && ' · concluido'}
+                    </div>
                   </div>
+                  <div className="cinv-order__price">S/. {Number(order.finalPrice).toFixed(2)}</div>
                 </div>
-                <div className="cinv-order__price">S/. {Number(order.finalPrice).toFixed(2)}</div>
+                {/* Por qué vale lo que vale: cambio de paquete, conclusión, conclusión deshecha. */}
+                {(order.packageEvents?.length ?? 0) > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, margin: '6px 0 0 var(--spacing-md)' }}>
+                    {order.packageEvents!.map(event => <PackageEventNote key={event.id} event={event} />)}
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -270,20 +294,41 @@ export const PaymentOrderDetailPage: React.FC = () => {
           )}
         </div>
 
+        {isAdmin && paymentOrder.status !== 'cancelled' && refundedNet > 0 && (paymentOrder.payments?.length ?? 0) > 0 && (
+          <p className="pod-payment-hint">
+            Esta orden ya devolvió dinero al saldo a favor del paciente: sus pagos no se pueden anular ni corregir.
+          </p>
+        )}
+
         {paymentOrder.payments && paymentOrder.payments.length > 0 ? (
           <div className="adet-notes-list">
             {paymentOrder.payments.map(payment => (
-              <div key={payment.id} className="adet-note-item" style={{ borderLeftColor: 'var(--color-success)' }}>
+              // Un pago anulado se sigue viendo, pero tachado: no cuenta en lo pagado.
+              <div
+                key={payment.id}
+                className="adet-note-item"
+                style={payment.voidedAt
+                  ? { borderLeftColor: 'var(--color-border-secondary)', opacity: 0.6 }
+                  : { borderLeftColor: 'var(--color-success)' }}
+              >
                 <div className="adet-note-item__header">
                   <div>
                     <span className="adet-note-item__author">
-                      {METHOD_ICON[payment.paymentMethod]} {METHOD_LABEL[payment.paymentMethod] || payment.paymentMethod}
+                      {paymentMethodIcon(payment.paymentMethod)} {paymentMethodLabel(payment.paymentMethod)}
                     </span>
                     {payment.createdBy && (
                       <span className="adet-note-item__role"> · {payment.createdBy.firstName} {payment.createdBy.lastName}</span>
                     )}
+                    {payment.voidedAt && <span className="adet-note-item__role"> · Anulado</span>}
                   </div>
-                  <span style={{ fontSize: 'var(--font-size-base)', fontWeight: 'var(--font-weight-bold)', color: 'var(--color-success-dark)' }}>
+                  <span
+                    style={{
+                      fontSize: 'var(--font-size-base)',
+                      fontWeight: 'var(--font-weight-bold)',
+                      color: payment.voidedAt ? 'var(--color-text-tertiary)' : 'var(--color-success-dark)',
+                      textDecoration: payment.voidedAt ? 'line-through' : undefined,
+                    }}
+                  >
                     +S/. {Number(payment.amountPaid).toFixed(2)}
                   </span>
                 </div>
@@ -295,6 +340,14 @@ export const PaymentOrderDetailPage: React.FC = () => {
                 {payment.notes && (
                   <p className="adet-note-item__text" style={{ fontStyle: 'italic' }}>
                     {payment.notes}
+                  </p>
+                )}
+
+                {payment.voidedAt && (
+                  <p className="adet-note-item__text pod-payment-voided">
+                    <strong>Anulado</strong> el {formatDate(payment.voidedAt)}
+                    {payment.voidedBy && ` por ${`${payment.voidedBy.firstName ?? ''} ${payment.voidedBy.lastName ?? ''}`.trim()}`}
+                    {payment.voidReason ? `. Motivo: ${payment.voidReason}` : '. Sin motivo registrado.'}
                   </p>
                 )}
 
@@ -422,6 +475,19 @@ export const PaymentOrderDetailPage: React.FC = () => {
                   )}
                 </div>
                 )}
+
+                {canFixPayments && !payment.voidedAt && (
+                  <div className="pod-payment-actions">
+                    {payment.paymentType === 'payment_order_payment' && payment.paymentMethod !== 'account_credit' && (
+                      <Button variant="secondary" size="small" onClick={() => setPaymentToCorrect(payment)}>
+                        Corregir
+                      </Button>
+                    )}
+                    <Button variant="danger" size="small" onClick={() => setPaymentToVoid(payment)}>
+                      Anular pago
+                    </Button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -461,6 +527,32 @@ export const PaymentOrderDetailPage: React.FC = () => {
 
       {lightboxUrls.length > 0 && (
         <ImageViewer images={lightboxUrls} alt="Comprobante" onClose={() => setLightboxUrls([])} />
+      )}
+
+      {/* ── Anular o corregir un pago (administración) ── */}
+      {paymentToVoid && (
+        <VoidPaymentModal
+          payment={paymentToVoid}
+          patientName={paymentOrder.patient ? `${paymentOrder.patient.firstName} ${paymentOrder.patient.lastName}` : undefined}
+          onClose={() => setPaymentToVoid(null)}
+          onVoided={() => {
+            setPaymentToVoid(null);
+            toast.success('Pago anulado');
+            load(paymentOrder.id);
+          }}
+        />
+      )}
+      {paymentToCorrect && (
+        <CorrectPaymentModal
+          payment={paymentToCorrect}
+          paymentOrder={paymentOrder}
+          onClose={() => setPaymentToCorrect(null)}
+          onCorrected={() => {
+            setPaymentToCorrect(null);
+            toast.success('Pago corregido');
+            load(paymentOrder.id);
+          }}
+        />
       )}
 
       {/* ── Modal de anulación de orden ── */}

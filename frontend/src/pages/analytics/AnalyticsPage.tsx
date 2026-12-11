@@ -44,6 +44,18 @@ export const AnalyticsPage: React.FC = () => {
     setSearchParams(params, { replace: true });
   }, [activeTab, period, startDate, endDate, setSearchParams]);
 
+  const filters = useMemo(() => ({
+    period,
+    // Los dos días tal como se eligieron (AAAA-MM-DD); el servidor los toma completos.
+    ...(period === 'custom' && startDate && endDate && { startDate, endDate })
+  }), [period, startDate, endDate]);
+
+  // En «Personalizado» no se consulta nada hasta tener un rango que se pueda pedir.
+  const customHint = period !== 'custom' ? null
+    : !startDate || !endDate ? 'Elija la fecha de inicio y la fecha de fin para ver las cifras.'
+      : startDate > endDate ? 'La fecha de inicio no puede ser posterior a la fecha de fin.'
+        : null;
+
   const isAdmin = user?.role
     ? (typeof user.role === 'string' ? user.role === Role.admin : user.role.name === Role.admin)
     : false;
@@ -68,23 +80,15 @@ export const AnalyticsPage: React.FC = () => {
     { id: 'services' as TabType, label: 'Servicios' },
   ];
 
-  const filters = useMemo(() => ({
-    period,
-    ...(period === 'custom' && startDate && endDate && {
-      startDate: new Date(startDate),
-      endDate: new Date(endDate)
-    })
-  }), [period, startDate, endDate]);
-
   return (
     <div className="page-container analytics-page">
       <div className="page-header">
-        <h1>Analytics</h1>
+        <h1>Analíticas</h1>
         <div className="period-selector">
-          {['today', 'week', 'month', 'year', 'custom'].map((p) => (
+          {(['today', 'week', 'month', 'year', 'custom'] as const).map((p) => (
             <button
               key={p}
-              onClick={() => setPeriod(p as any)}
+              onClick={() => setPeriod(p)}
               className={`period-button ${period === p ? 'active' : ''}`}
             >
               {p === 'today' ? 'Hoy' : p === 'week' ? 'Semana' : p === 'month' ? 'Mes' : p === 'year' ? 'Año' : 'Personalizado'}
@@ -130,12 +134,15 @@ export const AnalyticsPage: React.FC = () => {
       </div>
 
       <div className="analytics-content">
+        {customHint && <div className="anlx-empty" role="status">{customHint}</div>}
+        {!customHint && <>
         {activeTab === 'executive' && <ExecutiveSummary filters={filters} />}
         {activeTab === 'financial' && <FinancialAnalytics filters={filters} />}
         {activeTab === 'operations' && <OperationsAnalytics filters={filters} />}
         {activeTab === 'sales' && <SalesAnalytics filters={filters} />}
         {activeTab === 'customers' && <CustomerAnalytics filters={filters} />}
         {activeTab === 'services' && <ServiceAnalytics filters={filters} />}
+        </>}
       </div>
     </div>
   );

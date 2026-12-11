@@ -2,6 +2,54 @@ import { Request, Response } from 'express';
 import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import { ROLES } from '../constants/roles';
+import { EARNED_COMMISSION_STATUSES } from '../services/commission.service';
+import { dbRoleContext } from '../config/dbRoleContext';
+import { APPOINTMENT_INTERESTS_INCLUDE } from '../services/appointmentInterest.service';
+import { assertReleasable, getCommissionReleases } from '../services/commissionRelease.service';
+import {
+  COMMISSION_ORIGIN,
+  createManualCommission,
+  parseManualAmount,
+  parseManualCommission,
+} from '../services/manualCommission.service';
+
+// Si una comisión ya se libera (cita atendida y tratamiento pagado en parte) es
+// un dato del sistema, no depende de lo que el rol de quien consulta pueda leer
+// de pagos: se calcula como dueño de la base. Las consultas de Prisma son
+// perezosas, por eso se esperan DENTRO del contexto.
+const asOwner = <T>(query: () => PromiseLike<T>): Promise<T> =>
+  dbRoleContext.run({ dbRole: null }, async () => await query());
+
+/** Lo que la lista muestra de la cita: paciente, por qué vino y qué se hizo. */
+const COMMISSION_APPOINTMENT_SELECT = {
+  id: true,
+  scheduledDate: true,
+  status: true,
+  attendedAt: true,
+  patient: {
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      dni: true,
+    },
+  },
+  interests: APPOINTMENT_INTERESTS_INCLUDE,
+  appointmentServices: {
+    where: { deletedAt: null },
+    select: {
+      serviceInstance: {
+        select: {
+          id: true,
+          saleOrigin: true,
+          service: { select: { id: true, name: true } },
+          servicePackage: { select: { id: true, label: true, sessions: true } },
+        },
+      },
+    },
+  },
+} as const;
+
 
 /**
  * Obtener todas las comisiones con filtros
@@ -16,6 +64,8 @@ export const getAllCommissions = async (req: Request, res: Response): Promise<vo
       startDate,
       endDate,
       serviceId,
+      appointmentId,
+      origin,
     } = req.query;
 
     const skip = (parseInt(page as string) - 1) * parseInt(limit as string);
@@ -28,12 +78,22 @@ export const getAllCommissions = async (req: Request, res: Response): Promise<vo
       where.status = status;
     }
 
-    // Filtro por vendedor
-    if (salesPersonId) {
+    // Sólo administración ve las de todos; el resto (ventas y personal de
+    // cabina), las suyas.
+    if (req.user?.roleName !== ROLES.ADMIN) {
+      where.salesPersonId = req.user!.id;
+    } else if (salesPersonId) {
       where.salesPersonId = salesPersonId;
-    } else if (req.user?.roleName === ROLES.SALES) {
-      // Si es vendedor, solo ver sus propias comisiones
-      where.salesPersonId = req.user.id;
+    }
+
+    // Las de una cita (para saber si un tratamiento ya tiene la suya).
+    if (typeof appointmentId === 'string' && appointmentId !== '') {
+      where.appointmentId = appointmentId;
+    }
+
+    // Automáticas (de quien separó la cita) o manuales (cambio en cabina).
+    if (origin === COMMISSION_ORIGIN.AUTOMATIC || origin === COMMISSION_ORIGIN.MANUAL) {
+      where.origin = origin;
     }
 
     // Filtro por servicio
@@ -67,20 +127,12 @@ export const getAllCommissions = async (req: Request, res: Response): Promise<vo
               email: true,
             },
           },
-          appointment: {
+          appointment: { select: COMMISSION_APPOINTMENT_SELECT },
+          createdBy: {
             select: {
               id: true,
-              scheduledDate: true,
-              status: true,
-              attendedAt: true,
-              patient: {
-                select: {
-                  id: true,
-                  firstName: true,
-                  lastName: true,
-                  dni: true,
-                },
-              },
+              firstName: true,
+              lastName: true,
             },
           },
           service: {
@@ -126,15 +178,18 @@ export const getAllCommissions = async (req: Request, res: Response): Promise<vo
     // Calcular totales por estado
     const totals = await prisma.commission.groupBy({
       by: ['status'],
-      where: salesPersonId ? { salesPersonId: salesPersonId as string } : {},
+      where: where.salesPersonId ? { salesPersonId: where.salesPersonId } : {},
       _sum: {
         commissionAmount: true,
       },
       _count: true,
     });
 
+    // ¿Ya se libera cada una? Cita atendida y tratamiento pagado al menos en parte.
+    const releases = await asOwner(() => getCommissionReleases(prisma, commissions));
+
     res.json({
-      data: commissions,
+      data: commissions.map((commission) => ({ ...commission, release: releases.get(commission.id) ?? null })),
       pagination: {
         page: parseInt(page as string),
         limit: take,
@@ -153,6 +208,31 @@ export const getAllCommissions = async (req: Request, res: Response): Promise<vo
     logUnexpectedError(req, error);
     console.error('Error fetching commissions:', error);
     res.status(500).json({ error: 'Error al obtener comisiones' });
+  }
+};
+
+/**
+ * Registrar a mano la comisión de un cambio en cabina (upselling). Nace
+ * pendiente; administración la aprueba o la rechaza.
+ */
+export const createCommission = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const input = parseManualCommission(req.body ?? {}, {
+      id: req.user!.id,
+      isAdmin: req.user!.roleName === ROLES.ADMIN,
+    });
+
+    const commission = await prisma.$transaction((tx) => createManualCommission(tx, input));
+
+    res.status(201).json(commission);
+  } catch (error) {
+    if (error instanceof AppError) {
+      res.status(error.statusCode).json({ error: error.message });
+      return;
+    }
+    logUnexpectedError(req, error);
+    console.error('Error creating manual commission:', error);
+    res.status(500).json({ error: 'Error al registrar la comisión' });
   }
 };
 
@@ -287,7 +367,13 @@ export const getCommissionsSummaryBySales = async (req: Request, res: Response):
         {} as Record<string, { count: number; amount: number }>
       );
 
-      const totalAmount = personCommissions.reduce(
+      // Los totales son lo ganado: las canceladas y rechazadas quedan en
+      // byStatus, pero no suman.
+      const earned = personCommissions.filter((curr) =>
+        (EARNED_COMMISSION_STATUSES as readonly string[]).includes(curr.status)
+      );
+
+      const totalAmount = earned.reduce(
         (sum, curr) => {
           const amount = curr._sum.commissionAmount || 0;
           return sum + Number(amount);
@@ -295,7 +381,7 @@ export const getCommissionsSummaryBySales = async (req: Request, res: Response):
         0
       );
 
-      const totalCount = personCommissions.reduce((sum, curr) => sum + curr._count, 0);
+      const totalCount = earned.reduce((sum, curr) => sum + curr._count, 0);
 
       return {
         salesPerson: person,
@@ -321,6 +407,13 @@ export const approveCommission = async (req: Request, res: Response): Promise<vo
     const { id } = req.params;
     const { notes } = req.body;
 
+    // Una manual la escribió quien hizo el cambio en cabina: al aprobarla,
+    // administración puede corregir el monto. La automática sale del catálogo.
+    const correctedAmount = req.body.commissionAmount !== undefined && req.body.commissionAmount !== null
+      && req.body.commissionAmount !== ''
+      ? parseManualAmount(req.body.commissionAmount)
+      : undefined;
+
     // Verificar que existe y obtener la cita asociada
     const existing = await prisma.commission.findUnique({
       where: { id },
@@ -343,9 +436,39 @@ export const approveCommission = async (req: Request, res: Response): Promise<vo
       throw new AppError(`No se puede aprobar una comisión con estado: ${existing.status}`, 400);
     }
 
-    // Validar que la cita fue atendida
-    if (!existing.appointment || existing.appointment.status !== 'attended') {
-      throw new AppError('No se puede aprobar la comisión: la cita no ha sido atendida', 400);
+    // Se libera cuando el paciente vino a su cita y pagó al menos una parte
+    // del tratamiento.
+    const releases = await getCommissionReleases(prisma, [existing]);
+    assertReleasable(releases.get(existing.id));
+
+    if (correctedAmount !== undefined) {
+      if (existing.origin !== COMMISSION_ORIGIN.MANUAL) {
+        throw new AppError('Sólo se puede corregir el monto de una comisión registrada a mano', 400);
+      }
+      if (correctedAmount > Number(existing.baseAmount)) {
+        throw new AppError(
+          `La comisión no puede ser mayor que el precio del tratamiento (S/ ${Number(existing.baseAmount).toFixed(2)})`,
+          400,
+        );
+      }
+    }
+
+    const amountChanged = correctedAmount !== undefined && correctedAmount !== Number(existing.commissionAmount);
+    const adminNotes = [
+      amountChanged
+        ? `Monto corregido al aprobar: S/ ${Number(existing.commissionAmount).toFixed(2)} → S/ ${correctedAmount!.toFixed(2)}`
+        : null,
+      typeof notes === 'string' && notes.trim() !== '' ? `Administración: ${notes.trim()}` : null,
+    ].filter(Boolean).join('\n');
+
+    // Sólo si sigue pendiente: dos aprobaciones a la vez, o un rechazo que se
+    // adelantó, no pisan el estado.
+    const claimed = await prisma.commission.updateMany({
+      where: { id, status: 'pending' },
+      data: { status: 'approved' },
+    });
+    if (claimed.count === 0) {
+      throw new AppError('La comisión ya no está pendiente. Actualice la lista', 409);
     }
 
     // Aprobar
@@ -355,7 +478,12 @@ export const approveCommission = async (req: Request, res: Response): Promise<vo
         status: 'approved',
         approvedAt: new Date(),
         approvedById: req.user!.id,
-        notes: notes || existing.notes,
+        // La explicación de quien registró una manual no se pierde: la nota de
+        // administración se agrega debajo.
+        // Lo que ya decía (la explicación de quien la registró, o «vino por…»)
+        // no se pierde: lo de administración se agrega debajo.
+        notes: adminNotes ? [existing.notes, adminNotes].filter(Boolean).join('\n') : existing.notes,
+        commissionAmount: correctedAmount,
       },
       include: {
         salesPerson: {
@@ -550,6 +678,19 @@ export const batchApprove = async (req: Request, res: Response): Promise<void> =
       throw new AppError(
         `No se pueden aprobar ${notAttendedCommissions.length} comisión(es): las citas no han sido atendidas`,
         400
+      );
+    }
+
+    // ...y que el paciente ya pagó al menos una parte del tratamiento. Sólo
+    // importa en las pendientes: las demás no se van a tocar.
+    const releases = await getCommissionReleases(prisma, commissions);
+    const unpaid = commissions.filter(
+      (c) => c.status === 'pending' && releases.get(c.id)?.waitingFor === 'payment',
+    );
+    if (unpaid.length > 0) {
+      throw new AppError(
+        `No se pueden aprobar ${unpaid.length} comisión(es) todavía: el paciente aún no ha pagado nada del tratamiento. Quítelas de la selección`,
+        409,
       );
     }
 

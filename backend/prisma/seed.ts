@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, ProductCategory, ProductKind } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import bcrypt from "bcrypt";
 
@@ -19,18 +19,16 @@ interface RawServiceTemplate {
 interface GroupedServicePackage {
   sessions: number;
   price: number;
+  unitPrice: number;
   label: string;
-  commissionType: string | null;
+  commissionType: string;
   commissionRate: number | null;
   commissionFixedAmount: number | null;
 }
 
 interface GroupedService {
   name: string;
-  commissionType: string;
-  commissionRate: number | null;
-  commissionFixedAmount: number | null;
-  commissionNotes: string | null;
+  unitPrice: number;
   packages: GroupedServicePackage[];
 }
 
@@ -46,14 +44,6 @@ function packageLabel(name: string): string {
   return match ? `x${match[1]}` : "Individual";
 }
 
-function sameCommission(a: RawServiceTemplate, b: RawServiceTemplate): boolean {
-  return (
-    (a.commissionType ?? null) === (b.commissionType ?? null) &&
-    (a.commissionRate ?? null) === (b.commissionRate ?? null) &&
-    (a.commissionFixedAmount ?? null) === (b.commissionFixedAmount ?? null)
-  );
-}
-
 function groupServiceTemplates(raw: RawServiceTemplate[]): GroupedService[] {
   const groups = new Map<string, RawServiceTemplate[]>();
   for (const item of raw) {
@@ -63,27 +53,33 @@ function groupServiceTemplates(raw: RawServiceTemplate[]): GroupedService[] {
   }
 
   return Array.from(groups.entries()).map(([baseName, items]) => {
-    // La comisión default del Service es la de la variante de 1 sesión
-    // (o la primera del grupo si no hay variante individual).
-    const canonical = items.find((i) => i.defaultSessions === 1) ?? items[0];
+    // Precio por sesión sin descuento, uno por servicio: el de la variante de
+    // 1 sesión; si el tratamiento no la tiene (o algún paquete costaría más que
+    // sus sesiones sueltas), el mayor precio/sesiones (sin descuento aparente).
+    const single = items.find((i) => i.defaultSessions === 1);
+    const unitPrice = Math.max(
+      single?.basePrice ?? 0,
+      ...items.map(
+        (item) => Math.ceil((item.basePrice * 100) / item.defaultSessions) / 100
+      )
+    );
 
     return {
       name: baseName,
-      commissionType: canonical.commissionType ?? "percentage",
-      commissionRate: canonical.commissionRate ?? null,
-      commissionFixedAmount: canonical.commissionFixedAmount ?? null,
-      commissionNotes: canonical.commissionNotes ?? null,
+      unitPrice,
       packages: items.map((item) => {
-        const inheritsDefault = sameCommission(item, canonical);
+        // La comisión es de cada paquete (ej. Hollywood Peel x1 = S/ 8 y
+        // x3 = S/ 18); 0 es «no paga comisión».
+        const fixed = item.commissionType === "fixed";
         return {
           sessions: item.defaultSessions,
           price: item.basePrice,
+          // Copia del precio del servicio (la base la compara con el precio).
+          unitPrice,
           label: packageLabel(item.name),
-          // Solo se guarda override si la comisión del paquete difiere
-          // de la del servicio (ej. Hollywood Peel x1=S/8 vs x3=S/18).
-          commissionType: inheritsDefault ? null : item.commissionType ?? null,
-          commissionRate: inheritsDefault ? null : item.commissionRate ?? null,
-          commissionFixedAmount: inheritsDefault ? null : item.commissionFixedAmount ?? null,
+          commissionType: fixed ? "fixed" : "percentage",
+          commissionRate: fixed ? null : item.commissionRate ?? 0,
+          commissionFixedAmount: fixed ? item.commissionFixedAmount ?? 0 : null,
         };
       }),
     };
@@ -158,6 +154,19 @@ async function main() {
       name: "accountant",
       displayName: "Contador",
       description: "Consulta facturas y descarga sus adjuntos",
+    },
+  });
+
+  const inventoryRole = await prisma.role.upsert({
+    where: { name: "inventory" },
+    update: {
+      displayName: "Inventario",
+      description: "Gestiona productos y movimientos de inventario",
+    },
+    create: {
+      name: "inventory",
+      displayName: "Inventario",
+      description: "Gestiona productos y movimientos de inventario",
     },
   });
 
@@ -269,6 +278,22 @@ async function main() {
   });
   console.log("Medical staff user: daguilar@dermicapro.com");
 
+  await prisma.user.upsert({
+    where: { email: "inventario@dermicapro.com" },
+    update: { themeMode: "dark" },
+    create: {
+      email: "inventario@dermicapro.com",
+      passwordHash: defaultPassword,
+      firstName: "Inventario",
+      lastName: "DermicaPro",
+      roleId: inventoryRole.id,
+      isActive: true,
+      mustChangePassword: true,
+      themeMode: "dark",
+    },
+  });
+  console.log("Inventory user: inventario@dermicapro.com");
+
   // ===== STEP 2b: System Settings =====
   console.log("Creating system settings...");
   await prisma.systemSetting.upsert({
@@ -298,7 +323,7 @@ async function main() {
     // ─── GENERAL ───
     {
       name: "Consulta",
-      basePrice: 50.0,
+      basePrice: 30.0,
       defaultSessions: 1,
       commissionType: "fixed",
       commissionFixedAmount: 5.0,
@@ -1178,10 +1203,7 @@ async function main() {
     await prisma.service.create({
       data: {
         name: service.name,
-        commissionType: service.commissionType,
-        commissionRate: service.commissionRate,
-        commissionFixedAmount: service.commissionFixedAmount,
-        commissionNotes: service.commissionNotes,
+        unitPrice: service.unitPrice,
         packages: { create: service.packages },
       },
     });
@@ -1191,7 +1213,139 @@ async function main() {
     `${groupedServices.length} services created (${rawServiceTemplates.length} packages)`
   );
 
+  await seedInventoryDemo();
+
   console.log("Seed completed!");
+}
+
+// ── Inventario de demostración ──────────────────────────────────────────────
+// Productos de venta e insumos con su mínimo y su objetivo, para que quien
+// levanta un entorno de prueba o capacita al personal no vea el inventario
+// vacío. Se cargan como se cargará el real (docs/guias/GUIA_INVENTARIO.md): fichas en
+// stock 0, una compra «Carga inicial» con lo que hay y el primer conteo el mismo
+// día, con algunas diferencias para que la Lista de compras tenga qué mostrar.
+//
+// Compras y conteos no se editan ni se borran, así que esto sólo corre:
+//   - fuera de producción (NODE_ENV distinto de production),
+//   - si no hay ningún producto (una base con productos reales nunca se toca),
+//   - y si no se pidió lo contrario con SEED_INVENTORY_DEMO=0.
+// Los productos llevan código DEMO-xxx para reconocerlos.
+
+interface DemoProduct {
+  code: string;
+  name: string;
+  brand: string | null;
+  kind: ProductKind;
+  category: ProductCategory;
+  presentation: string;
+  salePrice: number | null;
+  minStock: number;
+  targetStock: number | null;
+  /** Lo que «había en el estante» al cargar. */
+  loaded: number;
+  /** Lo que se encontró en el primer conteo (menor o igual a lo cargado). */
+  counted: number;
+}
+
+const DEMO_PRODUCTS: DemoProduct[] = [
+  // Productos de venta
+  { code: "DEMO-001", name: "Protector solar FPS 50+ toque seco", brand: "ISDIN", kind: "retail", category: "sunscreen", presentation: "50 ml", salePrice: 89, minStock: 4, targetStock: 12, loaded: 10, counted: 9 },
+  { code: "DEMO-002", name: "Protector solar con color", brand: "La Roche-Posay", kind: "retail", category: "sunscreen", presentation: "50 ml", salePrice: 95, minStock: 3, targetStock: 8, loaded: 4, counted: 3 },
+  { code: "DEMO-003", name: "Fusion Water Magic FPS 50", brand: "ISDIN", kind: "retail", category: "sunscreen", presentation: "40 ml", salePrice: 99, minStock: 3, targetStock: 10, loaded: 7, counted: 7 },
+  { code: "DEMO-004", name: "Sérum ácido hialurónico", brand: "The Ordinary", kind: "retail", category: "serum", presentation: "30 ml", salePrice: 65, minStock: 2, targetStock: 6, loaded: 5, counted: 5 },
+  { code: "DEMO-005", name: "Sérum vitamina C 15%", brand: "SkinCeuticals", kind: "retail", category: "serum", presentation: "30 ml", salePrice: 420, minStock: 1, targetStock: 3, loaded: 2, counted: 1 },
+  { code: "DEMO-006", name: "Niacinamida 10% + zinc", brand: "The Ordinary", kind: "retail", category: "serum", presentation: "30 ml", salePrice: 55, minStock: 2, targetStock: 6, loaded: 6, counted: 6 },
+  { code: "DEMO-007", name: "Gel limpiador espumoso", brand: "CeraVe", kind: "retail", category: "cleanser", presentation: "236 ml", salePrice: 72, minStock: 3, targetStock: 8, loaded: 6, counted: 6 },
+  { code: "DEMO-008", name: "Agua micelar", brand: "Bioderma", kind: "retail", category: "cleanser", presentation: "250 ml", salePrice: 68, minStock: 2, targetStock: 6, loaded: 2, counted: 2 },
+  { code: "DEMO-009", name: "Crema hidratante", brand: "CeraVe", kind: "retail", category: "moisturizer", presentation: "340 g", salePrice: 85, minStock: 2, targetStock: 6, loaded: 5, counted: 4 },
+  { code: "DEMO-010", name: "Cicaplast Baume B5", brand: "La Roche-Posay", kind: "retail", category: "moisturizer", presentation: "40 ml", salePrice: 59, minStock: 3, targetStock: 8, loaded: 8, counted: 8 },
+  { code: "DEMO-011", name: "Mentonera post lipo papada", brand: null, kind: "retail", category: "accessory", presentation: "Talla única", salePrice: 45, minStock: 2, targetStock: 5, loaded: 3, counted: 3 },
+  { code: "DEMO-012", name: "Faja post operatoria", brand: null, kind: "retail", category: "accessory", presentation: "Talla M", salePrice: 180, minStock: 1, targetStock: 3, loaded: 2, counted: 2 },
+  // Insumos de clínica
+  { code: "DEMO-101", name: "Guantes de nitrilo talla M", brand: null, kind: "supply", category: "disposable", presentation: "Caja x100", salePrice: null, minStock: 3, targetStock: 10, loaded: 8, counted: 6 },
+  { code: "DEMO-102", name: "Guantes de nitrilo talla S", brand: null, kind: "supply", category: "disposable", presentation: "Caja x100", salePrice: null, minStock: 2, targetStock: 6, loaded: 4, counted: 4 },
+  { code: "DEMO-103", name: "Jeringa 1 ml con aguja 30G", brand: null, kind: "supply", category: "disposable", presentation: "Unidad", salePrice: null, minStock: 50, targetStock: 200, loaded: 120, counted: 96 },
+  { code: "DEMO-104", name: "Gasas estériles 10x10", brand: null, kind: "supply", category: "disposable", presentation: "Paquete x10", salePrice: null, minStock: 10, targetStock: 40, loaded: 18, counted: 11 },
+  { code: "DEMO-105", name: "Algodón", brand: null, kind: "supply", category: "disposable", presentation: "Rollo 500 g", salePrice: null, minStock: 2, targetStock: 5, loaded: 3, counted: 3 },
+  { code: "DEMO-106", name: "Mascarillas descartables", brand: null, kind: "supply", category: "disposable", presentation: "Caja x50", salePrice: null, minStock: 2, targetStock: 6, loaded: 5, counted: 4 },
+  { code: "DEMO-201", name: "Ácido hialurónico 1 ml", brand: "Juvederm", kind: "supply", category: "injectable", presentation: "Jeringa 1 ml", salePrice: null, minStock: 2, targetStock: 6, loaded: 4, counted: 4 },
+  { code: "DEMO-202", name: "Toxina botulínica 100 U", brand: "Botox", kind: "supply", category: "injectable", presentation: "Vial", salePrice: null, minStock: 1, targetStock: 4, loaded: 2, counted: 2 },
+  { code: "DEMO-203", name: "Lidocaína 2%", brand: null, kind: "supply", category: "injectable", presentation: "Frasco 20 ml", salePrice: null, minStock: 2, targetStock: 6, loaded: 3, counted: 2 },
+  { code: "DEMO-301", name: "Alcohol 70°", brand: null, kind: "supply", category: "disinfection", presentation: "1 litro", salePrice: null, minStock: 2, targetStock: 6, loaded: 4, counted: 4 },
+  { code: "DEMO-302", name: "Clorhexidina 2%", brand: null, kind: "supply", category: "disinfection", presentation: "500 ml", salePrice: null, minStock: 1, targetStock: 4, loaded: 3, counted: 3 },
+  { code: "DEMO-303", name: "Toallitas desinfectantes", brand: null, kind: "supply", category: "disinfection", presentation: "Paquete x80", salePrice: null, minStock: 2, targetStock: 6, loaded: 2, counted: 1 },
+];
+
+async function seedInventoryDemo() {
+  if (process.env.NODE_ENV === "production") {
+    console.log("Inventario de demostración: omitido (NODE_ENV=production)");
+    return;
+  }
+  if (process.env.SEED_INVENTORY_DEMO === "0") {
+    console.log("Inventario de demostración: omitido (SEED_INVENTORY_DEMO=0)");
+    return;
+  }
+  const existing = await prisma.product.count();
+  if (existing > 0) {
+    console.log(`Inventario de demostración: omitido (ya hay ${existing} producto(s))`);
+    return;
+  }
+  // El stock de demostración entra por los mismos servicios que usa la app: una
+  // compra y un conteo. Así cada unidad tiene su movimiento, como exige el
+  // inventario (Product.stock nunca se escribe a mano). Se importan aquí, después
+  // de las guardas, para que un problema con ellos no tumbe el resto del seed.
+  const { registerPurchase } = await import("../src/services/inventory/purchases.service");
+  const { registerStockCount } = await import("../src/services/inventory/stockCounts.service");
+  const { clinicDay } = await import("../src/services/inventory/stockFlow.service");
+
+  const user = await prisma.user.findUnique({ where: { email: "inventario@dermicapro.com" }, select: { id: true } });
+  if (!user) throw new Error("Falta el usuario de inventario para el inventario de demostración");
+
+  for (const p of DEMO_PRODUCTS) {
+    if (p.counted > p.loaded) throw new Error(`${p.code}: un conteo no puede encontrar más de lo cargado`);
+  }
+
+  const today = clinicDay(new Date());
+  // Todo o nada: si algo falla no quedan fichas sin su carga inicial.
+  await prisma.$transaction(async (tx) => {
+    const created = [];
+    for (const p of DEMO_PRODUCTS) {
+      created.push(await tx.product.create({
+        data: {
+          name: p.name,
+          brand: p.brand,
+          kind: p.kind,
+          category: p.category,
+          presentation: p.presentation,
+          salePrice: p.salePrice,
+          minStock: p.minStock,
+          targetStock: p.targetStock,
+          barcode: p.code,
+          createdById: user.id,
+        },
+        select: { id: true },
+      }));
+    }
+
+    await registerPurchase(tx, {
+      purchaseDate: new Date(`${today}T00:00:00.000Z`),
+      invoiceId: null,
+      note: "Carga inicial (datos de demostración)",
+      items: created.map((product, i) => ({ productId: product.id, quantity: DEMO_PRODUCTS[i].loaded })),
+    }, user.id);
+
+    await registerStockCount(tx, {
+      note: "Primer conteo (datos de demostración)",
+      items: created.map((product, i) => ({
+        productId: product.id,
+        expectedStock: DEMO_PRODUCTS[i].loaded,
+        countedStock: DEMO_PRODUCTS[i].counted,
+      })),
+    }, user.id);
+  }, { timeout: 30_000 });
+
+  const alerts = DEMO_PRODUCTS.filter(p => p.counted <= p.minStock).length;
+  console.log(`Inventario de demostración: ${DEMO_PRODUCTS.length} productos, compra «Carga inicial» y primer conteo (${alerts} en alerta de stock)`);
 }
 
 main()

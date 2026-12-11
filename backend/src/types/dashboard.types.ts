@@ -55,6 +55,7 @@ export interface ActivityMetrics {
     todayCollected: number;
     todayScheduled: number;
     todayAttended: number;
+    // week*: semana en curso, del lunes a hoy (no depende del período elegido)
     weekSold: number;
     weekCollected: number;
     weekScheduled: number;
@@ -68,14 +69,97 @@ export interface ActivityMetrics {
   };
 }
 
+/**
+ * La caja de hoy: cobrado, retiros de saldo y neto, cada retiro con su autor y
+ * los pagos anulados hoy.
+ * Por método, cobrado y retirado van por separado (no se restan).
+ */
+export interface CashBoxDay {
+  date: string; // día de la clínica, YYYY-MM-DD
+  collected: number;
+  withdrawn: number;
+  net: number;
+  byMethod: Array<{ method: string; collected: number; withdrawn: number }>;
+  withdrawals: Array<{
+    id: string;
+    createdAt: Date;
+    amount: number;
+    method: string;
+    note: string;
+    voided: boolean;
+    patientId: string;
+    patientName: string;
+    createdByName: string;
+  }>;
+  /**
+   * Pagos anulados hoy (no los hechos con saldo a favor). Sólo informa: no
+   * cambia cobrado, retiros ni neto. fromEarlierDay = el pago era de un día
+   * anterior: lo cobrado de aquel día cambió. isCorrection = se anuló al
+   * corregirlo, así que en su lugar hay otro pago con la misma fecha (lo que
+   * cambió en caja es sólo la diferencia entre ambos).
+   */
+  voidedPayments: Array<{
+    id: string;
+    voidedAt: Date;
+    paymentDate: Date;
+    amount: number;
+    method: string;
+    reason: string | null;
+    isCorrection: boolean;
+    patientId: string;
+    patientName: string;
+    voidedByName: string | null;
+    fromEarlierDay: boolean;
+  }>;
+  /**
+   * Ventas de productos de hoy, aparte de lo de tratamientos (collected, net y
+   * byMethod de arriba no las incluyen). Las anuladas no suman; las anuladas
+   * hoy se listan, sean de hoy o de otro día.
+   */
+  productSales: {
+    collected: number;
+    sales: number;
+    units: number;
+    byMethod: Array<{ method: string; collected: number }>;
+    voided: Array<{
+      id: string;
+      number: string;
+      total: number;
+      createdAt: Date;
+      voidedAt: Date;
+      reason: string | null;
+      voidedByName: string | null;
+      fromEarlierDay: boolean;
+    }>;
+  };
+  /** Todo lo que entró a la caja hoy: neto de tratamientos + ventas de productos. */
+  totalNet: number;
+}
+
 // ============================================
 // Admin Dashboard — visión global del negocio
 // ============================================
 export interface AdminDashboardData {
   financials: {
-    totalRevenue: number;
-    pendingRevenue: number;
-    paidRevenue: number;
+    /**
+     * El dinero del período, igual que la pantalla Pagos: cobrado por
+     * tratamientos (pagos no anulados ni hechos con saldo, por fecha de pago),
+     * ventas de productos, dinero devuelto a pacientes y neto = cobrado +
+     * productos − devuelto.
+     */
+    collected: number;
+    productSales: number;
+    withdrawn: number;
+    net: number;
+    /**
+     * Cobrado por tratamientos en el período anterior del mismo tamaño (ayer,
+     * los 7 días anteriores, el mes anterior o los doce meses anteriores).
+     */
+    previousCollected: number;
+    /** Días de la clínica que se sumaron (YYYY-MM-DD), ambos incluidos. */
+    dateFrom: string;
+    dateTo: string;
+    /** Cobrado por tratamientos por mes de la clínica. */
     monthlyRevenue: Array<{ month: string; amount: number }>;
     paymentsByMethod: Array<{ method: string; amount: number }>;
   };
@@ -107,6 +191,7 @@ export interface AdminDashboardData {
     granularity: 'day' | 'month';
   };
   activity: ActivityMetrics;
+  cashToday: CashBoxDay;
 }
 
 // ============================================
@@ -179,6 +264,7 @@ export interface AssistantDashboardData {
 export interface SalesDashboardData {
   sales: {
     totalOrders: number;
+    /** Vendido: valor de los paquetes vendidos (no dinero cobrado). */
     totalRevenue: number;
     monthlyRevenue: Array<{ month: string; amount: number }>;
   };

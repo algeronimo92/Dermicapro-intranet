@@ -52,8 +52,9 @@ class AnalyticsService {
     }
 
     if (filters.period === 'custom' && filters.startDate && filters.endDate) {
-      params.startDate = filters.startDate.toISOString();
-      params.endDate = filters.endDate.toISOString();
+      // Días de la clínica tal cual (AAAA-MM-DD): el servidor incluye los dos completos.
+      params.startDate = filters.startDate;
+      params.endDate = filters.endDate;
     }
 
     if (filters.serviceId) {

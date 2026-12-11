@@ -56,12 +56,35 @@ services:
       METRICS_AGED_COMMISSION_DAYS: ${METRICS_AGED_COMMISSION_DAYS:-7}
       METRICS_OVER_PACKAGE_WINDOW_HOURS: ${METRICS_OVER_PACKAGE_WINDOW_HOURS:-24}
       METRICS_BUSINESS_INTERVAL_MS: ${METRICS_BUSINESS_INTERVAL_MS:-60000}
+      # Correos (recuperar contraseña). En desarrollo van a Mailpit: se ven en
+      # http://localhost:8025 y no salen a internet.
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-DermicaPro <no-reply@dermicapro.com>}
+      APP_URL: ${APP_URL:-http://localhost:5173}
+      # Sólo desarrollo: deja elegir Mailpit en Configuración -> Correo de envío.
+      SMTP_ALLOW_INTERNAL_HOSTS: ${SMTP_ALLOW_INTERNAL_HOSTS:-true}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
+      # "Conectar con Google / Microsoft / Zoho" (opcional).
+      MAIL_OAUTH_REDIRECT_URI: ${MAIL_OAUTH_REDIRECT_URI:-}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      MICROSOFT_OAUTH_CLIENT_ID: ${MICROSOFT_OAUTH_CLIENT_ID:-}
+      MICROSOFT_OAUTH_CLIENT_SECRET: ${MICROSOFT_OAUTH_CLIENT_SECRET:-}
+      ZOHO_OAUTH_CLIENT_ID: ${ZOHO_OAUTH_CLIENT_ID:-}
+      ZOHO_OAUTH_CLIENT_SECRET: ${ZOHO_OAUTH_CLIENT_SECRET:-}
     ports:
       - "${BACKEND_PORT:-5000}:5000"
     volumes:
       # For development: mount source code for hot reload
       - ./backend/src:/app/src:ro
       - ./backend/prisma:/app/prisma
+      # .dockerignore deja fuera la config de Jest (la imagen de producción no
+      # la necesita); sin ella `npm test` en el contenedor corre con Babel y falla.
+      - ./backend/jest.config.js:/app/jest.config.js:ro
       - backend_uploads:/app/uploads
       # Prevent overwriting node_modules
       - backend_node_modules:/app/node_modules
@@ -99,8 +122,24 @@ services:
       - ./frontend/public:/app/public:ro
       - ./frontend/index.html:/app/index.html:ro
       - ./frontend/vite.config.ts:/app/vite.config.ts:ro
+      # Configuración de Jest para `make test-frontend`. .dockerignore la deja
+      # fuera de la imagen (junto con las pruebas, que llegan con src/), así
+      # que sin este volumen Jest no transforma TypeScript y fallan todas.
+      - ./frontend/jest.config.js:/app/jest.config.js:ro
       # Prevent overwriting node_modules
       - frontend_node_modules:/app/node_modules
+    networks:
+      - dermicapro-network
+
+  # ================================
+  # Mailpit: buzón de prueba para los correos del backend
+  # ================================
+  mailpit:
+    image: axllent/mailpit:v1.21
+    container_name: dermicapro-mailpit
+    restart: unless-stopped
+    ports:
+      - "${MAILPIT_UI_PORT:-8025}:8025"
     networks:
       - dermicapro-network
 

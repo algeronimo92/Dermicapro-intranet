@@ -105,6 +105,64 @@ export const uploadLimiter = rateLimit({
   }
 });
 
+// Rate limiter para fotos del catálogo de productos — contador propio por usuario.
+// Cargar el catálogo implica subir una foto por producto, así que no comparte
+// el límite de 30/hora con comprobantes y fotos clínicas.
+export const productPhotoLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 300,
+  skip: () => process.env.NODE_ENV !== 'production',
+  keyGenerator: getUserKey,
+  validate: { keyGeneratorIpFallback: false },
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_req, res) => {
+    res.status(429).json({
+      error: 'Límite de subida de fotos de productos excedido',
+      message: 'Has subido demasiadas fotos de productos en la última hora. Por favor intenta de nuevo más tarde.',
+      retryAfter: '1 hora'
+    });
+  }
+});
+
+// Lecturas de facturas con IA (Gemini) — contador propio por usuario.
+// Leer no gasta el cupo de 30 subidas/hora: si lo gastara, una tarde de
+// facturas atrasadas dejaría a la persona sin poder guardar ni a mano.
+export const invoiceAiReadLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 60,
+  skip: () => process.env.NODE_ENV !== 'production',
+  keyGenerator: getUserKey,
+  validate: { keyGeneratorIpFallback: false },
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    const resetTime = (req as Request & { rateLimit?: { resetTime?: Date } }).rateLimit?.resetTime;
+    const minutes = resetTime ? Math.max(1, Math.ceil((resetTime.getTime() - Date.now()) / 60_000)) : 60;
+    res.status(429).json({
+      error: `Llegaste al límite de lecturas con IA por ahora: llena los datos a mano o vuelve a leer en unos ${minutes} minutos.`,
+      message: `Podrás volver a leer facturas con IA en unos ${minutes} minutos.`,
+      retryAfter: `${minutes} minutos`
+    });
+  }
+});
+
+// "¿Olvidaste tu contraseña?" — por IP. Cuenta también las peticiones que
+// responden 200 (que son todas), así nadie puede usarlo para mandar correos en masa.
+export const passwordResetLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: process.env.NODE_ENV === 'production' ? 10 : 200,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_req, res) => {
+    res.status(429).json({
+      error: 'Demasiadas solicitudes',
+      message: 'Pediste demasiados enlaces de recuperación. Intenta de nuevo en una hora.',
+      retryAfter: '1 hora'
+    });
+  }
+});
+
 // Rate limiter para la integración con el CRM — por IP: quien llama es otro
 // servidor con un token compartido, no un usuario. Holgado para un día de
 // agenda cargado más los reintentos, corto para quien pruebe tokens.

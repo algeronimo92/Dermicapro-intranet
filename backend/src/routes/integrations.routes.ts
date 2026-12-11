@@ -2,7 +2,8 @@ import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import * as crmIntegrationController from '../controllers/crmIntegration.controller';
 import { requireCrmToken } from '../middlewares/integrationAuth';
-import { integrationLimiter } from '../middlewares/rateLimiter';
+import { mailOAuthCallback } from '../controllers/mailSettings.controller';
+import { authLimiter, integrationLimiter } from '../middlewares/rateLimiter';
 import { crmReceiptUpload, processUpload } from '../middlewares/upload';
 
 const router = Router();
@@ -12,6 +13,8 @@ const router = Router();
 // ================================
 // Servidor a servidor, con un token compartido en vez del JWT de un usuario.
 // El limitador va antes del token para frenar también a quien pruebe tokens.
+router.get('/email/callback', authLimiter, mailOAuthCallback);
+
 router.use('/crm', integrationLimiter, requireCrmToken);
 
 // El manejador global de errores informa el tope general de subidas (5 MB); el

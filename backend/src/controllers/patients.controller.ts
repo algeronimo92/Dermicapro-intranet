@@ -3,6 +3,11 @@ import prisma from '../config/database';
 import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import { parseStartOfDay } from '../utils/dateUtils';
 import { hashPassword } from '../utils/password';
+import { BALANCE_PAYMENTS, getBalanceMovements } from '../services/patientBalanceHistory.service';
+import { getRefundedNetByOrder, orderBalance } from '../services/paymentOrderBalance.service';
+import { getPackageEvents, groupByPackage } from '../services/packageHistory.service';
+import { APPOINTMENT_CANCELLED_REASON, OCCUPYING_STATUSES } from '../services/appointmentSessions.service';
+import { cancelledSessionNumber } from '../services/debts.service';
 
 export const getAllPatients = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -185,6 +190,7 @@ export const getPatientById = async (req: Request, res: Response): Promise<void>
         orders: {
           include: {
             service: true,
+            servicePackage: { select: { id: true, label: true, sessions: true } },
             appointmentServices: {
               where: { deletedAt: null },   // excluir sesiones soft-deleted
               include: {
@@ -206,6 +212,9 @@ export const getPatientById = async (req: Request, res: Response): Promise<void>
                     amountPaid: true,
                     paymentMethod: true,
                     paymentDate: true,
+                    // Con estos dos se sabe si el pago cuenta como pagado de la orden.
+                    paymentType: true,
+                    voidedAt: true,
                   },
                 },
               },
@@ -223,7 +232,67 @@ export const getPatientById = async (req: Request, res: Response): Promise<void>
       throw new AppError('Paciente no encontrado', 404);
     }
 
-    res.json(patient);
+    // Lo pagado y lo que falta de cada orden con la cuenta única (sin pagos
+    // anulados y descontando lo que la orden ya devolvió a saldo), y la
+    // historia de cada paquete (cambio de paquete, conclusión, deshecha).
+    const paymentOrderIds = [...new Set(patient.orders.flatMap((o) => (o.paymentOrder ? [o.paymentOrder.id] : [])))];
+    const refunded = await getRefundedNetByOrder(prisma, paymentOrderIds);
+    const packageEvents = groupByPackage(await getPackageEvents(prisma, { patientId: id }));
+
+    // La última cita cancelada de cada tratamiento que sigue sin nueva fecha.
+    // Cancelar una cita quita sus sesiones, así que arriba no llegan: sin esto
+    // la pantalla no puede decir «su cita del 7 dic se canceló el 2 dic» de un
+    // tratamiento que quedó sin cita. Misma regla que «sin nueva fecha» en
+    // Deudas: si ese número de sesión ya tiene otra cita (agendada o hecha), la
+    // cancelación es historia; y una anterior al último cambio de paquete tiene
+    // la numeración vieja, así que no se puede saber y no se muestra.
+    const orderIds = patient.orders.map((o) => o.id);
+    const cancelledSessions = await prisma.session.findMany({
+      where: {
+        serviceInstanceId: { in: orderIds },
+        deleteReason: APPOINTMENT_CANCELLED_REASON,
+        deletedAt: { not: null },
+        appointment: { status: 'cancelled' },
+      },
+      select: {
+        serviceInstanceId: true, sessionNumber: true, deletedAt: true,
+        appointment: { select: { id: true, scheduledDate: true } },
+      },
+      orderBy: { deletedAt: 'desc' },
+    });
+    const packageChanges = cancelledSessions.length === 0 ? [] : await prisma.serviceInstanceAdjustment.groupBy({
+      by: ['serviceInstanceId'],
+      where: { serviceInstanceId: { in: orderIds }, kind: 'package_change' },
+      _max: { createdAt: true },
+    });
+    const lastPackageChange = new Map(packageChanges.map((row) => [row.serviceInstanceId, row._max.createdAt]));
+    const occupied = new Set(patient.orders.flatMap((order) => order.appointmentServices
+      .filter((s) => (OCCUPYING_STATUSES as readonly string[]).includes(s.appointment.status))
+      .map((s) => `${order.id}:${s.sessionNumber}`)));
+    const lastCancelled = new Map<string, { appointmentId: string; scheduledDate: Date; cancelledAt: Date }>();
+    for (const session of cancelledSessions) {
+      if (lastCancelled.has(session.serviceInstanceId)) continue;
+      const number = cancelledSessionNumber(session.sessionNumber, session.deletedAt, lastPackageChange.get(session.serviceInstanceId));
+      if (number === null || occupied.has(`${session.serviceInstanceId}:${number}`)) continue;
+      lastCancelled.set(session.serviceInstanceId, {
+        appointmentId: session.appointment.id,
+        scheduledDate: session.appointment.scheduledDate,
+        cancelledAt: session.deletedAt!,
+      });
+    }
+
+    res.json({
+      ...patient,
+      orders: patient.orders.map((order) => ({
+        ...order,
+        packageEvents: packageEvents.get(order.id) ?? [],
+        lastCancelledAppointment: lastCancelled.get(order.id) ?? null,
+        paymentOrder: order.paymentOrder && {
+          ...order.paymentOrder,
+          ...orderBalance(order.paymentOrder.totalAmount, order.paymentOrder.payments, refunded.get(order.paymentOrder.id)),
+        },
+      })),
+    });
   } catch (error) {
     logUnexpectedError(req, error);
     if (error instanceof AppError) {
@@ -475,6 +544,16 @@ export const getPatientHistory = async (req: Request, res: Response): Promise<vo
           where: { deletedAt: null },
           include: { appointment: { select: { status: true } } },
         },
+        // La conclusión vigente (la que no se ha deshecho): lo que se cobró y lo devuelto a saldo.
+        adjustments: {
+          where: { kind: 'early_conclusion', revertedBy: { is: null } },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: {
+            attendedSessions: true, unitPriceUsed: true,
+            finalPriceBefore: true, finalPriceAfter: true, balanceDelta: true,
+          },
+        },
       },
       orderBy: { concludedAt: 'desc' },
     });
@@ -492,6 +571,8 @@ export const getPatientHistory = async (req: Request, res: Response): Promise<vo
       },
       appointments,
       concludedOrders,
+      // Cambios de paquete, conclusiones y conclusiones deshechas, con su antes y después.
+      packageEvents: await getPackageEvents(prisma, { patientId: id }),
     };
 
     res.json(history);
@@ -513,82 +594,21 @@ export const getCreditHistory = async (req: Request, res: Response): Promise<voi
     if (!patient) { res.status(404).json({ error: 'Paciente no encontrado' }); return; }
 
     const credits = await prisma.payment.findMany({
-      where: {
-        patientId: id,
-        voidedAt: null,
-        OR: [
-          { paymentType: 'account_credit' },
-          { paymentMethod: 'account_credit' },
-          { paymentType: 'reservation' },
-        ],
-      },
+      where: { patientId: id, ...BALANCE_PAYMENTS },
       orderBy: { paymentDate: 'desc' },
       include: {
         createdBy: { select: { id: true, firstName: true, lastName: true } },
         paymentOrder: { select: { id: true } },
       },
     });
+    // `movements` es la lista que pintan las pantallas: incluye lo que mueve el
+    // saldo sin ser un pago (devoluciones por tratamiento concluido) y ya trae
+    // el sentido. `credits` se conserva para quien todavía lo lea.
+    const movements = await getBalanceMovements(prisma, id);
 
-    res.json({ accountBalance: patient.accountBalance, credits });
+    res.json({ accountBalance: patient.accountBalance, credits, movements });
   } catch (error) {
     logUnexpectedError(req, error);
     res.status(500).json({ error: 'Error al obtener historial de crédito' });
-  }
-};
-
-export const closeServiceInstance = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { id: patientId, orderId } = req.params;
-    const { reason } = req.body;
-
-    const order = await prisma.serviceInstance.findFirst({
-      where: { id: orderId, patientId },
-    });
-
-    if (!order) {
-      res.status(404).json({ error: 'Servicio no encontrado para este paciente' });
-      return;
-    }
-    if (order.concludedAt) {
-      res.status(400).json({ error: 'Este tratamiento ya fue concluido' });
-      return;
-    }
-
-    const updated = await prisma.serviceInstance.update({
-      where: { id: orderId },
-      data: {
-        concludedAt: new Date(),
-        concludedById: req.user!.id,
-        concludeReason: reason || 'Concluido anticipadamente',
-      },
-      include: { service: { select: { name: true } } },
-    });
-
-    res.json(updated);
-  } catch (error) {
-    logUnexpectedError(req, error);
-    res.status(500).json({ error: 'Error al concluir tratamiento' });
-  }
-};
-
-export const reopenServiceInstance = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { id: patientId, orderId } = req.params;
-
-    const order = await prisma.serviceInstance.findFirst({
-      where: { id: orderId, patientId },
-    });
-
-    if (!order) { res.status(404).json({ error: 'Servicio no encontrado' }); return; }
-
-    const updated = await prisma.serviceInstance.update({
-      where: { id: orderId },
-      data: { concludedAt: null, concludedById: null, concludeReason: null },
-    });
-
-    res.json(updated);
-  } catch (error) {
-    logUnexpectedError(req, error);
-    res.status(500).json({ error: 'Error al reabrir tratamiento' });
   }
 };

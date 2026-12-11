@@ -68,14 +68,97 @@ export interface ActivityMetrics {
   };
 }
 
+/**
+ * La caja de hoy: cobrado, retiros de saldo y neto, y cada retiro con su autor.
+ * Por método, cobrado y retirado van por separado (no se restan).
+ */
+export interface CashBoxDay {
+  date: string; // día de la clínica, YYYY-MM-DD
+  collected: number;
+  withdrawn: number;
+  net: number;
+  byMethod: Array<{ method: string; collected: number; withdrawn: number }>;
+  withdrawals: Array<{
+    id: string;
+    createdAt: string;
+    amount: number;
+    method: string;
+    note: string;
+    voided: boolean;
+    patientId: string;
+    patientName: string;
+    createdByName: string;
+  }>;
+  /**
+   * Pagos anulados hoy (sin los hechos con saldo a favor), del más reciente al
+   * más antiguo. Sólo informa: no cambia cobrado, retirado ni neto. Un backend
+   * anterior no lo envía.
+   */
+  voidedPayments?: Array<{
+    id: string;
+    voidedAt: string;
+    paymentDate: string;
+    amount: number;
+    method: string;
+    reason: string | null;
+    patientId: string;
+    patientName: string;
+    voidedByName: string | null;
+    /** Se anuló al corregirlo: en su lugar quedó otro pago con la misma fecha. */
+    isCorrection?: boolean;
+    /** El pago se cobró un día anterior al de hoy. */
+    fromEarlierDay: boolean;
+  }>;
+  /**
+   * Ventas de productos de hoy, aparte de los tratamientos (collected, net y
+   * byMethod de arriba no las incluyen). Las anuladas no suman; las anuladas
+   * hoy se listan, sean de hoy o de otro día. Un backend anterior no lo envía.
+   */
+  productSales?: CashBoxProductSales;
+  /** Todo lo que entró a la caja hoy: neto de tratamientos + ventas de productos. */
+  totalNet?: number;
+}
+
+export interface CashBoxProductSales {
+  collected: number;
+  sales: number;
+  units: number;
+  byMethod: Array<{ method: string; collected: number }>;
+  voided: Array<{
+    id: string;
+    number: string;
+    total: number;
+    createdAt: string;
+    voidedAt: string;
+    reason: string | null;
+    voidedByName: string | null;
+    fromEarlierDay: boolean;
+  }>;
+}
+
 // ============================================
 // Admin Dashboard — visión global del negocio
 // ============================================
 export interface AdminDashboardData {
   financials: {
-    totalRevenue: number;
-    pendingRevenue: number;
-    paidRevenue: number;
+    /**
+     * El dinero del período, igual que la pantalla Pagos: cobrado por
+     * tratamientos, ventas de productos, dinero devuelto a pacientes y
+     * neto = cobrado + productos − devuelto.
+     */
+    collected: number;
+    productSales: number;
+    withdrawn: number;
+    net: number;
+    /**
+     * Cobrado por tratamientos en el período anterior del mismo tamaño (ayer,
+     * los 7 días anteriores, el mes anterior o los doce meses anteriores).
+     */
+    previousCollected: number;
+    /** Días de la clínica que se sumaron (YYYY-MM-DD), ambos incluidos. */
+    dateFrom: string;
+    dateTo: string;
+    /** Cobrado por tratamientos por mes. */
     monthlyRevenue: Array<{ month: string; amount: number }>;
     paymentsByMethod: Array<{ method: string; amount: number }>;
   };
@@ -107,6 +190,7 @@ export interface AdminDashboardData {
     granularity: 'day' | 'month';
   };
   activity: ActivityMetrics;
+  cashToday: CashBoxDay;
 }
 
 // ============================================
@@ -179,6 +263,7 @@ export interface AssistantDashboardData {
 export interface SalesDashboardData {
   sales: {
     totalOrders: number;
+    /** Vendido: valor de los paquetes vendidos (no dinero cobrado). */
     totalRevenue: number;
     monthlyRevenue: Array<{ month: string; amount: number }>;
   };

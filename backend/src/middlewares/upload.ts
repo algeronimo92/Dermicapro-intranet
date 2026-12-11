@@ -79,7 +79,20 @@ const MAGIC: Record<string, { offset: number; bytes: number[] }[]> = {
   'application/pdf': [{ offset: 0, bytes: [0x25, 0x50, 0x44, 0x46] }],
 };
 
+// HEIC/HEIF (fotos del iPhone) son contenedores ISO-BMFF: «ftyp» en el byte 4
+// y la marca en el 8. Las marcas varían por equipo, por eso no van en MAGIC.
+const HEIF_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'mif2', 'msf1', 'heif']);
+const HEIF_TYPES = new Set(['image/heic', 'image/heif']);
+const HEIF_HEADER_BYTES = 12;
+
+function isHeif(buffer: Buffer): boolean {
+  return buffer.length >= HEIF_HEADER_BYTES
+    && buffer.toString('latin1', 4, 8) === 'ftyp'
+    && HEIF_BRANDS.has(buffer.toString('latin1', 8, 12));
+}
+
 export function hasMagicBytes(buffer: Buffer, mimetype: string): boolean {
+  if (HEIF_TYPES.has(mimetype)) return isHeif(buffer);
   const checks = MAGIC[mimetype];
   return !checks || checks.every(({ offset, bytes }) =>
     bytes.every((byte, index) => buffer[offset + index] === byte)
@@ -88,9 +101,9 @@ export function hasMagicBytes(buffer: Buffer, mimetype: string): boolean {
 
 function checkMagicBytes(filePath: string, mimetype: string): boolean {
   const checks = MAGIC[mimetype];
-  if (!checks) return true;
+  if (!checks && !HEIF_TYPES.has(mimetype)) return true;
   try {
-    const needed = Math.max(...checks.map(c => c.offset + c.bytes.length));
+    const needed = checks ? Math.max(...checks.map(c => c.offset + c.bytes.length)) : HEIF_HEADER_BYTES;
     const fd = fs.openSync(filePath, 'r');
     const buf = Buffer.alloc(needed);
     fs.readSync(fd, buf, 0, needed, 0);

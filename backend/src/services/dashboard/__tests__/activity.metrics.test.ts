@@ -51,11 +51,12 @@ describe('ActivityMetricsService', () => {
       expect(where.createdAt.lt.toISOString()).toBe('2026-08-11T05:00:00.000Z');
     });
 
-    it('excluye los pagos anulados', async () => {
+    it('excluye los pagos anulados y los pagados con saldo a favor', async () => {
       const { prisma, service } = buildService({});
       await service.getActivity('week');
 
       expect(prisma.payment.findMany.mock.calls[0][0].where.voidedAt).toBeNull();
+      expect(prisma.payment.findMany.mock.calls[0][0].where.paymentMethod).toEqual({ not: 'account_credit' });
     });
 
     it('devuelve un punto por día del período, incluidos los días sin actividad', async () => {
@@ -209,7 +210,7 @@ describe('ActivityMetricsService', () => {
     });
 
     it('promedia dividiendo por las veces que ese día cayó en el período', async () => {
-      // Período 'month' = 30 días (2026-07-12 .. 2026-08-10): 5 lunes, 4 martes
+      // Período 'month' = un mes de calendario (2026-07-11 .. 2026-08-10): 5 lunes, 4 martes
       const { service } = buildService({
         serviceInstances: [
           { createdAt: new Date('2026-07-13T14:00:00.000Z'), finalPrice: 1000 }, // lunes
@@ -271,7 +272,45 @@ describe('ActivityMetricsService', () => {
       const { service } = buildService({});
       const result = await service.getActivity(undefined);
 
-      expect(result.summary.periodDays).toBe(30);
+      // Un mes de calendario que termina hoy, igual que Pagos: 11 jul .. 10 ago
+      expect(result.summary.periodDays).toBe(31);
+      expect(result.daily[0].date).toBe('2026-07-11');
+    });
+  });
+
+  describe('semana en curso (lun–hoy)', () => {
+    // Miércoles 2026-08-12, 10:00 en la clínica
+    beforeAll(() => { jest.setSystemTime(new Date('2026-08-12T15:00:00.000Z')); });
+    afterAll(() => { jest.setSystemTime(NOW); });
+
+    const data: FakeData = {
+      serviceInstances: [{ createdAt: new Date('2026-08-10T14:00:00.000Z'), finalPrice: 200 }], // lunes
+      payments: [
+        { paymentDate: new Date('2026-08-10T14:00:00.000Z'), amountPaid: 150 }, // lunes
+        { paymentDate: new Date('2026-08-12T14:00:00.000Z'), amountPaid: 50 },  // hoy
+      ],
+    };
+
+    it('con el período "today" sigue sumando del lunes a hoy, y las series sólo hoy', async () => {
+      const { prisma, service } = buildService(data);
+      const result = await service.getActivity('today');
+
+      expect(prisma.payment.findMany.mock.calls[0][0].where.paymentDate.gte.toISOString())
+        .toBe('2026-08-10T05:00:00.000Z');
+      expect(result.summary.weekSold).toBe(200);
+      expect(result.summary.weekCollected).toBe(200);
+      expect(result.summary.todayCollected).toBe(50);
+      expect(result.daily).toHaveLength(1);
+      expect(result.weekly).toHaveLength(1);
+      expect(result.weekly[0].collected).toBe(50);
+      expect(result.summary.periodDays).toBe(1);
+    });
+
+    it('da lo mismo con cualquier período', async () => {
+      for (const period of ['week', 'month', 'year']) {
+        const result = await buildService(data).service.getActivity(period);
+        expect(result.summary.weekCollected).toBe(200);
+      }
     });
   });
 });

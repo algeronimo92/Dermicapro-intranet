@@ -86,8 +86,8 @@ export function metricsMiddleware(req: Request, res: Response, next: NextFunctio
 
 export async function metricsHandler(req: Request, res: Response): Promise<void> {
   // /metrics no está expuesto por el nginx del frontend (sólo proxea /api y
-  // /uploads), pero docker-compose.prod.yml sí publica el puerto 5000, así que
-  // el token es la segunda barrera. Si METRICS_TOKEN no está definido el
+  // /uploads), pero Prometheus y cualquier contenedor de la red llegan directo
+  // al puerto 5000, así que el token es la segunda barrera. Si METRICS_TOKEN no está definido el
   // endpoint queda abierto: úsalo siempre en producción.
   const token = process.env.METRICS_TOKEN;
 

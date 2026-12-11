@@ -1,6 +1,7 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import {
-  TrendingUp, Clock, CheckCircle, BarChart2,
+  TrendingUp, Clock, BarChart2, Package, Undo2, Wallet, ArrowRight,
   Calendar, CalendarDays, CalendarRange,
   ShoppingBag, Banknote, CreditCard, Users,
   Activity, Gauge,
@@ -11,6 +12,10 @@ import { RevenueChart } from './widgets/RevenueChart';
 import { PieChartWidget } from './widgets/PieChartWidget';
 import { NewPatientsChart } from './widgets/NewPatientsChart';
 import { ActivityChart } from './widgets/ActivityChart';
+import { CashBoxToday } from './widgets/CashBoxToday';
+import { DashboardSkeleton } from '../ui/Skeleton';
+import { useChartTheme, formatPEN, formatPENTick } from './widgets/chartTheme';
+import { paymentMethodLabel } from '../../utils/paymentMethods';
 
 const STATUS_LABELS: Record<string, string> = {
   reserved:    'Reservada',
@@ -20,19 +25,7 @@ const STATUS_LABELS: Record<string, string> = {
   no_show:     'No Asistió',
 };
 
-const STATUS_COLORS = ['#3b82f6', '#f59e0b', '#10b981', '#ef4444', '#6b7280'];
 const STATUS_ORDER  = ['reserved', 'in_progress', 'attended', 'cancelled', 'no_show'];
-
-const SERVICE_COLORS  = ['#0F766E', '#6366f1', '#f59e0b', '#ef4444', '#8b5cf6'];
-const PAYMENT_COLORS  = ['#10b981', '#6366f1', '#3b82f6', '#8b5cf6', '#06b6d4'];
-
-const PAYMENT_METHOD_LABELS: Record<string, string> = {
-  cash:     'Efectivo',
-  card:     'Tarjeta',
-  transfer: 'Transferencia',
-  yape:     'Yape',
-  plin:     'Plin',
-};
 
 const MONTH_NAMES = [
   'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
@@ -62,41 +55,47 @@ const formatWeekLabel = (key: string) => {
   return `Semana ${start.getDate()} ${MONTH_NAMES[start.getMonth()]} – ${end.getDate()} ${MONTH_NAMES[end.getMonth()]}`;
 };
 
-/** Eje Y de soles: abrevia los miles para que las marcas no se solapen */
-const formatSolesTick = (value: number) =>
-  Math.abs(value) >= 1000 ? `S/${Math.round(value / 1000)}k` : `S/${value}`;
-
-const ACTIVITY_COLORS = {
-  sold:      '#0F766E',
-  collected: '#10b981',
-  scheduled: '#3b82f6',
-  attended:  '#8b5cf6',
-};
+const formatSolesTick = formatPENTick;
+const formatCount = (value: number) => value.toLocaleString('es-PE');
 
 interface AdminDashboardProps {
   data: AdminDashboardData | null;
   isLoading: boolean;
+  /** El período elegido en el tablero: decide a qué período de Pagos lleva el enlace */
+  period?: 'today' | 'week' | 'month' | 'year';
 }
 
-const computeRevenueTrend = (monthly: Array<{ month: string; amount: number }>) => {
-  if (!monthly || monthly.length < 2) return undefined;
-  const sorted = [...monthly].sort((a, b) => a.month.localeCompare(b.month));
-  const current  = sorted[sorted.length - 1].amount;
-  const previous = sorted[sorted.length - 2].amount;
-  if (previous === 0) return undefined;
-  const change = Math.round(((current - previous) / previous) * 100);
+/** Pagos tiene los mismos periodos hechos salvo el año: ese se abre con las fechas que sumó el servidor */
+const paymentsLink = (
+  period: AdminDashboardProps['period'],
+  financials: AdminDashboardData['financials'],
+): string => {
+  if (period && period !== 'year') return `/payments?period=${period}`;
+  return financials.dateFrom && financials.dateTo
+    ? `/payments?from=${financials.dateFrom}&to=${financials.dateTo}`
+    : '/payments';
+};
+
+/** Con qué período se compara lo cobrado: siempre uno del mismo tamaño */
+const TREND_LABELS: Record<NonNullable<AdminDashboardProps['period']>, string> = {
+  today: 'vs ayer',
+  week: 'vs los 7 días anteriores',
+  month: 'vs el mes anterior',
+  year: 'vs el año anterior',
+};
+
+/** Cuánto subió o bajó lo cobrado frente al período anterior; sin dato anterior no se muestra */
+const computeCollectedTrend = (collected: number, previous: number | undefined) => {
+  if (!previous || previous <= 0) return undefined;
+  const change = Math.round(((collected - previous) / previous) * 100);
   return { value: Math.abs(change), isPositive: change >= 0 };
 };
 
-export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading }) => {
-  if (isLoading) {
-    return (
-      <div className="dashboard-loading">
-        <div className="spinner"></div>
-        <p>Cargando dashboard...</p>
-      </div>
-    );
-  }
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading, period }) => {
+  const chart = useChartTheme();
+  const ACTIVITY_COLORS = chart.series;
+
+  if (isLoading) return <DashboardSkeleton />;
 
   if (!data) {
     return (
@@ -106,24 +105,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
     );
   }
 
-  const formatCurrency = (value: number) =>
-    new Intl.NumberFormat('es-PE', {
-      style: 'currency',
-      currency: 'PEN',
-      minimumFractionDigits: 0,
-    }).format(value);
+  const formatCurrency = formatPEN;
 
-  const revenueTrend = computeRevenueTrend(data.financials.monthlyRevenue);
+  const revenueTrend = computeCollectedTrend(data.financials.collected, data.financials.previousCollected);
 
   // Puede faltar si el backend aún no expone la sección de ritmo
   const activity = data.activity;
 
   // Pie: citas por estado (orden fijo)
   const appointmentStatusPieData = STATUS_ORDER
-    .map((status, i) => {
+    .map((status) => {
       const found = data.appointments.byStatus.find((s) => s.status === status);
       return found
-        ? { name: STATUS_LABELS[status] ?? status, value: found.count, color: STATUS_COLORS[i] }
+        ? { name: STATUS_LABELS[status] ?? status, value: found.count, color: chart.status[status] }
         : null;
     })
     .filter((x): x is NonNullable<typeof x> => x !== null && x.value > 0);
@@ -135,9 +129,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
   }));
 
   // Pie: ingresos por método de pago
-  const paymentMethodPieData = (data.financials.paymentsByMethod ?? []).map((p) => ({
-    name: PAYMENT_METHOD_LABELS[p.method] ?? p.method,
+  // Color fijo por método: así no cambia de color al cambiar de período
+  const PAYMENT_METHOD_COLOR_INDEX: Record<string, number> = { cash: 0, card: 1, yape: 3, plin: 4, transfer: 2 };
+  const paymentMethodPieData = (data.financials.paymentsByMethod ?? []).map((p, i) => ({
+    name: paymentMethodLabel(p.method),
     value: p.amount,
+    color: chart.categorical[PAYMENT_METHOD_COLOR_INDEX[p.method] ?? 5 + (i % 3)],
   }));
 
   return (
@@ -148,59 +145,70 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
         <h2 className="dashboard__section-title">Finanzas</h2>
         <div className="stats-grid stats-grid--4">
           <StatCard
-            title="Ingresos Totales"
-            value={formatCurrency(data.financials.totalRevenue)}
+            title="Cobrado por tratamientos"
+            value={formatCurrency(data.financials.collected)}
             icon={<TrendingUp size={20} />}
             color="success"
             variant="solid"
             trend={revenueTrend}
+            trendLabel={TREND_LABELS[period ?? 'month']}
           />
           <StatCard
-            title="Pendiente"
-            value={formatCurrency(data.financials.pendingRevenue)}
-            icon={<Clock size={20} />}
-            color="warning"
-            variant="soft"
-          />
-          <StatCard
-            title="Pagado"
-            value={formatCurrency(data.financials.paidRevenue)}
-            icon={<CheckCircle size={20} />}
+            title="Ventas de productos"
+            value={formatCurrency(data.financials.productSales)}
+            icon={<Package size={20} />}
             color="primary"
             variant="soft"
           />
           <StatCard
-            title="Tasa de Pago"
-            value={`${data.financials.totalRevenue > 0
-              ? Math.round((data.financials.paidRevenue / data.financials.totalRevenue) * 100)
-              : 0}%`}
-            icon={<BarChart2 size={20} />}
+            title="Dinero devuelto a pacientes"
+            value={`${data.financials.withdrawn > 0 ? '− ' : ''}${formatCurrency(data.financials.withdrawn)}`}
+            icon={<Undo2 size={20} />}
+            color="warning"
+            variant="soft"
+          />
+          <StatCard
+            title="Neto que quedó"
+            value={formatCurrency(data.financials.net)}
+            subtitle="Cobrado + productos − devuelto"
+            icon={<Wallet size={20} />}
             color="info"
             variant="soft"
           />
         </div>
+        <Link className="dashboard__detail-link" to={paymentsLink(period, data.financials)}>
+          Ver detalle en Pagos <ArrowRight size={14} aria-hidden="true" />
+        </Link>
 
         {/* Tendencia ingresos + Métodos de pago */}
         <div className={`dashboard__charts-row${paymentMethodPieData.length === 0 ? ' dashboard__charts-row--full' : ''}`}>
           <RevenueChart
             data={data.financials.monthlyRevenue}
-            title="Tendencia de Ingresos"
-            color="#0F766E"
+            title="Cobrado por tratamientos, por mes"
+            subtitle=""
             height={260}
           />
           {paymentMethodPieData.length > 0 && (
             <div className="dashboard__card dashboard__card--no-margin">
               <PieChartWidget
                 data={paymentMethodPieData}
-                title="Ingresos por Método de Pago"
-                colors={PAYMENT_COLORS}
+                title="Cobrado por método de pago"
                 formatter={formatCurrency}
-                height={220}
+                totalLabel="Cobrado"
+                height={190}
               />
             </div>
           )}
         </div>
       </section>
+
+      {/* ── Caja de hoy: cobrado, dinero devuelto y neto ── */}
+      {data.cashToday && (
+        <section className="dashboard__section">
+          <h2 className="dashboard__section-title">Caja de Hoy</h2>
+          <CashBoxToday cash={data.cashToday} />
+        </section>
+      )}
 
       {/* ── Ritmo diario y semanal ── */}
       {activity && (
@@ -209,7 +217,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
 
           <div className="stats-grid stats-grid--4">
             <StatCard
-              title="Ventas de Hoy"
+              title="Vendido hoy"
               value={formatCurrency(activity.summary.todaySold)}
               subtitle={`Cobrado hoy: ${formatCurrency(activity.summary.todayCollected)}`}
               icon={<Activity size={20} />}
@@ -217,9 +225,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
               variant="solid"
             />
             <StatCard
-              title="Ventas de la Semana"
+              title="Vendido esta semana (lun–hoy)"
               value={formatCurrency(activity.summary.weekSold)}
-              subtitle={`Cobrado: ${formatCurrency(activity.summary.weekCollected)}`}
+              subtitle={`Cobrado esta semana (lun–hoy): ${formatCurrency(activity.summary.weekCollected)}`}
               icon={<CalendarRange size={20} />}
               color="primary"
               variant="soft"
@@ -249,8 +257,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
               title="Ventas por Día"
               subtitle={`Servicios vendidos vs. dinero cobrado — últimos ${activity.summary.dailyRangeDays} días`}
               series={[
-                { key: 'sold',      name: 'Vendido', color: ACTIVITY_COLORS.sold },
-                { key: 'collected', name: 'Cobrado', color: ACTIVITY_COLORS.collected },
+                { key: 'sold',      name: 'Vendido', color: ACTIVITY_COLORS.sold,      formatTotal: formatCurrency },
+                { key: 'collected', name: 'Cobrado', color: ACTIVITY_COLORS.collected, formatTotal: formatCurrency },
               ]}
               xTickFormatter={formatDayTick}
               xLabelFormatter={formatDayLabel}
@@ -267,8 +275,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
               title="Ventas por Semana"
               subtitle="Semanas de lunes a domingo"
               series={[
-                { key: 'sold',      name: 'Vendido', color: ACTIVITY_COLORS.sold },
-                { key: 'collected', name: 'Cobrado', color: ACTIVITY_COLORS.collected },
+                { key: 'sold',      name: 'Vendido', color: ACTIVITY_COLORS.sold,      formatTotal: formatCurrency },
+                { key: 'collected', name: 'Cobrado', color: ACTIVITY_COLORS.collected, formatTotal: formatCurrency },
               ]}
               xTickFormatter={formatWeekTick}
               xLabelFormatter={formatWeekLabel}
@@ -285,8 +293,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
               title="Citas por Día: Agendadas vs. Atendidas"
               subtitle={`Hoy: ${activity.summary.todayScheduled} agendadas, ${activity.summary.todayAttended} atendidas — no incluye canceladas`}
               series={[
-                { key: 'scheduled', name: 'Agendadas', color: ACTIVITY_COLORS.scheduled },
-                { key: 'attended',  name: 'Atendidas', color: ACTIVITY_COLORS.attended },
+                { key: 'scheduled', name: 'Agendadas', color: ACTIVITY_COLORS.scheduled, formatTotal: formatCount },
+                { key: 'attended',  name: 'Atendidas', color: ACTIVITY_COLORS.attended,  formatTotal: formatCount },
               ]}
               xTickFormatter={formatDayTick}
               xLabelFormatter={formatDayLabel}
@@ -348,10 +356,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
           <div className="dashboard__card dashboard__card--centered dashboard__card--no-margin">
             <PieChartWidget
               data={appointmentStatusPieData}
-              title="Distribución de Citas por Estado"
-              colors={appointmentStatusPieData.map((d) => d.color)}
-              donut
-              height={280}
+              title="Distribución de citas por estado"
+              subtitle="Citas del período según su estado actual"
+              totalLabel="Citas"
+              height={220}
             />
           </div>
         )}
@@ -365,7 +373,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
           data={data.patients?.byPeriod ?? []}
           granularity={data.patients?.granularity ?? 'day'}
           total={data.patients?.total ?? 0}
-          color="#6366f1"
           height={240}
         />
       </section>
@@ -394,10 +401,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ data, isLoading 
           <div className="dashboard__card dashboard__card--centered dashboard__card--no-margin">
             <PieChartWidget
               data={topServicesPieData}
-              title="Servicios Más Vendidos"
-              colors={SERVICE_COLORS}
+              title="Servicios más vendidos"
+              subtitle="Participación en el valor vendido"
               formatter={formatCurrency}
-              height={280}
+              totalLabel="Vendido"
+              height={220}
             />
           </div>
         )}

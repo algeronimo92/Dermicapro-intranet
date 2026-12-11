@@ -3,8 +3,9 @@
 // ============================================
 export interface AnalyticsFilters {
   period?: 'today' | 'week' | 'month' | 'year' | 'custom';
-  startDate?: Date;
-  endDate?: Date;
+  /** Solo con `period: 'custom'`: días de la clínica (AAAA-MM-DD), ambos incluidos. */
+  startDate?: string;
+  endDate?: string;
   serviceId?: string;
   salesPersonId?: string;
 }
@@ -65,8 +66,19 @@ export interface FinancialAnalyticsData {
   };
   cashFlow: {
     daily: { date: string; amount: number }[];
-    projected: number;
+    /** Precio de los tratamientos con alguna cita agendada de ahora en adelante, cada uno una sola vez. */
+    futureAppointmentsValue: number;
+    futureAppointmentsTreatments: number;
   };
+  /** El mismo cuadre del periodo que la pantalla Pagos. */
+  periodCash: {
+    collected: number;
+    productSales: number;
+    withdrawn: number;
+    net: number;
+  };
+  /** Los días de la clínica que cubre el periodo, ambos incluidos. */
+  range: { dateFrom: string; dateTo: string };
   accountsReceivable: {
     total: number;
     aging: {

@@ -63,7 +63,7 @@ body {
 
 .btn-primary {
   background-color: var(--color-primary);
-  color: var(--color-bg-primary);
+  color: var(--color-on-primary);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -178,6 +178,27 @@ body {
   margin-bottom: 0;
 }
 
+/* Casillas dentro de una barra de filtros: misma altura que buscador y Select. */
+.filters-row .checkbox-modern {
+  height: var(--control-height);
+  padding: 0 14px;
+  gap: 10px;
+  border-width: 1px;
+  border-radius: var(--radius-xl);
+  flex-shrink: 0;
+}
+
+.filters-row .checkbox-custom {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.filters-row .checkbox-modern input[type="checkbox"]:checked + .checkbox-custom::after {
+  width: 9px;
+  height: 5px;
+}
+
 .search-input {
   flex: 1;
   min-width: 250px;
@@ -273,7 +294,7 @@ body {
 
 .pagination-page.active {
   background-color: var(--color-primary);
-  color: var(--color-bg-primary);
+  color: var(--color-on-primary);
   border-color: var(--color-primary);
 }
 
@@ -504,7 +525,7 @@ body {
 
 .info-banner {
   background-color: var(--color-bg-secondary);
-  color: var(--color-primary-dark);
+  color: var(--color-primary-text);
   padding: 15px 20px;
   border-radius: 6px;
   margin-bottom: 20px;
@@ -574,7 +595,7 @@ body {
 
 .status-reserved {
   background-color: var(--color-bg-secondary);
-  color: var(--color-primary-dark);
+  color: var(--color-primary-text);
 }
 
 .status-in-progress {
@@ -779,7 +800,7 @@ body {
 
 .service-card-meta {
   font-size: 12px;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 /* Responsive Improvements for Forms */
@@ -851,7 +872,7 @@ body {
 .calendar-today-btn {
   padding: 8px 16px;
   background-color: var(--color-primary);
-  color: var(--color-bg-primary);
+  color: var(--color-on-primary);
   border: none;
   border-radius: 4px;
   cursor: pointer;
@@ -907,7 +928,7 @@ body {
 
 .calendar-day.today .calendar-day-number {
   background-color: var(--color-primary);
-  color: var(--color-bg-primary);
+  color: var(--color-on-primary);
   border-radius: 50%;
   width: 28px;
   height: 28px;
@@ -1121,7 +1142,7 @@ body {
 
 .patient-dropdown-create {
   background-color: var(--color-primary);
-  color: var(--color-bg-primary);
+  color: var(--color-on-primary);
   font-weight: 600;
   text-align: center;
   border-radius: 0 0 6px 6px;
@@ -1149,83 +1170,10 @@ body {
 }
 
 /* ========================================
-   CALENDAR V2 - Google Calendar Style
+   VIEW SWITCHER (día / semana / mes)
+   La agenda de citas tiene sus estilos en styles/calendar.css
    ======================================== */
 
-.calendar-container-v2 {
-  background: var(--color-bg-primary);
-  border-radius: var(--radius-xl);
-  border: 1px solid var(--color-border-secondary);
-  box-shadow: var(--shadow-md);
-  overflow: hidden;
-}
-
-/* Toolbar */
-.calendar-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 15px 20px;
-  border-bottom: 1px solid var(--color-border-secondary);
-  background: var(--color-bg-primary);
-}
-
-.calendar-nav-controls {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-}
-
-.btn-today {
-  padding: 8px 16px;
-  border: 1px solid var(--color-border-primary);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-primary);
-  color: var(--color-text-primary);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  cursor: pointer;
-  transition: all var(--transition-base);
-}
-
-.btn-today:hover {
-  background: var(--color-primary-alpha-10);
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-}
-
-.nav-buttons {
-  display: flex;
-  gap: 5px;
-}
-
-.btn-nav {
-  width: 36px;
-  height: 36px;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--color-text-secondary);
-  font-size: 18px;
-  cursor: pointer;
-  transition: background 0.2s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.btn-nav:hover {
-  background: var(--color-bg-tertiary);
-}
-
-.calendar-title-v2 {
-  font-size: 22px;
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-primary);
-  margin: 0;
-}
-
-/* View Switcher — calendar internal (day/week/month) */
 .view-switcher {
   display: inline-flex;
   gap: 0;
@@ -1259,674 +1207,7 @@ body {
   color: var(--color-text-secondary);
 }
 
-.calendar-content {
-  padding: 20px;
-  background: var(--color-bg-primary);
-}
-
-/* ========================================
-   MONTH VIEW
-   ======================================== */
-
-.calendar-month-view {
-  width: 100%;
-}
-
-.calendar-weekdays {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 1px;
-  background: var(--color-border-secondary);
-  margin-bottom: 1px;
-}
-
-.calendar-weekday {
-  background: var(--color-bg-tertiary);
-  padding: 10px;
-  text-align: center;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--color-text-tertiary);
-  text-transform: uppercase;
-}
-
-.calendar-days-grid {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 1px;
-  background: var(--color-border-secondary);
-}
-
-.calendar-day-cell {
-  background: var(--color-bg-primary);
-  min-height: 120px;
-  padding: 8px;
-  position: relative;
-  cursor: pointer;
-  transition: background 0.2s;
-}
-
-.calendar-day-cell:hover {
-  background: var(--color-bg-secondary);
-}
-
-.calendar-day-cell.empty {
-  background: var(--color-bg-secondary);
-  cursor: default;
-}
-
-.calendar-day-cell.today {
-  background: var(--color-bg-secondary);
-}
-
-.day-number {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--color-text-secondary);
-  margin-bottom: 4px;
-}
-
-.calendar-day-cell.today .day-number {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  background: var(--color-primary);
-  color: var(--color-bg-primary);
-  border-radius: 50%;
-}
-
-.day-appointments {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.appointment-item {
-  padding: 4px 6px;
-  border-left: 3px solid var(--apt-color, var(--color-primary));
-  border-radius: var(--radius-sm);
-  background: var(--apt-bg, var(--color-bg-secondary));
-  font-size: 11px;
-  cursor: pointer;
-  transition: background var(--transition-base);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.appointment-item:hover {
-  background: var(--color-bg-tertiary);
-}
-
-.apt-time {
-  font-weight: 600;
-  margin-right: 4px;
-  color: var(--color-text-primary);
-}
-
-.apt-patient {
-  color: var(--color-text-secondary);
-}
-
-.more-appointments {
-  font-size: 11px;
-  color: var(--color-text-secondary);
-  padding: 4px 6px;
-  font-weight: 500;
-}
-
-/* ========================================
-   WEEK VIEW
-   ======================================== */
-
-.calendar-week-view {
-  width: 100%;
-  overflow-x: auto;
-}
-
-.week-header {
-  display: grid;
-  grid-template-columns: 80px repeat(7, 1fr);
-  border-bottom: 1px solid var(--color-border-primary);
-  position: sticky;
-  top: 0;
-  background: var(--color-bg-primary);
-  z-index: 10;
-}
-
-.time-gutter {
-  padding: 10px;
-  text-align: center;
-  font-size: 11px;
-  color: var(--color-text-tertiary);
-  border-right: 1px solid var(--color-border-primary);
-}
-
-.week-day-header {
-  padding: 10px;
-  text-align: center;
-  border-right: 1px solid var(--color-border-primary);
-  cursor: pointer;
-  transition: background var(--transition-base);
-}
-
-.week-day-header:hover {
-  background: var(--color-bg-secondary);
-}
-
-.week-day-header:last-child {
-  border-right: none;
-}
-
-.week-day-header.today {
-  background: var(--color-bg-secondary);
-}
-
-.day-name {
-  font-size: 11px;
-  text-transform: uppercase;
-  color: var(--color-text-tertiary);
-  font-weight: 500;
-  margin-bottom: 4px;
-}
-
-.day-date {
-  font-size: 24px;
-  font-weight: 400;
-  color: var(--color-text-secondary);
-}
-
-.week-day-header.today .day-date {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 46px;
-  height: 46px;
-  background: var(--color-primary);
-  color: var(--color-bg-primary);
-  border-radius: 50%;
-}
-
-.week-grid {
-  display: grid;
-  grid-template-columns: 80px repeat(7, 1fr);
-  position: relative;
-}
-
-.time-column {
-  border-right: 1px solid var(--color-border-primary);
-}
-
-.time-slot {
-  height: 60px;
-  padding: 4px 8px;
-  font-size: 11px;
-  color: var(--color-text-tertiary);
-  border-bottom: 1px solid var(--color-bg-tertiary);
-  text-align: right;
-}
-
-.day-column {
-  position: relative;
-  border-right: 1px solid var(--color-border-primary);
-}
-
-.day-column:last-child {
-  border-right: none;
-}
-
-.day-column.today {
-  background: var(--color-primary-alpha-10);
-}
-
-.hour-slot {
-  height: 60px;
-  border-bottom: 1px solid var(--color-bg-tertiary);
-  position: relative;
-  background-image:
-    linear-gradient(to right, transparent 0%, var(--color-bg-tertiary) 8px, transparent 8px),
-    linear-gradient(to right, transparent 0%, var(--color-border-secondary) 8px, transparent 8px),
-    linear-gradient(to right, transparent 0%, var(--color-bg-tertiary) 8px, transparent 8px);
-  background-size: 100% 1px;
-  background-position: 0 15px, 0 30px, 0 45px;
-  background-repeat: no-repeat;
-}
-
-/* Status color tokens — used by both appointment-block and appointment-item */
-.apt-status-reserved    { --apt-color: var(--color-status-scheduled);   --apt-bg: var(--color-status-scheduled-bg); }
-.apt-status-in-progress { --apt-color: var(--color-status-in-progress); --apt-bg: var(--color-status-in-progress-bg); }
-.apt-status-attended    { --apt-color: var(--color-status-completed);   --apt-bg: var(--color-status-completed-bg); }
-.apt-status-cancelled   { --apt-color: var(--color-status-cancelled);   --apt-bg: var(--color-status-cancelled-bg); }
-.apt-status-no-show     { --apt-color: var(--color-status-no-show);     --apt-bg: var(--color-status-no-show-bg); }
-
-.appointment-block {
-  position: absolute;
-  left: 4px;
-  right: 4px;
-  min-height: 30px;
-  padding: 4px 8px 4px 10px;
-  border-radius: var(--radius-md);
-  border-left: 3px solid var(--apt-color, var(--color-primary));
-  background: var(--apt-bg, var(--color-primary-alpha-10));
-  cursor: pointer;
-  transition: all var(--transition-base);
-  box-shadow: var(--shadow-xs);
-  overflow: hidden;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-
-.appointment-block:hover {
-  box-shadow: var(--shadow-md);
-  transform: scale(1.02);
-  z-index: 10;
-  filter: brightness(0.97);
-}
-
-.appointment-block .apt-time {
-  font-size: 10px;
-  font-weight: var(--font-weight-bold);
-  margin-bottom: 1px;
-  color: var(--apt-color, var(--color-primary));
-  line-height: 1.2;
-}
-
-.appointment-block .apt-title {
-  font-size: 11px;
-  font-weight: var(--font-weight-semibold);
-  margin-bottom: 1px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: 1.2;
-  color: var(--color-text-primary);
-}
-
-.appointment-block .apt-service {
-  font-size: 9px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: 1.2;
-  color: var(--color-text-secondary);
-}
-
-/* Compact appointments (≤ 45 min) — inline layout, service hidden */
-.appointment-block.apt-compact {
-  flex-direction: row;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 6px 2px 8px;
-}
-
-.appointment-block.apt-compact .apt-time {
-  margin-bottom: 0;
-  font-size: 9px;
-  flex-shrink: 0;
-}
-
-.appointment-block.apt-compact .apt-title {
-  margin-bottom: 0;
-  font-size: 10px;
-  flex: 1;
-}
-
-.appointment-block.apt-compact .apt-service {
-  display: none;
-}
-
-/* Drag & Drop Styles */
-.hour-slot.drag-over {
-  background-color: rgba(52, 152, 219, 0.1);
-  border: 2px dashed var(--color-primary);
-}
-
-/* Basic drag cursor */
-.appointment-block[draggable="true"] {
-  cursor: move;
-}
-
-/* Dragging state visual feedback */
-.calendar-container-v2.dragging .appointment-block:not(.dragging-block) {
-  opacity: 0.6;
-}
-
-.calendar-container-v2.dragging .appointment-block.dragging-block {
-  opacity: 0.5;
-  cursor: grabbing;
-}
-
-/* Drag Preview Indicator */
-.drag-preview-indicator {
-  position: absolute;
-  left: 0;
-  right: 0;
-  background-color: rgba(52, 152, 219, 0.2);
-  border: 2px solid var(--color-primary);
-  border-radius: 4px;
-  pointer-events: none;
-  z-index: 100;
-  box-shadow: 0 2px 8px rgba(52, 152, 219, 0.3);
-}
-
-.drag-preview-indicator::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background-color: var(--color-primary);
-  border-radius: 4px 4px 0 0;
-}
-
-.preview-time-label {
-  position: absolute;
-  top: -24px; /* Position above the preview block */
-  left: 0;
-  background-color: var(--color-primary);
-  color: var(--color-bg-primary);
-  padding: 4px 10px;
-  border-radius: 4px;
-  font-size: 12px;
-  font-weight: 600;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
-  white-space: nowrap;
-  z-index: 1000;
-}
-
-/* Hover Helper Indicator for creating new appointments */
-.hover-helper-indicator {
-  position: absolute;
-  left: 0;
-  right: 0;
-  background-color: rgba(46, 204, 113, 0.15);
-  border: 2px dashed var(--color-success);
-  border-radius: 4px;
-  pointer-events: auto;
-  z-index: 50;
-  transition: all 0.15s ease;
-}
-
-.hover-helper-indicator:hover {
-  background-color: rgba(46, 204, 113, 0.25);
-  border-color: var(--color-success);
-}
-
-.helper-time-label {
-  position: absolute;
-  top: 4px;
-  left: 4px;
-  background-color: var(--color-success);
-  color: var(--color-bg-primary);
-  padding: 3px 8px;
-  border-radius: 3px;
-  font-size: 11px;
-  font-weight: 600;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-/* Resize Handles */
-.resize-handle {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 8px;
-  cursor: ns-resize;
-  z-index: 10;
-  transition: background-color 0.2s;
-  pointer-events: none; /* Don't block clicks by default */
-}
-
-/* Enable pointer events on hover */
-.appointment-block:hover .resize-handle {
-  pointer-events: auto;
-}
-
-.resize-handle:hover {
-  background-color: var(--apt-color, var(--color-primary));
-  opacity: 0.25;
-}
-
-.resize-handle-top {
-  top: 0;
-  border-top: 3px solid transparent;
-}
-
-.resize-handle-top:hover {
-  border-top-color: var(--apt-color, var(--color-primary));
-  opacity: 0.6;
-}
-
-.resize-handle-bottom {
-  bottom: 0;
-  border-bottom: 3px solid transparent;
-}
-
-.resize-handle-bottom:hover {
-  border-bottom-color: var(--apt-color, var(--color-primary));
-  opacity: 0.6;
-}
-
-.appointment-block.resizing {
-  pointer-events: none;
-}
-
-/* Resize Preview Indicator */
-.resize-preview-indicator {
-  position: absolute;
-  left: 0;
-  right: 0;
-  border: 2px dashed var(--apt-color, var(--color-primary));
-  border-radius: var(--radius-md);
-  background: var(--apt-bg, var(--color-primary-alpha-10));
-  pointer-events: none;
-  z-index: 100;
-  opacity: 0.75;
-  box-shadow: var(--shadow-sm);
-}
-
-.resize-preview-indicator .preview-time-label {
-  background-color: var(--apt-color, var(--color-primary));
-  color: var(--color-on-primary);
-}
-
-/* ========================================
-   DAY VIEW
-   ======================================== */
-
-.calendar-day-view {
-  width: 100%;
-  max-width: 100%;
-  overflow-x: auto;
-}
-
-.day-header {
-  display: grid;
-  grid-template-columns: 80px 1fr;
-  border-bottom: 1px solid var(--color-border-primary);
-  position: sticky;
-  top: 0;
-  background: var(--color-bg-primary);
-  z-index: 10;
-}
-
-.day-header-info {
-  padding: 15px;
-  text-align: center;
-  background: var(--color-bg-secondary);
-}
-
-.day-header-info .day-name {
-  font-size: 12px;
-  text-transform: uppercase;
-  color: var(--color-text-tertiary);
-  margin-bottom: 6px;
-}
-
-.day-header-info .day-date {
-  font-size: 32px;
-  font-weight: 400;
-  color: var(--color-primary);
-}
-
-.day-grid {
-  display: grid;
-  grid-template-columns: 80px 1fr;
-  position: relative;
-}
-
-.events-column {
-  position: relative;
-  min-height: 1440px;
-}
-
-/* ========================================
-   BLOCKED PAST TIME OVERLAY
-   ======================================== */
-
-.blocked-past-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  background: repeating-linear-gradient(
-    45deg,
-    rgba(156, 163, 175, 0.15),
-    rgba(156, 163, 175, 0.15) 10px,
-    rgba(156, 163, 175, 0.05) 10px,
-    rgba(156, 163, 175, 0.05) 20px
-  );
-  border-bottom: 2px solid var(--color-border-primary);
-  z-index: 3;
-  pointer-events: none;
-  opacity: 0.8;
-}
-
-/* Dark mode overlay */
-[data-theme="dark"] .blocked-past-overlay {
-  background: repeating-linear-gradient(
-    45deg,
-    rgba(75, 85, 99, 0.25),
-    rgba(75, 85, 99, 0.25) 10px,
-    rgba(75, 85, 99, 0.1) 10px,
-    rgba(75, 85, 99, 0.1) 20px
-  );
-  border-bottom-color: var(--color-border-primary);
-}
-
-/* Full day overlay for past days */
-.blocked-past-day-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: repeating-linear-gradient(
-    45deg,
-    rgba(156, 163, 175, 0.2),
-    rgba(156, 163, 175, 0.2) 10px,
-    rgba(156, 163, 175, 0.08) 10px,
-    rgba(156, 163, 175, 0.08) 20px
-  );
-  z-index: 3;
-  pointer-events: none;
-  opacity: 0.9;
-}
-
-[data-theme="dark"] .blocked-past-day-overlay {
-  background: repeating-linear-gradient(
-    45deg,
-    rgba(75, 85, 99, 0.3),
-    rgba(75, 85, 99, 0.3) 10px,
-    rgba(75, 85, 99, 0.12) 10px,
-    rgba(75, 85, 99, 0.12) 20px
-  );
-}
-
-/* Add cursor not-allowed to past day columns */
-.day-column.past-day,
-.events-column.past-day {
-  cursor: not-allowed;
-}
-
-/* ========================================
-   CURRENT TIME INDICATOR
-   ======================================== */
-
-.current-time-indicator {
-  position: absolute;
-  left: 0;
-  right: 0;
-  z-index: 100;
-  pointer-events: none;
-  display: flex;
-  align-items: center;
-}
-
-.time-indicator-dot {
-  position: absolute;
-  left: -6px;
-  width: 12px;
-  height: 12px;
-  background: var(--color-error);
-  border: 2px solid var(--color-bg-primary);
-  border-radius: 50%;
-  box-shadow: 0 0 8px rgba(239, 68, 68, 0.5);
-  animation: pulse-dot 2s ease-in-out infinite;
-}
-
-.time-indicator-line {
-  flex: 1;
-  height: 2px;
-  background: var(--color-error);
-  box-shadow: 0 0 4px rgba(239, 68, 68, 0.3);
-}
-
-.time-indicator-label {
-  position: absolute;
-  left: 12px;
-  top: -20px;
-  background: var(--color-error);
-  color: white;
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-}
-
-@keyframes pulse-dot {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  50% {
-    transform: scale(1.2);
-    opacity: 0.8;
-  }
-}
-
-/* Responsive */
 @media (max-width: 768px) {
-  .calendar-toolbar {
-    flex-direction: column;
-    gap: 10px;
-    align-items: stretch;
-  }
-
-  .calendar-nav-controls {
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-
   .view-switcher {
     width: 100%;
   }
@@ -1935,26 +1216,8 @@ body {
     flex: 1;
     justify-content: center;
   }
-
-  .calendar-title-v2 {
-    font-size: 18px;
-  }
-
-  .week-header,
-  .week-grid,
-  .day-grid,
-  .day-header {
-    grid-template-columns: 60px repeat(7, 120px);
-  }
-
-  .time-gutter {
-    width: 60px;
-  }
-
-  .appointment-block .apt-service {
-    display: none;
-  }
 }
+
 
 /* ========================================
    STATISTICS / STATS CARDS
@@ -2032,7 +1295,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-bg-primary);
+  color: var(--color-on-primary);
   font-weight: bold;
   font-size: 16px;
   z-index: 2;
@@ -2228,7 +1491,7 @@ body {
 
 .btn-icon.btn-primary {
   background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-dark) 100%);
-  color: var(--color-text-inverse);
+  color: var(--color-on-primary);
 }
 
 .btn-icon.btn-success {
@@ -2373,7 +1636,7 @@ body {
 }
 
 .card-icon {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   flex-shrink: 0;
 }
 
@@ -2417,7 +1680,7 @@ body {
 }
 
 .info-value.clickable {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -2425,14 +1688,14 @@ body {
 }
 
 .info-value.clickable:hover {
-  color: var(--color-primary-dark);
+  color: var(--color-primary-text);
   text-decoration: underline;
 }
 
 .info-time {
   font-size: 32px;
   font-weight: 800;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   letter-spacing: -1px;
 }
 
@@ -2483,7 +1746,7 @@ body {
   align-items: center;
   padding: 4px 12px;
   background: linear-gradient(135deg, var(--color-bg-secondary) 0%, var(--color-bg-secondary) 100%);
-  color: var(--color-primary-dark);
+  color: var(--color-primary-text);
   font-size: 12px;
   font-weight: 600;
   border-radius: 8px;
@@ -2513,13 +1776,13 @@ body {
 .total-label {
   font-size: 16px;
   font-weight: 700;
-  color: var(--color-primary-dark);
+  color: var(--color-primary-text);
 }
 
 .total-amount {
   font-size: 28px;
   font-weight: 900;
-  color: var(--color-primary-dark);
+  color: var(--color-primary-text);
   letter-spacing: -1px;
 }
 
@@ -2585,7 +1848,7 @@ body {
   gap: 8px;
   padding: 10px 16px;
   background: var(--color-primary);
-  color: var(--color-bg-primary);
+  color: var(--color-on-primary);
   text-decoration: none;
   border-radius: 10px;
   font-size: 14px;
@@ -2606,7 +1869,7 @@ body {
   gap: 8px;
   padding: 12px 24px;
   background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-dark) 100%);
-  color: var(--color-bg-primary);
+  color: var(--color-on-primary);
   border: none;
   border-radius: 12px;
   font-size: 14px;
@@ -2812,7 +2075,7 @@ body {
 
 .action-btn.primary {
   background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-dark) 100%);
-  color: var(--color-text-inverse);
+  color: var(--color-on-primary);
 }
 
 .action-btn.success {
@@ -2956,7 +2219,7 @@ body {
 .file-upload-button:hover:not(:disabled) {
   border-color: var(--color-primary);
   background: linear-gradient(135deg, var(--color-primary-alpha-10) 0%, var(--color-primary-alpha-10) 100%);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   transform: scale(1.02);
 }
 
@@ -3230,7 +2493,7 @@ body {
 
 .datetime-calendar-nav:hover {
   border-color: var(--color-primary);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   background: var(--color-bg-secondary);
 }
 
@@ -3283,7 +2546,7 @@ body {
 .datetime-calendar-day:hover:not(:disabled):not(.datetime-calendar-day-empty) {
   border-color: var(--color-primary);
   background: var(--color-bg-secondary);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .datetime-calendar-day-empty {
@@ -3294,21 +2557,21 @@ body {
 .datetime-calendar-day-today {
   background: var(--color-primary-alpha-10);
   border-color: var(--color-primary);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-weight: 600;
 }
 
 .datetime-calendar-day-selected {
   background: var(--color-primary);
   border-color: var(--color-primary);
-  color: var(--color-bg-primary);
+  color: var(--color-on-primary);
   font-weight: 600;
 }
 
 .datetime-calendar-day-selected:hover {
   background: var(--color-primary-dark);
   border-color: var(--color-primary-dark);
-  color: var(--color-bg-primary);
+  color: var(--color-on-primary);
 }
 
 .datetime-calendar-day-disabled {
@@ -3612,7 +2875,7 @@ body {
 .treatment-sessions-count {
   font-size: 28px;
   font-weight: 800;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   line-height: 1;
 }
 
@@ -3938,7 +3201,7 @@ body {
 /* Hero Section */
 .patient-hero {
   background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary) 100%);
-  color: var(--color-bg-primary);
+  color: var(--color-on-primary);
   margin: -20px -20px 30px -20px;
   padding: 0;
   box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
@@ -4045,7 +3308,7 @@ body {
 
 .patient-hero-actions .btn {
   background: var(--color-bg-primary);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-weight: 600;
   padding: 12px 24px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
@@ -4165,7 +3428,7 @@ body {
   display: block;
   font-size: 28px;
   font-weight: 700;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   margin-bottom: 6px;
   line-height: 1;
 }
@@ -4625,7 +3888,7 @@ body {
 .view-all-link {
   background: none;
   border: none;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-size: 13px;
   font-weight: 600;
   padding: 12px;
@@ -4638,13 +3901,13 @@ body {
 
 .view-all-link:hover {
   background: var(--color-bg-secondary);
-  color: var(--color-primary-dark);
+  color: var(--color-primary-text);
 }
 
 /* Card Badge */
 .card-badge {
   background: var(--color-primary);
-  color: var(--color-bg-primary);
+  color: var(--color-on-primary);
   font-size: 12px;
   font-weight: 700;
   padding: 4px 10px;
@@ -4659,13 +3922,13 @@ body {
 
 /* Info Links */
 .info-link {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   text-decoration: none;
   transition: color 0.2s;
 }
 
 .info-link:hover {
-  color: var(--color-primary-dark);
+  color: var(--color-primary-text);
   text-decoration: underline;
 }
 

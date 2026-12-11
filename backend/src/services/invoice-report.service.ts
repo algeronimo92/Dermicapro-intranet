@@ -4,13 +4,44 @@ import prisma from '../config/database';
 import { AppError } from '../middlewares/errorHandler';
 
 export const invoiceDocumentTypes = ['Factura', 'Boleta', 'Nota de crédito', 'Nota de débito'] as const;
+/** Tratamientos (insumos de la clínica) o Productos (compras de inventario). */
+export const invoiceCategories = ['treatments', 'products'] as const;
 export const invoiceDate = z.iso.date().refine(value => !value.startsWith('0000-'));
+
+/*
+ * Serie y número del comprobante. Se guardan normalizados porque el índice
+ * único registered_invoices_document_key (emisor, tipo, serie, number_key) es
+ * lo único que impide registrar dos veces la misma factura y duplicar su stock:
+ * «f001», «F 001» y «F001» tienen que ser la misma serie, y «00012345» el mismo
+ * número que «12345».
+ */
+export const SERIES_RE = /^[A-Z0-9]{1,4}$/;
+export const NUMBER_RE = /^\d{1,10}$/;
+
+/** Serie en mayúsculas y sin espacios ni guiones; undefined si no es de 1 a 4 letras o dígitos. */
+export function normalizeSeries(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const series = value.replace(/[\s-]+/g, '').toUpperCase();
+  return SERIES_RE.test(series) ? series : undefined;
+}
+
+/** Número tal como se imprime (con sus ceros), sólo dígitos; undefined si no es de 1 a 10 dígitos. */
+export function normalizeNumber(value: unknown): string | undefined {
+  const raw = typeof value === 'number' && Number.isInteger(value) && value >= 0 ? String(value) : value;
+  if (typeof raw !== 'string') return undefined;
+  const number = raw.replace(/^\s*(?:n[°º.]?|nro\.?)\s*/i, '').replace(/\s+/g, '');
+  return NUMBER_RE.test(number) ? number : undefined;
+}
+
+/** Clave de comparación: el número sin ceros a la izquierda («00012345» = «12345»). */
+export const numberKeyOf = (number: string): string => number.replace(/^0+(?=\d)/, '');
 
 const queryInput = z.object({
   page: z.coerce.number().int().min(1).max(100000).default(1),
   search: z.string().trim().max(200).default(''),
   currency: z.enum(['PEN', 'USD']).optional(),
   documentType: z.enum(invoiceDocumentTypes).optional(),
+  category: z.enum(invoiceCategories).optional(),
   dateFrom: invoiceDate.optional(),
   dateTo: invoiceDate.optional(),
 }).refine(value => !value.dateFrom || !value.dateTo || value.dateFrom <= value.dateTo, {
@@ -25,10 +56,29 @@ export function parseInvoiceQuery(query: unknown): InvoiceQuery {
   return result.data;
 }
 
+/**
+ * Buscar «F001-45871», «F001 45871», «F001» o «45871» encuentra el comprobante
+ * por su serie y número (el número por su clave, sin ceros a la izquierda).
+ */
+function documentNumberSearch(search: string): Prisma.RegisteredInvoiceWhereInput[] {
+  const pair = /^([A-Za-z0-9]{1,4})[\s-]+(\d{1,10})$/.exec(search.trim());
+  if (pair) {
+    const series = normalizeSeries(pair[1]);
+    return series ? [{ series, numberKey: numberKeyOf(pair[2]) }] : [];
+  }
+  const filters: Prisma.RegisteredInvoiceWhereInput[] = [];
+  const series = normalizeSeries(search);
+  if (series && /\D/.test(series)) filters.push({ series });
+  const number = normalizeNumber(search);
+  if (number) filters.push({ numberKey: numberKeyOf(number) });
+  return filters;
+}
+
 export function invoiceWhere(query: InvoiceQuery): Prisma.RegisteredInvoiceWhereInput {
   return {
     currency: query.currency,
     documentType: query.documentType,
+    category: query.category,
     issueDate: {
       gte: query.dateFrom ? new Date(query.dateFrom) : undefined,
       lte: query.dateTo ? new Date(query.dateTo) : undefined,
@@ -36,6 +86,7 @@ export function invoiceWhere(query: InvoiceQuery): Prisma.RegisteredInvoiceWhere
     OR: query.search ? [
       { issuerName: { contains: query.search, mode: 'insensitive' } },
       { issuerRuc: { contains: query.search } },
+      ...documentNumberSearch(query.search),
     ] : undefined,
   };
 }

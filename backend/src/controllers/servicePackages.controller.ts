@@ -1,7 +1,22 @@
 import { Request, Response } from 'express';
-import { logUnexpectedError } from '../middlewares/errorHandler';
+import { AppError, logUnexpectedError } from '../middlewares/errorHandler';
 import prisma from '../config/database';
-import { validateCommissionFields } from './services.controller';
+import { parseCabinCommissions, parsePackageCommission, touchesCommission } from '../services/commission.service';
+import { lockServiceCatalog, resolvePackagePricing, touchesPricing } from '../services/servicePackagePricing';
+
+/**
+ * Precio por sesión del servicio, con el turno tomado: el paquete se guarda con
+ * esa copia y nadie puede cambiarla en el servicio hasta que termine.
+ */
+async function lockedServiceUnitPrice(
+  tx: Parameters<typeof lockServiceCatalog>[0],
+  serviceId: string,
+): Promise<number | null> {
+  await lockServiceCatalog(tx, serviceId);
+  const service = await tx.service.findUnique({ where: { id: serviceId }, select: { unitPrice: true } });
+  if (!service) throw new AppError('Servicio no encontrado', 404);
+  return service.unitPrice === null ? null : Number(service.unitPrice);
+}
 
 export const getPackagesByService = async (req: Request, res: Response) => {
   try {
@@ -26,45 +41,29 @@ export const getPackagesByService = async (req: Request, res: Response) => {
 export const createPackage = async (req: Request, res: Response) => {
   try {
     const { serviceId } = req.params;
-    const { sessions, price, label, isActive, commissionType, commissionRate, commissionFixedAmount } = req.body;
+    const { label, isActive } = req.body;
 
-    const service = await prisma.service.findUnique({ where: { id: serviceId } });
-    if (!service) {
-      return res.status(404).json({ message: 'Servicio no encontrado' });
-    }
+    const servicePackage = await prisma.$transaction(async (tx) => {
+      const pricing = resolvePackagePricing(req.body, await lockedServiceUnitPrice(tx, serviceId));
+      // La comisión es de este paquete: va completa, no se hereda del servicio.
+      const commission = { ...parsePackageCommission(req.body), ...parseCabinCommissions(req.body) };
 
-    if (price === undefined || price === null) {
-      return res.status(400).json({ message: 'El precio es requerido' });
-    }
-
-    if (price < 0) {
-      return res.status(400).json({ message: 'El precio debe ser mayor o igual a 0' });
-    }
-
-    if (sessions !== undefined && sessions < 1) {
-      return res.status(400).json({ message: 'El número de sesiones debe ser al menos 1' });
-    }
-
-    const commissionError = validateCommissionFields(req.body);
-    if (commissionError) {
-      return res.status(400).json({ message: commissionError });
-    }
-
-    const servicePackage = await prisma.servicePackage.create({
-      data: {
-        serviceId,
-        sessions: sessions || 1,
-        price,
-        label: label || null,
-        isActive: isActive !== undefined ? isActive : true,
-        commissionType: commissionType || null,
-        commissionRate: commissionRate !== undefined ? commissionRate : null,
-        commissionFixedAmount: commissionFixedAmount !== undefined ? commissionFixedAmount : null,
-      }
+      return tx.servicePackage.create({
+        data: {
+          serviceId,
+          ...pricing,
+          label: label || null,
+          isActive: isActive !== undefined ? isActive : true,
+          ...commission,
+        }
+      });
     });
 
     return res.status(201).json(servicePackage);
   } catch (error: any) {
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({ message: error.message });
+    }
     logUnexpectedError(req, error);
     return res.status(500).json({ message: 'Error al crear paquete', error: error.message });
   }
@@ -73,42 +72,46 @@ export const createPackage = async (req: Request, res: Response) => {
 export const updatePackage = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { sessions, price, label, isActive, commissionType, commissionRate, commissionFixedAmount } = req.body;
+    const { label, isActive } = req.body;
 
     const existingPackage = await prisma.servicePackage.findUnique({ where: { id } });
     if (!existingPackage) {
       return res.status(404).json({ message: 'Paquete no encontrado' });
     }
 
-    if (price !== undefined && price < 0) {
-      return res.status(400).json({ message: 'El precio debe ser mayor o igual a 0' });
-    }
+    // Sólo se revisa lo que la petición toca: activar o renombrar un paquete no
+    // debe fallar por su precio ni por su comisión. Si toca la comisión, llega
+    // completa (ya no hay un "vacío = hereda del servicio").
+    const commission = {
+      ...(touchesCommission(req.body) ? parsePackageCommission(req.body) : {}),
+      // Los cuadros de cabina: cada uno sólo si la petición lo trae.
+      ...parseCabinCommissions(req.body),
+    };
 
-    if (sessions !== undefined && sessions < 1) {
-      return res.status(400).json({ message: 'El número de sesiones debe ser al menos 1' });
-    }
+    const servicePackage = await prisma.$transaction(async (tx) => {
+      const pricing = touchesPricing(req.body)
+        ? resolvePackagePricing(req.body, await lockedServiceUnitPrice(tx, existingPackage.serviceId), {
+            sessions: existingPackage.sessions,
+            price: Number(existingPackage.price),
+          })
+        : {};
 
-    const commissionError = validateCommissionFields(req.body);
-    if (commissionError) {
-      return res.status(400).json({ message: commissionError });
-    }
-
-    const servicePackage = await prisma.servicePackage.update({
-      where: { id },
-      data: {
-        sessions,
-        price,
-        label: label !== undefined ? label : undefined,
-        isActive,
-        // null explícito borra el override y vuelve a heredar del Service padre
-        commissionType: commissionType !== undefined ? commissionType : undefined,
-        commissionRate: commissionRate !== undefined ? commissionRate : undefined,
-        commissionFixedAmount: commissionFixedAmount !== undefined ? commissionFixedAmount : undefined,
-      }
+      return tx.servicePackage.update({
+        where: { id },
+        data: {
+          ...pricing,
+          label: label !== undefined ? label : undefined,
+          isActive,
+          ...commission,
+        }
+      });
     });
 
     return res.json(servicePackage);
   } catch (error: any) {
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({ message: error.message });
+    }
     logUnexpectedError(req, error);
     return res.status(500).json({ message: 'Error al actualizar paquete', error: error.message });
   }
@@ -152,13 +155,28 @@ export const restorePackage = async (req: Request, res: Response) => {
       return res.status(400).json({ message: 'El paquete no está eliminado' });
     }
 
-    const servicePackage = await prisma.servicePackage.update({
-      where: { id },
-      data: { deletedAt: null }
+    // Mientras estuvo eliminado no siguió los cambios de precio del servicio:
+    // vuelve con el precio por sesión de hoy, y sólo si su precio aún cabe.
+    const servicePackage = await prisma.$transaction(async (tx) => {
+      const unitPrice = await lockedServiceUnitPrice(tx, existingPackage.serviceId);
+      const pricing = unitPrice === null
+        ? {}
+        : resolvePackagePricing({}, unitPrice, {
+            sessions: existingPackage.sessions,
+            price: Number(existingPackage.price),
+          });
+
+      return tx.servicePackage.update({
+        where: { id },
+        data: { ...pricing, deletedAt: null }
+      });
     });
 
     return res.json(servicePackage);
   } catch (error: any) {
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({ message: error.message });
+    }
     logUnexpectedError(req, error);
     return res.status(500).json({ message: 'Error al restaurar paquete', error: error.message });
   }

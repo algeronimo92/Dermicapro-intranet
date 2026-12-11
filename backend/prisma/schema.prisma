@@ -33,11 +33,11 @@ enum PaymentMethod {
 }
 
 enum CommissionStatus {
-  pending      // Generada, esperando aprobación
-  approved     // Aprobada, lista para pagar
-  paid         // Pagada
-  cancelled    // Cancelada
-  rejected     // Rechazada
+  pending // Generada, esperando aprobación
+  approved // Aprobada, lista para pagar
+  paid // Pagada
+  cancelled // Cancelada
+  rejected // Rechazada
 }
 
 enum PaymentOrderStatus {
@@ -69,49 +69,93 @@ model Role {
 }
 
 model User {
-  id           String    @id @default(uuid())
-  email        String    @unique
-  passwordHash String    @map("password_hash")
-  pinHash           String? @map("pin_hash")
-  pinFailedAttempts Int     @default(0) @map("pin_failed_attempts")
-  firstName    String    @map("first_name")
-  lastName     String    @map("last_name")
-  roleId       String?   @map("role_id")
-  sex          Sex?
-  dateOfBirth  DateTime? @map("date_of_birth")
+  id                 String    @id @default(uuid())
+  email              String    @unique
+  passwordHash       String    @map("password_hash")
+  pinHash            String?   @map("pin_hash")
+  pinFailedAttempts  Int       @default(0) @map("pin_failed_attempts")
+  firstName          String    @map("first_name")
+  lastName           String    @map("last_name")
+  roleId             String?   @map("role_id")
+  sex                Sex?
+  dateOfBirth        DateTime? @map("date_of_birth")
   isActive           Boolean   @default(true) @map("is_active")
   mustChangePassword Boolean   @default(false) @map("must_change_password")
+  /// Los tokens emitidos antes de esta fecha dejan de valer (p. ej. al restablecer la contraseña).
+  sessionsRevokedAt  DateTime? @map("sessions_revoked_at")
   themeMode          String    @default("auto") @map("theme_mode")
   photoUrl           String?   @map("photo_url")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
 
   // Relations
-  role                       Role?                @relation(fields: [roleId], references: [id])
-  patientsCreated            Patient[]            @relation("PatientCreatedBy")
-  patientPasswordsSet        Patient[]            @relation("PatientPasswordSetByStaff")
-  ordersCreated              ServiceInstance[]            @relation("OrderCreatedBy")
-  ordersConcluded            ServiceInstance[]            @relation("OrderConcludedBy")
-  appointmentsCreated        Appointment[]        @relation("AppointmentCreatedBy")
-  appointmentsAttended       Appointment[]        @relation("AppointmentAttendedBy")
+  role                       Role?                       @relation(fields: [roleId], references: [id])
+  patientsCreated            Patient[]                   @relation("PatientCreatedBy")
+  patientPasswordsSet        Patient[]                   @relation("PatientPasswordSetByStaff")
+  ordersCreated              ServiceInstance[]           @relation("OrderCreatedBy")
+  ordersConcluded            ServiceInstance[]           @relation("OrderConcludedBy")
+  appointmentsCreated        Appointment[]               @relation("AppointmentCreatedBy")
+  appointmentsAttended       Appointment[]               @relation("AppointmentAttendedBy")
   patientRecords             PatientRecord[]
-  commissions                Commission[]         @relation("SalesPersonCommissions")
-  commissionsApproved        Commission[]         @relation("CommissionApprovals")
-  commissionsPaid            Commission[]         @relation("CommissionPayments")
+  commissions                Commission[]                @relation("SalesPersonCommissions")
+  commissionsApproved        Commission[]                @relation("CommissionApprovals")
+  commissionsPaid            Commission[]                @relation("CommissionPayments")
+  commissionsCreated         Commission[]                @relation("CommissionCreatedBy")
+  appointmentInterestsSold   AppointmentInterest[]       @relation("AppointmentInterestSeller")
   invoicesRegistered         RegisteredInvoice[]
-  paymentOrdersCreated       PaymentOrder[]       @relation("PaymentOrderCreatedBy")
-  paymentOrdersCancelled     PaymentOrder[]       @relation("PaymentOrderCancelledBy")
-  paymentsCreated            Payment[]            @relation("PaymentCreatedBy")
-  paymentsVoided             Payment[]            @relation("PaymentVoidedBy")
-  appointmentServicesDeleted Session[] @relation("AppointmentSessionDeletedBy")
-  appointmentNotesCreated    AppointmentNote[]    @relation("AppointmentNoteCreatedBy")
-  appointmentAttendeesAs     AppointmentAttendee[] @relation("AttendeeUser")
-  appointmentAttendeesAdded  AppointmentAttendee[] @relation("AttendeeAddedBy")
+  paymentOrdersCreated       PaymentOrder[]              @relation("PaymentOrderCreatedBy")
+  paymentOrdersCancelled     PaymentOrder[]              @relation("PaymentOrderCancelledBy")
+  paymentsCreated            Payment[]                   @relation("PaymentCreatedBy")
+  paymentsVoided             Payment[]                   @relation("PaymentVoidedBy")
+  appointmentServicesDeleted Session[]                   @relation("AppointmentSessionDeletedBy")
+  appointmentNotesCreated    AppointmentNote[]           @relation("AppointmentNoteCreatedBy")
+  appointmentAttendeesAs     AppointmentAttendee[]       @relation("AttendeeUser")
+  appointmentAttendeesAdded  AppointmentAttendee[]       @relation("AttendeeAddedBy")
+  productsCreated            Product[]                   @relation("ProductCreatedBy")
+  inventoryMovements         InventoryMovement[]         @relation("InventoryMovementCreatedBy")
+  purchasesCreated           Purchase[]                  @relation("PurchaseCreatedBy")
+  supplierReturnsCreated     SupplierReturn[]            @relation("SupplierReturnCreatedBy")
+  stockCountsCreated         StockCount[]                @relation("StockCountCreatedBy")
+  stockCountDraft            StockCountDraft?
+  productChanges             ProductChange[]             @relation("ProductChangeBy")
+  supplierReturnFollowups    SupplierReturnFollowup[]    @relation("SupplierReturnFollowupBy")
+  productInvoiceAliases      ProductInvoiceAlias[]       @relation("ProductInvoiceAliasBy")
+  passwordResetTokens        PasswordResetToken[]
+  packageAdjustmentsCreated  ServiceInstanceAdjustment[] @relation("PackageAdjustmentCreatedBy")
+  balanceWithdrawalsCreated  BalanceWithdrawal[]         @relation("BalanceWithdrawalCreatedBy")
+  balanceWithdrawalsVoided   BalanceWithdrawal[]         @relation("BalanceWithdrawalVoidedBy")
+  appointmentChanges         AppointmentChange[]         @relation("AppointmentChangeBy")
+
+  goldenOfferSales GoldenOfferSale[] @relation("GoldenOfferSoldBy")
+
+  productSalesCreated            ProductSale[]           @relation("ProductSaleCreatedBy")
+  productSalesSold               ProductSale[]           @relation("ProductSaleSeller")
+  productSalesVoided             ProductSale[]           @relation("ProductSaleVoidedBy")
+  productSaleCommissions         ProductSaleCommission[] @relation("ProductSaleCommissionSeller")
+  productSaleCommissionsApproved ProductSaleCommission[] @relation("ProductSaleCommissionApprovedBy")
+  productSaleCommissionsPaid     ProductSaleCommission[] @relation("ProductSaleCommissionPaidBy")
   integrationTokensCreated   IntegrationConfig[]  @relation("IntegrationTokenCreatedBy")
   integrationFallbackFor     IntegrationConfig[]  @relation("IntegrationFallbackUser")
 
   @@index([roleId], map: "users_role_id_idx")
   @@map("users")
+}
+
+/// Enlace de "¿Olvidaste tu contraseña?". Sólo se guarda el SHA-256 del token;
+/// el token en claro viaja únicamente en el correo.
+model PasswordResetToken {
+  id          String    @id @default(uuid())
+  userId      String    @map("user_id")
+  tokenHash   String    @unique @map("token_hash")
+  expiresAt   DateTime  @map("expires_at")
+  usedAt      DateTime? @map("used_at")
+  requestedIp String?   @map("requested_ip")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
 }
 
 model Patient {
@@ -130,8 +174,8 @@ model Patient {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
-  photoUrl             String?   @map("photo_url")
-  accountBalance       Decimal   @default(0.00) @map("account_balance") @db.Decimal(10, 2)
+  photoUrl       String? @map("photo_url")
+  accountBalance Decimal @default(0.00) @map("account_balance") @db.Decimal(10, 2)
 
   // Portal de Pacientes - Campos de Autenticación
   passwordHash         String?   @map("password_hash") // Bcrypt hash (creado por staff)
@@ -141,13 +185,18 @@ model Patient {
   passwordSetAt        DateTime? @map("password_set_at") // Cuándo se creó/cambió la contraseña
 
   // Relations
-  createdBy          User            @relation("PatientCreatedBy", fields: [createdById], references: [id])
-  passwordSetByStaff User?           @relation("PatientPasswordSetByStaff", fields: [passwordSetByStaffId], references: [id])
+  createdBy          User                        @relation("PatientCreatedBy", fields: [createdById], references: [id])
+  passwordSetByStaff User?                       @relation("PatientPasswordSetByStaff", fields: [passwordSetByStaffId], references: [id])
   orders             ServiceInstance[]
   appointments       Appointment[]
   patientRecords     PatientRecord[]
   paymentOrders      PaymentOrder[]
   payments           Payment[]
+  packageAdjustments ServiceInstanceAdjustment[]
+  balanceWithdrawals BalanceWithdrawal[]
+
+  goldenOfferSales GoldenOfferSale[]
+  productSales     ProductSale[]
 
   @@index([createdById], map: "patients_created_by_id_idx")
   @@index([passwordSetByStaffId], map: "patients_password_set_by_staff_id_idx")
@@ -165,16 +214,26 @@ model Service {
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime  @updatedAt @map("updated_at")
 
-  // Commission settings (default; ServicePackage puede sobreescribir)
-  commissionType        String?   @default("percentage") @map("commission_type") // 'percentage' o 'fixed'
-  commissionRate        Decimal?  @map("commission_rate") @db.Decimal(5, 4) // Porcentaje de comisión (ej: 0.1000 = 10%)
-  commissionFixedAmount Decimal?  @map("commission_fixed_amount") @db.Decimal(10, 2) // Monto fijo de comisión
-  commissionNotes       String?   @map("commission_notes") // Notas sobre la comisión de este servicio
+  /// Precio de una sesión suelta, sin descuento de paquete. Es del servicio:
+  /// ningún paquete suyo puede costar más que sus sesiones a este precio, y con
+  /// él se valoran las sesiones hechas cuando un tratamiento se deja a medias.
+  /// Null sólo en un servicio que todavía no lo tiene (no admite paquetes).
+  unitPrice Decimal? @map("unit_price") @db.Decimal(10, 2)
+
+  /// OBSOLETO: la comisión es de cada paquete (ServicePackage). Estas columnas
+  /// no se leen ni se escriben; siguen en la tabla porque el despliegue es
+  /// blue-green y la versión anterior aún las lee. Se borran en un despliegue
+  /// posterior al de 20261202010000_service_unit_price_package_commission.
+  commissionType        String?  @default("percentage") @map("commission_type")
+  commissionRate        Decimal? @map("commission_rate") @db.Decimal(5, 4)
+  commissionFixedAmount Decimal? @map("commission_fixed_amount") @db.Decimal(10, 2)
+  commissionNotes       String?  @map("commission_notes")
 
   // Relations
-  packages         ServicePackage[]
-  serviceInstances ServiceInstance[]
-  commissions      Commission[]
+  packages             ServicePackage[]
+  serviceInstances     ServiceInstance[]
+  commissions          Commission[]
+  appointmentInterests AppointmentInterest[]
 
   @@index([deletedAt, name], map: "services_deleted_at_name_idx")
   @@index([isActive, deletedAt, name], map: "services_active_lookup_idx")
@@ -186,54 +245,100 @@ model ServicePackage {
   serviceId String    @map("service_id")
   sessions  Int
   price     Decimal   @db.Decimal(10, 2)
+  /// Copia de Service.unitPrice (precio de una sesión suelta). El dato es del
+  /// servicio; la copia existe para que la base pueda exigir con un CHECK que
+  /// el paquete no cueste más que sus sesiones sueltas
+  /// (unit_price * sessions >= price) y es la que se fotografía al vender. La
+  /// mantiene el API: al guardar el servicio se actualiza en sus paquetes
+  /// vigentes; un paquete eliminado conserva la suya hasta que se restaura.
+  unitPrice Decimal   @map("unit_price") @db.Decimal(10, 2)
   label     String? // ej. "x6", "Paquete Premium"
   isActive  Boolean   @default(true) @map("is_active")
   deletedAt DateTime? @map("deleted_at")
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime  @updatedAt @map("updated_at")
 
-  // Override de comisión: si commissionType es null, hereda el bloque completo del Service padre
+  /// Comisión del paquete: 'percentage' (commissionRate, 0.1000 = 10 % del
+  /// precio final) o 'fixed' (commissionFixedAmount en soles). El API la exige
+  /// completa; 0 es «no paga comisión». Las columnas siguen siendo nullable
+  /// sólo porque la versión anterior aún podía crear paquetes sin ella: un
+  /// paquete sin tipo no paga comisión.
   commissionType        String?  @map("commission_type")
   commissionRate        Decimal? @map("commission_rate") @db.Decimal(5, 4)
   commissionFixedAmount Decimal? @map("commission_fixed_amount") @db.Decimal(10, 2)
 
+  /// Las tres columnas de arriba son el cuadro de VENDEDORES (rol sales).
+  /// El personal de cabina (médico, asistentes y administración) tiene dos
+  /// cuadros propios, con la misma forma: «por cambio» (cambió el servicio de
+  /// interés de la cita por este paquete; quien separó la cita también
+  /// comisiona) y «por venta» (vendió este paquete). Sin tipo = no paga.
+  /// Qué cuadro se aplica: commissionSchemeFor en services/commission.service.ts.
+  cabinChangeCommissionType        String?  @map("cabin_change_commission_type")
+  cabinChangeCommissionRate        Decimal? @map("cabin_change_commission_rate") @db.Decimal(5, 4)
+  cabinChangeCommissionFixedAmount Decimal? @map("cabin_change_commission_fixed_amount") @db.Decimal(10, 2)
+  cabinSaleCommissionType          String?  @map("cabin_sale_commission_type")
+  cabinSaleCommissionRate          Decimal? @map("cabin_sale_commission_rate") @db.Decimal(5, 4)
+  cabinSaleCommissionFixedAmount   Decimal? @map("cabin_sale_commission_fixed_amount") @db.Decimal(10, 2)
+
   // Relations
-  service          Service           @relation(fields: [serviceId], references: [id])
-  serviceInstances ServiceInstance[]
-  commissions      Commission[]
+  service              Service                     @relation(fields: [serviceId], references: [id])
+  serviceInstances     ServiceInstance[]
+  commissions          Commission[]
+  appointmentInterests AppointmentInterest[]
+  adjustmentsBefore    ServiceInstanceAdjustment[] @relation("PackageAdjustmentPackageBefore")
+  adjustmentsAfter     ServiceInstanceAdjustment[] @relation("PackageAdjustmentPackageAfter")
+
+  goldenOfferItems GoldenOfferItem[]
 
   @@index([serviceId, isActive, deletedAt], map: "service_packages_service_lookup_idx")
   @@map("service_packages")
 }
 
 model ServiceInstance {
-  id                String    @id @default(uuid())
-  patientId         String    @map("patient_id")
-  serviceId         String    @map("service_id")
-  servicePackageId  String    @map("service_package_id")
-  totalSessions     Int       @map("total_sessions")
-  completedSessions Int       @default(0) @map("completed_sessions")
-  originalPrice     Decimal   @map("original_price") @db.Decimal(10, 2)
-  discount          Decimal   @default(0) @map("discount") @db.Decimal(10, 2)
-  finalPrice        Decimal   @map("final_price") @db.Decimal(10, 2)
-  notes             String?
-  paymentOrderId    String?   @map("payment_order_id")
-  concludedAt       DateTime? @map("concluded_at")   // Tratamiento concluido antes de completar todas las sesiones
-  concludedById     String?   @map("concluded_by_id")
-  concludeReason    String?   @map("conclude_reason")
-  createdById       String    @map("created_by_id")
-  createdAt         DateTime  @default(now()) @map("created_at")
-  updatedAt         DateTime  @updatedAt @map("updated_at")
+  id                     String    @id @default(uuid())
+  patientId              String    @map("patient_id")
+  serviceId              String    @map("service_id")
+  servicePackageId       String    @map("service_package_id")
+  totalSessions          Int       @map("total_sessions")
+  completedSessions      Int       @default(0) @map("completed_sessions")
+  originalPrice          Decimal   @map("original_price") @db.Decimal(10, 2)
+  discount               Decimal   @default(0) @map("discount") @db.Decimal(10, 2)
+  finalPrice             Decimal   @map("final_price") @db.Decimal(10, 2)
+  /// Foto de ServicePackage.unitPrice. 'sale' = tomada al vender; 'backfill' =
+  /// venta anterior a la columna, tomada del catálogo de ese día. Null sólo en
+  /// lo vendido por la versión anterior durante un despliegue.
+  unitSessionPrice       Decimal?  @map("unit_session_price") @db.Decimal(10, 2)
+  unitSessionPriceSource String?   @map("unit_session_price_source")
+  notes                  String?
+  paymentOrderId         String?   @map("payment_order_id")
+  concludedAt            DateTime? @map("concluded_at") // Tratamiento concluido antes de completar todas las sesiones
+  concludedById          String?   @map("concluded_by_id")
+  concludeReason         String?   @map("conclude_reason")
+  /// 'booking' = lo vendió quien separó la cita (comisión automática al atender
+  /// la primera sesión). 'upsell' = lo agregó el personal de cabina a una cita
+  /// ajena: no genera comisión sola, se registra a mano y la aprueba administración.
+  saleOrigin             String    @default("booking") @map("sale_origin")
+  createdById            String    @map("created_by_id")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
 
   // Relations
-  patient             Patient              @relation(fields: [patientId], references: [id])
-  service             Service              @relation(fields: [serviceId], references: [id])
-  servicePackage      ServicePackage       @relation(fields: [servicePackageId], references: [id])
-  createdBy           User                 @relation("OrderCreatedBy", fields: [createdById], references: [id])
-  concludedBy         User?                @relation("OrderConcludedBy", fields: [concludedById], references: [id])
-  paymentOrder        PaymentOrder?        @relation(fields: [paymentOrderId], references: [id])
-  appointmentServices Session[]
-  commissions         Commission[]
+  patient              Patient                     @relation(fields: [patientId], references: [id])
+  service              Service                     @relation(fields: [serviceId], references: [id])
+  servicePackage       ServicePackage              @relation(fields: [servicePackageId], references: [id])
+  createdBy            User                        @relation("OrderCreatedBy", fields: [createdById], references: [id])
+  concludedBy          User?                       @relation("OrderConcludedBy", fields: [concludedById], references: [id])
+  paymentOrder         PaymentOrder?               @relation(fields: [paymentOrderId], references: [id])
+  appointmentServices  Session[]
+  commissions          Commission[]
+  adjustments          ServiceInstanceAdjustment[]
+  appointmentInterests AppointmentInterest[]
+
+  /// Venta de golden offer de la que salió este paquete (null = venta normal).
+  goldenOfferSaleId String?          @map("golden_offer_sale_id")
+  /// Es el regalo de esa golden offer: va en S/ 0 y no genera comisión.
+  isGift            Boolean          @default(false) @map("is_gift")
+  goldenOfferSale   GoldenOfferSale? @relation(fields: [goldenOfferSaleId], references: [id])
 
   @@index([patientId, createdAt(sort: Desc)], map: "service_instances_patient_created_at_idx")
   @@index([serviceId], map: "service_instances_service_id_idx")
@@ -241,20 +346,21 @@ model ServiceInstance {
   @@index([createdById], map: "service_instances_created_by_id_idx")
   @@index([concludedById], map: "service_instances_concluded_by_id_idx")
   @@index([paymentOrderId], map: "service_instances_payment_order_id_idx")
+  @@index([goldenOfferSaleId], map: "service_instances_golden_offer_sale_id_idx")
   @@map("service_instances")
 }
 
 model Appointment {
-  id                    String            @id @default(uuid())
-  patientId             String            @map("patient_id")
-  scheduledDate         DateTime          @map("scheduled_date")
-  durationMinutes       Int               @default(60) @map("duration_minutes")
-  status                AppointmentStatus @default(reserved)
-  createdById           String            @map("created_by_id")
-  attendedById          String?           @map("attended_by_id")
-  attendedAt            DateTime?         @map("attended_at")
-  createdAt             DateTime          @default(now()) @map("created_at")
-  updatedAt             DateTime          @updatedAt @map("updated_at")
+  id              String            @id @default(uuid())
+  patientId       String            @map("patient_id")
+  scheduledDate   DateTime          @map("scheduled_date")
+  durationMinutes Int               @default(60) @map("duration_minutes")
+  status          AppointmentStatus @default(reserved)
+  createdById     String            @map("created_by_id")
+  attendedById    String?           @map("attended_by_id")
+  attendedAt      DateTime?         @map("attended_at")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
   // Cita creada por un sistema externo (hoy solo 'crm'). externalId es el
   // identificador de la cita en ese sistema: repetir el envío devuelve esta
   // misma cita en vez de duplicarla.
@@ -262,15 +368,21 @@ model Appointment {
   externalId            String?           @map("external_id")
 
   // Relations
-  patient             Patient              @relation(fields: [patientId], references: [id])
-  createdBy           User                 @relation("AppointmentCreatedBy", fields: [createdById], references: [id])
-  attendedBy          User?                @relation("AppointmentAttendedBy", fields: [attendedById], references: [id])
+  patient             Patient                     @relation(fields: [patientId], references: [id])
+  createdBy           User                        @relation("AppointmentCreatedBy", fields: [createdById], references: [id])
+  attendedBy          User?                       @relation("AppointmentAttendedBy", fields: [attendedById], references: [id])
   patientRecords      PatientRecord[]
   commissions         Commission[]
   appointmentServices Session[]
   payments            Payment[]
   appointmentNotes    AppointmentNote[]
   attendees           AppointmentAttendee[]
+  packageAdjustments  ServiceInstanceAdjustment[]
+  interests           AppointmentInterest[]
+  changes             AppointmentChange[]         @relation("AppointmentChangeOf")
+  replacedByChanges   AppointmentChange[]         @relation("AppointmentChangeReplaced")
+
+  goldenOfferSales GoldenOfferSale[]
 
   @@index([patientId, scheduledDate(sort: Desc)], map: "appointments_patient_scheduled_date_idx")
   @@index([status, scheduledDate(sort: Desc)], map: "appointments_status_scheduled_date_idx")
@@ -278,6 +390,36 @@ model Appointment {
   @@index([attendedById], map: "appointments_attended_by_id_idx")
   @@unique([externalSource, externalId], map: "appointments_external_source_external_id_key")
   @@map("appointments")
+}
+
+/// Historial de una cita: cada cambio de fecha y cada cambio de estado, con quién
+/// y cuándo. Sólo se inserta. Sirve para contar cuántas veces reagendó un
+/// paciente (en Deudas); no hay datos anteriores a la tabla.
+model AppointmentChange {
+  id                    String             @id @default(uuid())
+  appointmentId         String             @map("appointment_id")
+  /// 'rescheduled' (lleva fromDate y toDate) | 'status_changed' (lleva fromStatus y toStatus)
+  kind                  String
+  fromStatus            AppointmentStatus? @map("from_status")
+  toStatus              AppointmentStatus? @map("to_status")
+  fromDate              DateTime?          @map("from_date")
+  toDate                DateTime?          @map("to_date")
+  /// Motivo escrito por quien hizo el cambio (opcional, hasta 500 caracteres).
+  reason                String?
+  /// Al reagendar una cita «no asistió» se crea una cita nueva: el registro va
+  /// en la nueva y aquí queda la cita a la que el paciente faltó.
+  replacedAppointmentId String?            @map("replaced_appointment_id")
+  createdById           String             @map("created_by_id")
+  createdAt             DateTime           @default(now()) @map("created_at")
+
+  appointment         Appointment  @relation("AppointmentChangeOf", fields: [appointmentId], references: [id], onDelete: Cascade)
+  replacedAppointment Appointment? @relation("AppointmentChangeReplaced", fields: [replacedAppointmentId], references: [id], onDelete: SetNull)
+  createdBy           User         @relation("AppointmentChangeBy", fields: [createdById], references: [id])
+
+  @@index([appointmentId, createdAt], map: "appointment_changes_appointment_idx")
+  @@index([replacedAppointmentId], map: "appointment_changes_replaced_appointment_idx")
+  @@index([createdById], map: "appointment_changes_created_by_id_idx")
+  @@map("appointment_changes")
 }
 
 model AppointmentAttendee {
@@ -314,21 +456,21 @@ model AppointmentNote {
 }
 
 model PatientRecord {
-  id                String   @id @default(uuid())
-  patientId         String   @map("patient_id")
-  appointmentId     String   @map("appointment_id")
-  weight            Decimal? @db.Decimal(5, 2)
-  bodyMeasurement   Json?    @map("body_measurement")
-  healthNotes       String?  @map("health_notes")
-  beforePhotoUrls   Json?    @map("before_photo_urls")
-  afterPhotoUrls    Json?    @map("after_photo_urls")
-  createdById       String   @map("created_by_id")
-  createdAt         DateTime @default(now()) @map("created_at")
+  id              String   @id @default(uuid())
+  patientId       String   @map("patient_id")
+  appointmentId   String   @map("appointment_id")
+  weight          Decimal? @db.Decimal(5, 2)
+  bodyMeasurement Json?    @map("body_measurement")
+  healthNotes     String?  @map("health_notes")
+  beforePhotoUrls Json?    @map("before_photo_urls")
+  afterPhotoUrls  Json?    @map("after_photo_urls")
+  createdById     String   @map("created_by_id")
+  createdAt       DateTime @default(now()) @map("created_at")
 
   // Relations
-  patient         Patient     @relation(fields: [patientId], references: [id])
-  appointment     Appointment @relation(fields: [appointmentId], references: [id])
-  createdBy       User        @relation(fields: [createdById], references: [id])
+  patient     Patient     @relation(fields: [patientId], references: [id])
+  appointment Appointment @relation(fields: [appointmentId], references: [id])
+  createdBy   User        @relation(fields: [createdById], references: [id])
 
   @@index([patientId, createdAt(sort: Desc)], map: "patient_records_patient_created_at_idx")
   @@index([appointmentId], map: "patient_records_appointment_id_idx")
@@ -349,27 +491,46 @@ model Commission {
   status            CommissionStatus @default(pending)
 
   // Aprobación y pago
-  approvedAt       DateTime?        @map("approved_at")
-  approvedById     String?          @map("approved_by_id")
-  paidAt           DateTime?        @map("paid_at")
-  paidById         String?          @map("paid_by_id")
-  paymentMethod    PaymentMethod?   @map("payment_method")
-  paymentReference String?          @map("payment_reference") // Número de transferencia, cheque, etc.
+  approvedAt       DateTime?      @map("approved_at")
+  approvedById     String?        @map("approved_by_id")
+  paidAt           DateTime?      @map("paid_at")
+  paidById         String?        @map("paid_by_id")
+  paymentMethod    PaymentMethod? @map("payment_method")
+  paymentReference String?        @map("payment_reference") // Número de transferencia, cheque, etc.
 
   // Metadata
-  notes            String?          @db.Text
-  rejectionReason  String?          @map("rejection_reason") @db.Text
-  createdAt        DateTime         @default(now()) @map("created_at")
-  updatedAt        DateTime         @updatedAt @map("updated_at")
+  notes                 String?  @db.Text
+  rejectionReason       String?  @map("rejection_reason") @db.Text
+  // Solo cuando la canceló el sistema: 'duplicate_per_session' (limpieza de las
+  // duplicadas por sesión) o 'appointment_reverted' (se deshizo la atención; es
+  // la única cancelada que deja nacer otra comisión del mismo paquete).
+  // El índice único parcial commissions_one_live_per_instance (una comisión
+  // pendiente o aprobada por paquete) vive solo en SQL: Prisma no lo expresa.
+  systemCancelReason    String?  @map("system_cancel_reason")
+  /// 'automatic' = la generó el sistema al atender (de quien separó la cita).
+  /// 'manual' = la registró una persona por un cambio en cabina (upselling);
+  /// la aprueba administración. Por tratamiento puede haber una viva de cada origen.
+  origin                String   @default("automatic")
+  /// Cuadro del paquete con el que se calculó: 'sales' (vendedores),
+  /// 'cabin_change' o 'cabin_sale' (personal de cabina). Null en las manuales.
+  scheme                String?
+  /// Quién registró una comisión manual.
+  createdById           String?  @map("created_by_id")
+  /// Comisión por un servicio de interés que no se hizo (se cambió en cabina).
+  appointmentInterestId String?  @map("appointment_interest_id")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
 
   // Relations
-  salesPerson      User              @relation("SalesPersonCommissions", fields: [salesPersonId], references: [id])
-  appointment      Appointment       @relation(fields: [appointmentId], references: [id])
-  serviceInstance  ServiceInstance?  @relation(fields: [serviceInstanceId], references: [id])
-  service          Service?          @relation(fields: [serviceId], references: [id])
-  servicePackage   ServicePackage?   @relation(fields: [servicePackageId], references: [id])
-  approvedBy       User?             @relation("CommissionApprovals", fields: [approvedById], references: [id])
-  paidBy           User?             @relation("CommissionPayments", fields: [paidById], references: [id])
+  salesPerson         User                 @relation("SalesPersonCommissions", fields: [salesPersonId], references: [id])
+  appointment         Appointment          @relation(fields: [appointmentId], references: [id])
+  serviceInstance     ServiceInstance?     @relation(fields: [serviceInstanceId], references: [id])
+  service             Service?             @relation(fields: [serviceId], references: [id])
+  servicePackage      ServicePackage?      @relation(fields: [servicePackageId], references: [id])
+  approvedBy          User?                @relation("CommissionApprovals", fields: [approvedById], references: [id])
+  paidBy              User?                @relation("CommissionPayments", fields: [paidById], references: [id])
+  createdBy           User?                @relation("CommissionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  appointmentInterest AppointmentInterest? @relation(fields: [appointmentInterestId], references: [id], onDelete: SetNull)
 
   @@index([salesPersonId, status, createdAt(sort: Desc)], map: "commissions_sales_status_created_at_idx")
   @@index([appointmentId], map: "commissions_appointment_id_idx")
@@ -378,8 +539,44 @@ model Commission {
   @@index([servicePackageId], map: "commissions_service_package_id_idx")
   @@index([approvedById], map: "commissions_approved_by_id_idx")
   @@index([paidById], map: "commissions_paid_by_id_idx")
+  @@index([createdById], map: "commissions_created_by_id_idx")
+  @@index([appointmentInterestId], map: "commissions_appointment_interest_id_idx")
   @@index([status, createdAt(sort: Desc)], map: "commissions_status_created_at_idx")
   @@map("commissions")
+}
+
+/// Servicio de interés de una cita: el tratamiento con el que se separó. No
+/// cambia cuando en cabina se hace otra cosa; sólo lo corrige quien separó la
+/// cita (o administración mientras sigue agendada). Guarda su propia copia de
+/// servicio, paquete, precio y vendedor porque el paquete vendido puede dejar de
+/// existir (serviceInstanceId queda null cuando se cambió por otro en cabina).
+model AppointmentInterest {
+  id                String   @id @default(uuid())
+  appointmentId     String   @map("appointment_id")
+  serviceId         String   @map("service_id")
+  servicePackageId  String   @map("service_package_id")
+  serviceInstanceId String?  @map("service_instance_id")
+  /// Precio con que se separó (el precio final del paquete en ese momento).
+  price             Decimal  @db.Decimal(10, 2)
+  /// Quién lo vendió al separar la cita: de esa persona es la comisión automática.
+  sellerId          String   @map("seller_id")
+  /// 'booking' | 'backfill' (cita anterior a esta tabla).
+  source            String   @default("booking")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  appointment     Appointment      @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  service         Service          @relation(fields: [serviceId], references: [id])
+  servicePackage  ServicePackage   @relation(fields: [servicePackageId], references: [id])
+  serviceInstance ServiceInstance? @relation(fields: [serviceInstanceId], references: [id], onDelete: SetNull)
+  seller          User             @relation("AppointmentInterestSeller", fields: [sellerId], references: [id])
+  commissions     Commission[]
+
+  @@index([appointmentId], map: "appointment_interests_appointment_id_idx")
+  @@index([serviceInstanceId], map: "appointment_interests_service_instance_id_idx")
+  @@index([serviceId], map: "appointment_interests_service_id_idx")
+  @@index([servicePackageId], map: "appointment_interests_service_package_id_idx")
+  @@index([sellerId], map: "appointment_interests_seller_id_idx")
+  @@map("appointment_interests")
 }
 
 model Session {
@@ -406,46 +603,50 @@ model Session {
 }
 
 model RegisteredInvoice {
-  id                String   @id @default(uuid())
-  revision          Int       @default(0)
-  documentType      String   @map("document_type")
-  series            String?
-  number            String?
-  numberKey         String?  @map("number_key")
-  issuerRuc         String   @map("issuer_ruc")
-  issuerName        String   @map("issuer_name")
-  customerDocument  String?  @map("customer_document")
-  customerName      String?  @map("customer_name")
-  customerAddress   String?  @map("customer_address")
-  issueDate         DateTime @map("issue_date") @db.Date
-  issueTime         String?  @map("issue_time")
-  currency          String
-  taxableSubtotal   Decimal  @map("taxable_subtotal") @db.Decimal(12, 2)
-  discount          Decimal? @db.Decimal(12, 2)
-  tax               Decimal  @db.Decimal(12, 2)
-  total             Decimal  @db.Decimal(12, 2)
-  paymentCondition  String   @map("payment_condition")
-  bankAccount       String?  @map("bank_account")
-  seller            String?
-  items             String?
-  createdById       String   @map("created_by_id")
-  createdAt         DateTime @default(now()) @map("created_at")
+  id               String          @id @default(uuid())
+  revision         Int             @default(0)
+  documentType     String          @map("document_type")
+  series           String?
+  number           String?
+  numberKey        String?         @map("number_key")
+  issuerRuc        String          @map("issuer_ruc")
+  issuerName       String          @map("issuer_name")
+  customerDocument String?         @map("customer_document")
+  customerName     String?         @map("customer_name")
+  customerAddress  String?         @map("customer_address")
+  issueDate        DateTime        @map("issue_date") @db.Date
+  issueTime        String?         @map("issue_time")
+  currency         String
+  taxableSubtotal  Decimal         @map("taxable_subtotal") @db.Decimal(12, 2)
+  discount         Decimal?        @db.Decimal(12, 2)
+  tax              Decimal         @db.Decimal(12, 2)
+  total            Decimal         @db.Decimal(12, 2)
+  paymentCondition String          @map("payment_condition")
+  bankAccount      String?         @map("bank_account")
+  seller           String?
+  items            String?
+  // Tratamientos (insumos de la clínica) o Productos (compras de inventario).
+  category         InvoiceCategory @default(treatments)
+  createdById      String          @map("created_by_id")
+  createdAt        DateTime        @default(now()) @map("created_at")
 
   createdBy   User                          @relation(fields: [createdById], references: [id])
   attachments RegisteredInvoiceAttachment[]
+  purchase    Purchase?
 
   @@unique([issuerRuc, documentType, series, numberKey], map: "registered_invoices_document_key")
   @@index([currency, issueDate])
   @@index([createdAt, id])
   @@index([createdById])
+  @@index([category, createdAt])
   @@map("registered_invoices")
 }
 
 model RegisteredInvoiceAttachment {
-  id        String @id @default(uuid())
-  invoiceId String @map("invoice_id")
-  fileName  String @map("file_name")
-  mimeType  String @map("mime_type")
+  id        String  @id @default(uuid())
+  invoiceId String  @map("invoice_id")
+  fileName  String  @map("file_name")
+  mimeType  String  @map("mime_type")
   content   Bytes?
   objectKey String? @unique @map("object_key")
 
@@ -467,24 +668,25 @@ model InvoiceObjectDeletion {
 }
 
 model PaymentOrder {
-  id            String        @id @default(uuid())
-  patientId     String        @map("patient_id")
-  totalAmount   Decimal       @map("total_amount") @db.Decimal(10, 2)
+  id            String             @id @default(uuid())
+  patientId     String             @map("patient_id")
+  totalAmount   Decimal            @map("total_amount") @db.Decimal(10, 2)
   status        PaymentOrderStatus @default(pending)
-  dueDate       DateTime?     @map("due_date")
-  createdById   String        @map("created_by_id")
-  createdAt     DateTime      @default(now()) @map("created_at")
-  updatedAt     DateTime      @updatedAt @map("updated_at")
-  cancelledAt   DateTime?     @map("cancelled_at")
-  cancelledById String?       @map("cancelled_by_id")
-  cancelReason  String?       @map("cancel_reason")
+  dueDate       DateTime?          @map("due_date")
+  createdById   String             @map("created_by_id")
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+  cancelledAt   DateTime?          @map("cancelled_at")
+  cancelledById String?            @map("cancelled_by_id")
+  cancelReason  String?            @map("cancel_reason")
 
   // Relations
-  orders      ServiceInstance[]
-  patient     Patient      @relation(fields: [patientId], references: [id])
-  createdBy   User         @relation("PaymentOrderCreatedBy", fields: [createdById], references: [id])
-  cancelledBy User?        @relation("PaymentOrderCancelledBy", fields: [cancelledById], references: [id])
-  payments    Payment[]
+  orders             ServiceInstance[]
+  patient            Patient                     @relation(fields: [patientId], references: [id])
+  createdBy          User                        @relation("PaymentOrderCreatedBy", fields: [createdById], references: [id])
+  cancelledBy        User?                       @relation("PaymentOrderCancelledBy", fields: [cancelledById], references: [id])
+  payments           Payment[]
+  packageAdjustments ServiceInstanceAdjustment[]
 
   @@index([patientId, status, createdAt(sort: Desc)], map: "ordenes_de_pago_patient_status_created_at_idx")
   @@index([createdById], map: "ordenes_de_pago_created_by_id_idx")
@@ -494,22 +696,22 @@ model PaymentOrder {
 }
 
 model Payment {
-  id            String        @id @default(uuid())
-  patientId     String        @map("patient_id")
-  paymentOrderId String?      @map("payment_order_id")
-  appointmentId String?       @map("appointment_id")
-  amountPaid    Decimal       @map("amount_paid") @db.Decimal(10, 2)
-  paymentMethod PaymentMethod @map("payment_method")
-  paymentType   PaymentType   @map("payment_type")
-  paymentDate   DateTime      @default(now()) @map("payment_date")
-  receiptUrl    String?       @map("receipt_url")
-  receiptUrls   String[]      @default([]) @map("receipt_urls")
-  notes         String?
-  createdById   String        @map("created_by_id")
-  createdAt     DateTime      @default(now()) @map("created_at")
-  voidedAt      DateTime?     @map("voided_at")
-  voidedById    String?       @map("voided_by_id")
-  voidReason    String?       @map("void_reason")
+  id             String        @id @default(uuid())
+  patientId      String        @map("patient_id")
+  paymentOrderId String?       @map("payment_order_id")
+  appointmentId  String?       @map("appointment_id")
+  amountPaid     Decimal       @map("amount_paid") @db.Decimal(10, 2)
+  paymentMethod  PaymentMethod @map("payment_method")
+  paymentType    PaymentType   @map("payment_type")
+  paymentDate    DateTime      @default(now()) @map("payment_date")
+  receiptUrl     String?       @map("receipt_url")
+  receiptUrls    String[]      @default([]) @map("receipt_urls")
+  notes          String?
+  createdById    String        @map("created_by_id")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  voidedAt       DateTime?     @map("voided_at")
+  voidedById     String?       @map("voided_by_id")
+  voidReason     String?       @map("void_reason")
 
   // Relations
   patient      Patient       @relation(fields: [patientId], references: [id])
@@ -517,6 +719,8 @@ model Payment {
   appointment  Appointment?  @relation(fields: [appointmentId], references: [id])
   createdBy    User          @relation("PaymentCreatedBy", fields: [createdById], references: [id])
   voidedBy     User?         @relation("PaymentVoidedBy", fields: [voidedById], references: [id])
+
+  goldenOfferSale GoldenOfferSale?
 
   @@index([patientId, paymentDate(sort: Desc)], map: "payments_patient_payment_date_idx")
   @@index([paymentOrderId, voidedAt, paymentDate(sort: Desc)], map: "payments_order_voided_payment_date_idx")
@@ -528,8 +732,150 @@ model Payment {
   @@map("payments")
 }
 
+/// Historial de lo que le pasó a un paquete vendido después de venderse: cambio
+/// de paquete antes de empezar, conclusión con devolución a saldo, o conclusión
+/// deshecha. Sólo se inserta (ningún rol tiene UPDATE ni DELETE): deshacer es
+/// otra fila que apunta a la original. Los CHECK viven en la migración.
+model ServiceInstanceAdjustment {
+  id                  String  @id @default(uuid())
+  serviceInstanceId   String  @map("service_instance_id")
+  patientId           String  @map("patient_id")
+  paymentOrderId      String? @map("payment_order_id")
+  /// Cita desde la que se pidió el cambio de paquete (sólo contexto).
+  appointmentId       String? @map("appointment_id")
+  /// 'package_change' | 'early_conclusion' | 'conclusion_reversal'
+  kind                String
+  /// Sólo en 'conclusion_reversal': el ajuste que deshace. Único: se deshace una vez.
+  revertsAdjustmentId String? @unique @map("reverts_adjustment_id")
+
+  // Antes y después
+  servicePackageIdBefore String              @map("service_package_id_before")
+  servicePackageIdAfter  String              @map("service_package_id_after")
+  totalSessionsBefore    Int                 @map("total_sessions_before")
+  totalSessionsAfter     Int                 @map("total_sessions_after")
+  finalPriceBefore       Decimal             @map("final_price_before") @db.Decimal(10, 2)
+  finalPriceAfter        Decimal             @map("final_price_after") @db.Decimal(10, 2)
+  discountBefore         Decimal             @map("discount_before") @db.Decimal(10, 2)
+  discountAfter          Decimal             @map("discount_after") @db.Decimal(10, 2)
+  orderTotalBefore       Decimal?            @map("order_total_before") @db.Decimal(10, 2)
+  orderTotalAfter        Decimal?            @map("order_total_after") @db.Decimal(10, 2)
+  orderStatusBefore      PaymentOrderStatus? @map("order_status_before")
+  orderStatusAfter       PaymentOrderStatus? @map("order_status_after")
+
+  // Con qué se calculó
+  attendedSessions Int      @map("attended_sessions")
+  unitPriceUsed    Decimal? @map("unit_price_used") @db.Decimal(10, 2)
+  /// 'sale' | 'backfill' (ver ServiceInstance.unitSessionPriceSource)
+  unitPriceSource  String?  @map("unit_price_source")
+  paidNetBefore    Decimal  @map("paid_net_before") @db.Decimal(10, 2)
+  /// Con signo: lo que sumó (o restó, al deshacer) al saldo a favor.
+  balanceDelta     Decimal  @map("balance_delta") @db.Decimal(10, 2)
+  balanceAfter     Decimal  @map("balance_after") @db.Decimal(10, 2)
+
+  // Quién, cuándo y por qué
+  reason          String?
+  note            String?
+  createdById     String   @map("created_by_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  clientRequestId String   @map("client_request_id")
+
+  serviceInstance      ServiceInstance            @relation(fields: [serviceInstanceId], references: [id])
+  patient              Patient                    @relation(fields: [patientId], references: [id])
+  paymentOrder         PaymentOrder?              @relation(fields: [paymentOrderId], references: [id], onDelete: Restrict)
+  appointment          Appointment?               @relation(fields: [appointmentId], references: [id])
+  revertsAdjustment    ServiceInstanceAdjustment? @relation("PackageAdjustmentReversal", fields: [revertsAdjustmentId], references: [id], onDelete: Restrict)
+  revertedBy           ServiceInstanceAdjustment? @relation("PackageAdjustmentReversal")
+  servicePackageBefore ServicePackage             @relation("PackageAdjustmentPackageBefore", fields: [servicePackageIdBefore], references: [id])
+  servicePackageAfter  ServicePackage             @relation("PackageAdjustmentPackageAfter", fields: [servicePackageIdAfter], references: [id])
+  createdBy            User                       @relation("PackageAdjustmentCreatedBy", fields: [createdById], references: [id])
+
+  @@unique([createdById, clientRequestId], map: "service_instance_adjustments_created_by_client_request_key")
+  @@index([serviceInstanceId, createdAt], map: "service_instance_adjustments_service_instance_idx")
+  @@index([patientId, createdAt], map: "service_instance_adjustments_patient_idx")
+  @@index([paymentOrderId], map: "service_instance_adjustments_payment_order_idx")
+  @@index([appointmentId], map: "service_instance_adjustments_appointment_idx")
+  @@map("service_instance_adjustments")
+}
+
+/// Dinero entregado al paciente contra su saldo a favor (salida de caja). No es
+/// un Payment: un pago no puede ser negativo y uno positivo contaría como
+/// ingreso. Lo registran administración y personal médico; sólo administración
+/// lo anula (voided*), y la anulación reintegra el saldo.
+model BalanceWithdrawal {
+  id               String        @id @default(uuid())
+  patientId        String        @map("patient_id")
+  amount           Decimal       @db.Decimal(10, 2)
+  /// CHECK en la base: sólo cash, transfer, yape o plin.
+  method           PaymentMethod
+  balanceAfter     Decimal       @map("balance_after") @db.Decimal(10, 2)
+  /// A quién se entregó y referencia de la operación.
+  note             String
+  createdById      String        @map("created_by_id")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  clientRequestId  String        @map("client_request_id")
+  voidedAt         DateTime?     @map("voided_at")
+  voidedById       String?       @map("voided_by_id")
+  voidReason       String?       @map("void_reason")
+  voidBalanceAfter Decimal?      @map("void_balance_after") @db.Decimal(10, 2)
+
+  patient   Patient @relation(fields: [patientId], references: [id])
+  createdBy User    @relation("BalanceWithdrawalCreatedBy", fields: [createdById], references: [id])
+  voidedBy  User?   @relation("BalanceWithdrawalVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+
+  @@unique([createdById, clientRequestId], map: "balance_withdrawals_created_by_client_request_key")
+  @@index([patientId, createdAt], map: "balance_withdrawals_patient_idx")
+  @@index([createdAt], map: "balance_withdrawals_created_at_idx")
+  @@index([voidedById], map: "balance_withdrawals_voided_by_id_idx")
+  @@map("balance_withdrawals")
+}
+
 // ==========================================
 // CONFIGURACIÓN DEL SISTEMA
+
+/// Correo de envío del sistema (una sola fila, id = 1). Puede ser un SMTP
+/// propio o una cuenta conectada con OAuth (Google, Microsoft, Zoho); las dos
+/// formas son excluyentes. Sin ninguna se usa el SMTP del .env. Los secretos
+/// van cifrados (utils/secretCipher.ts).
+model MailSettings {
+  id                   Int      @id @default(1)
+  smtpHost             String?  @map("smtp_host")
+  smtpPort             Int?     @map("smtp_port")
+  smtpSecurity         String?  @map("smtp_security")
+  smtpUsername         String?  @map("smtp_username")
+  smtpPasswordEnc      String?  @map("smtp_password_enc")
+  fromAddress          String?  @map("from_address")
+  fromName             String?  @map("from_name")
+  oauthProvider        String?  @map("oauth_provider")
+  oauthRefreshEnc      String?  @map("oauth_refresh_token_enc")
+  oauthAccountEmail    String?  @map("oauth_account_email")
+  oauthAccountsServer  String?  @map("oauth_accounts_server")
+  oauthAccountId       String?  @map("oauth_account_id")
+  oauthNonce           String?  @map("oauth_nonce")
+  oauthPendingProvider String?  @map("oauth_pending_provider")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+  updatedById          String?  @map("updated_by_id")
+
+  @@map("mail_settings")
+}
+
+// Integraciones con servicios externos (Configuración -> Integraciones). Sólo
+// admin y el servidor: sin GRANTs a los roles app_*. La clave va cifrada
+// (utils/secretCipher.ts) y nunca vuelve al navegador.
+model IntegrationSetting {
+  key              String    @id // 'invoice_ai': leer facturas de compras con IA
+  provider         String // 'gemini'
+  apiKeyEnc        String    @map("api_key_enc")
+  model            String
+  enabled          Boolean   @default(true)
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  updatedById      String?   @map("updated_by_id")
+  // Último fallo al leer una factura (para que el admin lo vea en Integraciones).
+  lastErrorAt      DateTime? @map("last_error_at")
+  lastErrorMessage String?   @map("last_error_message")
+  lastSuccessAt    DateTime? @map("last_success_at")
+
+  @@map("integration_settings")
+}
 
 // Conexión con otro sistema del negocio (hoy solo el CRM, que envía sus citas).
 // Tabla aparte de system_settings a propósito: GET /api/settings devuelve todas
@@ -566,4 +912,514 @@ model SystemSetting {
 }
 
 // ==========================================
+// INVENTARIO
+// ==========================================
+
+enum ProductCategory {
+  sunscreen // Protector solar
+  serum // Sérum
+  cleanser // Limpieza
+  moisturizer // Hidratación / reparación
+  accessory // Accesorios (mentoneras, fajas...)
+  other
+  // Insumos de clínica
+  disposable // Descartables (guantes, jeringas, gasas...)
+  injectable // Inyectables y viales
+  disinfection // Limpieza y desinfección
+}
+
+// De venta al paciente o insumo que la clínica consume en cabina. Los dos se
+// controlan igual (compras, devoluciones, conteos); sólo cambia la categoría.
+enum ProductKind {
+  retail // Producto de venta
+  supply // Insumo de clínica
+}
+
+enum InventoryMovementType {
+  in
+  out
+}
+
+enum InvoiceCategory {
+  treatments // Tratamientos
+  products // Productos (compras de inventario)
+}
+
+enum InventoryMovementReason {
+  initial // Inventario inicial
+  purchase // Compra / reposición
+  sale // Venta
+  internal_use // Muestra o uso interno
+  loss // Merma (dañado / vencido)
+  adjustment // Ajuste por conteo físico
+  supplier_return // Devolución al proveedor
+  sale_void // Venta anulada: vuelve al stock
+}
+
+// Por qué una parte del faltante de un conteo fue una baja y no uso normal.
+enum StockLossReason {
+  damaged // Roto o dañado
+  expired // Vencido (sin devolución al proveedor)
+  gift // Regalo o muestra
+  purchase_error // Error al registrar una compra (entró de más)
+  other // Otro (la nota explica)
+}
+
+// Respuesta del proveedor a una devolución.
+enum SupplierReturnOutcome {
+  replaced // Repuso la mercadería
+  credit_note // Dio nota de crédito
+  rejected // No la reconoció / sin respuesta
+}
+
+// Por qué se devuelve un producto al proveedor.
+enum SupplierReturnReason {
+  expired // Vencido o por vencer
+  damaged // Dañado o en mal estado
+  wrong_item // Error en el pedido (producto o cantidad)
+  defective // Defecto de calidad
+  other // Otro (la nota explica el motivo)
+}
+
+// El stock se guarda en Product.stock y sólo cambia junto con un
+// InventoryMovement en la misma transacción. Los movimientos no se editan ni se
+// borran: un error se corrige con un movimiento de ajuste.
+model Product {
+  id           String          @id @default(uuid())
+  name         String
+  brand        String?
+  kind         ProductKind     @default(retail)
+  category     ProductCategory @default(other)
+  presentation String? // ej. "50 ml", "40 g", "Talla M"
+  // Opcional: el inventario sólo controla stock (los insumos no se venden).
+  salePrice    Decimal?        @map("sale_price") @db.Decimal(10, 2)
+  stock        Int             @default(0)
+  minStock     Int             @default(0) @map("min_stock") // alerta: stock <= minStock
+  targetStock  Int?            @map("target_stock") // referencia de hasta cuánto reponer
+  photoUrl     String?         @map("photo_url")
+  barcode      String?         @unique
+  isActive     Boolean         @default(true) @map("is_active")
+  createdById  String          @map("created_by_id")
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+
+  createdBy           User                  @relation("ProductCreatedBy", fields: [createdById], references: [id])
+  movements           InventoryMovement[]
+  purchaseItems       PurchaseItem[]
+  supplierReturnItems SupplierReturnItem[]
+  stockCountItems     StockCountItem[]
+  changes             ProductChange[]
+  invoiceAliases      ProductInvoiceAlias[]
+  saleItems           ProductSaleItem[]
+
+  @@index([isActive, name], map: "products_active_name_idx")
+  @@index([createdById], map: "products_created_by_id_idx")
+  @@map("products")
+}
+
+model InventoryMovement {
+  id          String                  @id @default(uuid())
+  productId   String                  @map("product_id")
+  type        InventoryMovementType
+  reason      InventoryMovementReason
+  quantity    Int
+  stockAfter  Int                     @map("stock_after")
+  note        String?
+  createdById String                  @map("created_by_id")
+  createdAt   DateTime                @default(now()) @map("created_at")
+
+  // Entrada generada por una compra (reason = purchase).
+  purchaseItemId       String? @map("purchase_item_id")
+  // Salida generada por una devolución al proveedor (reason = supplier_return).
+  supplierReturnItemId String? @map("supplier_return_item_id")
+  // Ajuste generado por un conteo de inventario (reason = adjustment).
+  stockCountItemId     String? @map("stock_count_item_id")
+  // Salida de una venta (reason = sale) o su vuelta al anularla (reason = sale_void).
+  productSaleItemId    String? @map("product_sale_item_id")
+
+  product            Product             @relation(fields: [productId], references: [id])
+  createdBy          User                @relation("InventoryMovementCreatedBy", fields: [createdById], references: [id])
+  purchaseItem       PurchaseItem?       @relation(fields: [purchaseItemId], references: [id])
+  supplierReturnItem SupplierReturnItem? @relation(fields: [supplierReturnItemId], references: [id])
+  stockCountItem     StockCountItem?     @relation(fields: [stockCountItemId], references: [id])
+  productSaleItem    ProductSaleItem?    @relation(fields: [productSaleItemId], references: [id])
+
+  @@index([productId, createdAt(sort: Desc)], map: "inventory_movements_product_created_at_idx")
+  @@index([createdAt(sort: Desc), id(sort: Desc)], map: "inventory_movements_created_at_idx")
+  @@index([createdById], map: "inventory_movements_created_by_id_idx")
+  @@index([purchaseItemId])
+  @@index([supplierReturnItemId])
+  @@index([stockCountItemId])
+  @@index([productSaleItemId])
+  @@map("inventory_movements")
+}
+
+// Compra de productos a un proveedor. Suma stock; puede llevar su factura
+// (registered_invoices con category = products). No se edita ni se borra:
+// las correcciones se hacen con devoluciones o conteos.
+model Purchase {
+  id           String   @id @default(uuid())
+  purchaseDate DateTime @map("purchase_date") @db.Date
+  invoiceId    String?  @unique @map("invoice_id")
+  note         String?
+  createdById  String   @map("created_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  // Identificador que manda la pantalla al registrar: un reintento (se cortó la
+  // señal justo al guardar) devuelve la misma compra en vez de duplicarla.
+  clientRequestId String? @map("client_request_id")
+
+  invoice   RegisteredInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  createdBy User               @relation("PurchaseCreatedBy", fields: [createdById], references: [id])
+  items     PurchaseItem[]
+
+  @@unique([createdById, clientRequestId], map: "purchases_client_request_key")
+  @@index([purchaseDate(sort: Desc), createdAt(sort: Desc)])
+  @@index([createdById])
+  @@map("purchases")
+}
+
+model PurchaseItem {
+  id         String @id @default(uuid())
+  purchaseId String @map("purchase_id")
+  productId  String @map("product_id")
+  quantity   Int
+
+  purchase  Purchase            @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  product   Product             @relation(fields: [productId], references: [id])
+  movements InventoryMovement[]
+
+  @@unique([purchaseId, productId])
+  @@index([productId])
+  @@map("purchase_items")
+}
+
+// Devolución de productos al proveedor. Resta stock y exige un motivo. Como
+// las compras, no se edita ni se borra.
+model SupplierReturn {
+  id           String               @id @default(uuid())
+  returnDate   DateTime             @map("return_date") @db.Date
+  reason       SupplierReturnReason
+  supplierName String?              @map("supplier_name")
+  note         String?
+  createdById  String               @map("created_by_id")
+  createdAt    DateTime             @default(now()) @map("created_at")
+
+  clientRequestId String? @map("client_request_id")
+
+  createdBy User                     @relation("SupplierReturnCreatedBy", fields: [createdById], references: [id])
+  items     SupplierReturnItem[]
+  followups SupplierReturnFollowup[]
+
+  @@unique([createdById, clientRequestId], map: "supplier_returns_client_request_key")
+  @@index([returnDate(sort: Desc), createdAt(sort: Desc)])
+  @@index([createdById])
+  @@map("supplier_returns")
+}
+
+model SupplierReturnItem {
+  id        String                @id @default(uuid())
+  returnId  String                @map("return_id")
+  productId String                @map("product_id")
+  quantity  Int
+  // Por qué se devuelve este producto. Vacío en devoluciones antiguas: vale
+  // el motivo general de la devolución.
+  reason    SupplierReturnReason?
+
+  supplierReturn SupplierReturn      @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  product        Product             @relation(fields: [productId], references: [id])
+  movements      InventoryMovement[]
+
+  @@unique([returnId, productId])
+  @@index([productId])
+  @@map("supplier_return_items")
+}
+
+// Conteo físico de inventario. Por cada producto contado guarda lo que decía
+// el sistema y lo que se contó; si difieren, el stock se ajusta con un
+// movimiento "Ajuste por conteo" ligado a la línea. No se edita ni se borra.
+model StockCount {
+  id          String   @id @default(uuid())
+  note        String?
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  clientRequestId String? @map("client_request_id")
+
+  createdBy User             @relation("StockCountCreatedBy", fields: [createdById], references: [id])
+  items     StockCountItem[]
+
+  @@unique([createdById, clientRequestId], map: "stock_counts_client_request_key")
+  @@index([createdAt(sort: Desc)])
+  @@index([createdById])
+  @@map("stock_counts")
+}
+
+// Conteo en curso de una persona (a lo más uno). Guarda el avance para
+// retomarlo si se cierra la sesión o cambia de equipo; al registrar el conteo
+// se borra. No toca el stock.
+model StockCountDraft {
+  id        String   @id @default(uuid())
+  userId    String   @unique @map("user_id")
+  // { [productId]: { counted, expected } }: lo contado y el stock del sistema
+  // que la persona vio al contarlo (si luego cambia, esa fila se recuenta).
+  items     Json     @default("{}")
+  note      String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("stock_count_drafts")
+}
+
+model StockCountItem {
+  id            String           @id @default(uuid())
+  countId       String           @map("count_id")
+  productId     String           @map("product_id")
+  expectedStock Int              @map("expected_stock") // lo que decía el sistema al contar
+  countedStock  Int              @map("counted_stock") // lo que se contó
+  // Parte del faltante que fue una baja con motivo (roto, vencido, regalo...).
+  // Opcional: sin esto, todo faltante es uso normal. No mueve stock aparte: el
+  // ajuste del conteo ya bajó todo el faltante; esto sólo explica una parte.
+  lossQuantity  Int?             @map("loss_quantity")
+  lossReason    StockLossReason? @map("loss_reason")
+  lossNote      String?          @map("loss_note")
+
+  stockCount StockCount          @relation(fields: [countId], references: [id], onDelete: Cascade)
+  product    Product             @relation(fields: [productId], references: [id])
+  movements  InventoryMovement[]
+
+  @@unique([countId, productId])
+  @@index([productId])
+  @@map("stock_count_items")
+}
+
+// ==========================================
 // SISTEMA DE SUSCRIPCIONES (Stripe)
+
+// Historial de cambios de la ficha de un producto (mínimo, objetivo, precio,
+// activo, nombre...). Sólo se inserta; el stock no está aquí (tiene su propio
+// historial de movimientos).
+model ProductChange {
+  id          String   @id @default(uuid())
+  productId   String   @map("product_id")
+  field       String
+  oldValue    String?  @map("old_value")
+  newValue    String?  @map("new_value")
+  changedById String   @map("changed_by_id")
+  changedAt   DateTime @default(now()) @map("changed_at")
+
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  changedBy User    @relation("ProductChangeBy", fields: [changedById], references: [id])
+
+  @@index([productId, changedAt(sort: Desc)])
+  @@map("product_changes")
+}
+
+// Qué respondió el proveedor a una devolución. Sólo se inserta; la última
+// manda. Sin registros, la devolución está pendiente.
+model SupplierReturnFollowup {
+  id           String                @id @default(uuid())
+  returnId     String                @map("return_id")
+  outcome      SupplierReturnOutcome
+  followupDate DateTime              @map("followup_date") @db.Date
+  note         String?
+  createdById  String                @map("created_by_id")
+  createdAt    DateTime              @default(now()) @map("created_at")
+
+  supplierReturn SupplierReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  createdBy      User           @relation("SupplierReturnFollowupBy", fields: [createdById], references: [id])
+
+  @@index([returnId, createdAt(sort: Desc)])
+  @@map("supplier_return_followups")
+}
+
+// Cómo escribe un proveedor un producto en su factura ("PROT SOL FPS50 50ML")
+// y a qué producto del catálogo corresponde. Se aprende al registrar una
+// compra con líneas leídas de la factura; la próxima vez se propone solo.
+model ProductInvoiceAlias {
+  id             String   @id @default(uuid())
+  issuerRuc      String   @map("issuer_ruc")
+  descriptionKey String   @map("description_key")
+  productId      String   @map("product_id")
+  updatedById    String   @map("updated_by_id")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  updatedBy User    @relation("ProductInvoiceAliasBy", fields: [updatedById], references: [id])
+
+  @@unique([issuerRuc, descriptionKey])
+  @@index([productId])
+  @@map("product_invoice_aliases")
+}
+
+/// Golden offer: un conjunto de paquetes de servicios distintos que se vende
+/// junto, con alguno de regalo. Sólo la vende el personal de cabina
+/// (services/goldenOffer.service.ts). Cambiar un servicio por otro no lo es.
+model GoldenOffer {
+  id              String    @id @default(uuid())
+  name            String
+  /// Separación (adelanto) mínima que se cobra al venderla.
+  minReservation  Decimal   @map("min_reservation") @db.Decimal(10, 2)
+  /// Comisión total: quien separó la cita cobra lo de su servicio de interés y
+  /// quien la vendió en cabina, el resto.
+  commissionTotal Decimal   @map("commission_total") @db.Decimal(10, 2)
+  isActive        Boolean   @default(true) @map("is_active")
+  deletedAt       DateTime? @map("deleted_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  items GoldenOfferItem[]
+  sales GoldenOfferSale[]
+
+  @@map("golden_offers")
+}
+
+/// Un paquete incluido en una golden offer, con su precio dentro de ella (el regalo, 0).
+model GoldenOfferItem {
+  id               String  @id @default(uuid())
+  goldenOfferId    String  @map("golden_offer_id")
+  servicePackageId String  @map("service_package_id")
+  price            Decimal @db.Decimal(10, 2)
+  isGift           Boolean @default(false) @map("is_gift")
+  position         Int     @default(0)
+
+  goldenOffer    GoldenOffer    @relation(fields: [goldenOfferId], references: [id], onDelete: Cascade)
+  servicePackage ServicePackage @relation(fields: [servicePackageId], references: [id])
+
+  @@index([goldenOfferId])
+  @@index([servicePackageId])
+  @@map("golden_offer_items")
+}
+
+/// Una venta de golden offer: cita, quién la vendió y su separación. Insert-only.
+model GoldenOfferSale {
+  id                   String   @id @default(uuid())
+  goldenOfferId        String   @map("golden_offer_id")
+  patientId            String   @map("patient_id")
+  appointmentId        String   @map("appointment_id")
+  soldById             String   @map("sold_by_id")
+  reservationPaymentId String   @unique @map("reservation_payment_id")
+  /// Copias del día de la venta.
+  minReservation       Decimal  @map("min_reservation") @db.Decimal(10, 2)
+  commissionTotal      Decimal  @map("commission_total") @db.Decimal(10, 2)
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  goldenOffer        GoldenOffer       @relation(fields: [goldenOfferId], references: [id])
+  patient            Patient           @relation(fields: [patientId], references: [id])
+  appointment        Appointment       @relation(fields: [appointmentId], references: [id])
+  soldBy             User              @relation("GoldenOfferSoldBy", fields: [soldById], references: [id])
+  reservationPayment Payment           @relation(fields: [reservationPaymentId], references: [id])
+  serviceInstances   ServiceInstance[]
+
+  @@index([patientId])
+  @@index([appointmentId])
+  @@map("golden_offer_sales")
+}
+
+// ==========================================
+// VENTA DE PRODUCTOS
+// ==========================================
+// Separada de los servicios: no usa payments, órdenes de pago ni commissions.
+// La venta se cobra completa en el momento (sin fiado), al precio del
+// catálogo (sin descuentos) y sin comprobante. No se edita ni se borra: un
+// error se corrige anulándola (vuelve el stock y se cancela la comisión).
+
+/// Una venta de productos. Insert-only salvo la anulación (trigger
+/// product_sales_only_void en la migración).
+model ProductSale {
+  id              String    @id @default(uuid())
+  /// Correlativo para encontrarla (V-000123).
+  saleNumber      Int       @unique @default(autoincrement()) @map("sale_number")
+  /// Opcional: también se vende a quien no es paciente.
+  patientId       String?   @map("patient_id")
+  customerName    String?   @map("customer_name")
+  /// Quien gana la comisión (personal de cabina). Normalmente quien la registra.
+  sellerId        String    @map("seller_id")
+  createdById     String    @map("created_by_id")
+  total           Decimal   @db.Decimal(10, 2)
+  note            String?
+  clientRequestId String?   @map("client_request_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  voidedAt        DateTime? @map("voided_at")
+  voidedById      String?   @map("voided_by_id")
+  voidReason      String?   @map("void_reason")
+
+  patient   Patient?             @relation(fields: [patientId], references: [id])
+  seller    User                 @relation("ProductSaleSeller", fields: [sellerId], references: [id])
+  createdBy User                 @relation("ProductSaleCreatedBy", fields: [createdById], references: [id])
+  voidedBy  User?                @relation("ProductSaleVoidedBy", fields: [voidedById], references: [id])
+  items     ProductSaleItem[]
+  payments  ProductSalePayment[]
+
+  @@unique([createdById, clientRequestId])
+  @@index([createdAt(sort: Desc)])
+  @@index([patientId])
+  @@index([sellerId, createdAt(sort: Desc)])
+  @@index([voidedAt])
+  @@map("product_sales")
+}
+
+/// Un producto de la venta, con el precio del catálogo de ese momento.
+model ProductSaleItem {
+  id        String  @id @default(uuid())
+  saleId    String  @map("sale_id")
+  productId String  @map("product_id")
+  quantity  Int
+  unitPrice Decimal @map("unit_price") @db.Decimal(10, 2)
+  lineTotal Decimal @map("line_total") @db.Decimal(10, 2)
+
+  sale       ProductSale            @relation(fields: [saleId], references: [id])
+  product    Product                @relation(fields: [productId], references: [id])
+  movements  InventoryMovement[]
+  commission ProductSaleCommission?
+
+  @@unique([saleId, productId])
+  @@index([productId])
+  @@map("product_sale_items")
+}
+
+/// Cómo se pagó (puede ser con varios métodos). Suman exactamente el total.
+model ProductSalePayment {
+  id     String        @id @default(uuid())
+  saleId String        @map("sale_id")
+  method PaymentMethod
+  amount Decimal       @db.Decimal(10, 2)
+
+  sale ProductSale @relation(fields: [saleId], references: [id])
+
+  @@index([saleId])
+  @@index([method])
+  @@map("product_sale_payments")
+}
+
+/// Comisión del vendedor por una línea: unidades × monto por unidad (copia de
+/// la configuración del día). Nace con la venta; pendiente → aprobada → pagada.
+model ProductSaleCommission {
+  id                 String           @id @default(uuid())
+  saleItemId         String           @unique @map("sale_item_id")
+  sellerId           String           @map("seller_id")
+  quantity           Int
+  amountPerUnit      Decimal          @map("amount_per_unit") @db.Decimal(10, 2)
+  amount             Decimal          @db.Decimal(10, 2)
+  status             CommissionStatus @default(pending)
+  approvedAt         DateTime?        @map("approved_at")
+  approvedById       String?          @map("approved_by_id")
+  paidAt             DateTime?        @map("paid_at")
+  paidById           String?          @map("paid_by_id")
+  rejectionReason    String?          @map("rejection_reason")
+  /// 'sale_voided' cuando la canceló la anulación de la venta.
+  systemCancelReason String?          @map("system_cancel_reason")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+
+  saleItem   ProductSaleItem @relation(fields: [saleItemId], references: [id])
+  seller     User            @relation("ProductSaleCommissionSeller", fields: [sellerId], references: [id])
+  approvedBy User?           @relation("ProductSaleCommissionApprovedBy", fields: [approvedById], references: [id])
+  paidBy     User?           @relation("ProductSaleCommissionPaidBy", fields: [paidById], references: [id])
+
+  @@index([sellerId, status])
+  @@index([status, createdAt(sort: Desc)])
+  @@map("product_sale_commissions")
+}

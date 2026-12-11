@@ -20,6 +20,10 @@ export interface StatePermissions {
   canUploadReceipt: Role[];
   canMarkAttended: Role[];
   canManageAttendees: Role[];
+  /** Cambiar el paquete de un tratamiento antes de su primera sesión (botón en la cita). */
+  canChangePackage: Role[];
+  /** Registrar a mano la comisión de una venta en cabina: sólo con la cita ya atendida. */
+  canRegisterCommission: Role[];
 }
 
 export interface StateVisibility {
@@ -92,6 +96,8 @@ const STATES_CONFIG: Record<AppointmentStatus, AppointmentStateConfig> = {
       canUploadReceipt: [Role.admin, Role.sales],
       canMarkAttended: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
       canManageAttendees: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
+      canChangePackage: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
+      canRegisterCommission: [],
     },
     visibility: {
       showWorkflowGuide: true,
@@ -141,6 +147,8 @@ const STATES_CONFIG: Record<AppointmentStatus, AppointmentStateConfig> = {
       canUploadReceipt: [Role.admin, Role.sales],
       canMarkAttended: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
       canManageAttendees: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
+      canChangePackage: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
+      canRegisterCommission: [],
     },
     visibility: {
       showWorkflowGuide: true,
@@ -190,6 +198,8 @@ const STATES_CONFIG: Record<AppointmentStatus, AppointmentStateConfig> = {
       canUploadReceipt: [Role.admin, Role.sales],
       canMarkAttended: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
       canManageAttendees: [Role.admin, Role.sales],
+      canChangePackage: [],
+      canRegisterCommission: [Role.admin, Role.medical_staff, Role.sales, Role.assistant],
     },
     visibility: {
       showWorkflowGuide: false, // Workflow completado
@@ -239,6 +249,8 @@ const STATES_CONFIG: Record<AppointmentStatus, AppointmentStateConfig> = {
       canUploadReceipt: [],
       canMarkAttended: [],
       canManageAttendees: [],
+      canChangePackage: [],
+      canRegisterCommission: [],
     },
     visibility: {
       showWorkflowGuide: false,
@@ -288,6 +300,8 @@ const STATES_CONFIG: Record<AppointmentStatus, AppointmentStateConfig> = {
       canUploadReceipt: [],
       canMarkAttended: [],
       canManageAttendees: [],
+      canChangePackage: [],
+      canRegisterCommission: [],
     },
     visibility: {
       showWorkflowGuide: false,
