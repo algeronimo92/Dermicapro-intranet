@@ -8,6 +8,7 @@ import { MailSettingsSection } from '../components/settings/MailSettingsSection'
 import { IntegrationsSection } from '../components/settings/IntegrationsSection';
 import { ProductCommissionSetting } from '../components/settings/ProductCommissionSetting';
 import { LeadTierSetting } from '../components/settings/LeadTierSetting';
+import { CrmIntegrationSettings } from '../components/CrmIntegrationSettings';
 
 const SettingsPage: React.FC = () => {
   const { mode, resolvedTheme, setMode } = useTheme();
@@ -289,7 +290,7 @@ const SettingsPage: React.FC = () => {
         {isAdmin && <MailSettingsSection />}
 
         {/* ── Integraciones (lectura de facturas con IA para Inventario) — solo admin ── */}
-        {isAdmin && <IntegrationsSection />}
+        {isAdmin && <><IntegrationsSection /><CrmIntegrationSettings /></>}
 
       </div>
     </div>
