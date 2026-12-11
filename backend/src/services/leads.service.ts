@@ -158,7 +158,7 @@ export interface LeadListResponse {
 export interface LeadSources {
   patients: {
     id: string; firstName: string; lastName: string; dni: string; phone: string | null; email: string | null;
-    sex: string; dateOfBirth: Date | null; createdAt: Date;
+    sex: string | null; dateOfBirth: Date | null; createdAt: Date;
   }[];
   packages: {
     id: string; patientId: string; serviceId: string; totalSessions: number; concludedAt: Date | null; createdAt: Date;
