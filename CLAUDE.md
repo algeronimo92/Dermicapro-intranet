@@ -164,7 +164,7 @@ App.tsx (routing) → Pages → Components
 **Core Models** (as defined in `prisma/schema.prisma`):
 - `Role` - Roles with permissions (RBAC)
 - `User` - System users with roles (admin, medical_staff, assistant, sales)
-- `Patient` - Customer records with DNI (Peruvian ID)
+- `Patient` - Customer records with DNI (Peruvian ID). CRM imports can omit date of birth and sex
 - `Service` - Treatment services (HIFU, laser, etc.). `unitPrice` is the price of one loose session without package discount ("Precio por sesión sin descuento" in the service form): it belongs to the service, one value for all its packages; required by the API (`parseServiceUnitPrice`), nullable in the DB only for a service that has none yet (it accepts no packages until it is filled). A service has **no commission** (the `commission*` columns are obsolete and unused: kept only because the deploy is blue-green and the previous version still reads them; `services.controller.ts` leaves them out of the responses with `omit`; a later deploy drops them)
 - `ServicePackage` - Purchasable variants of a `Service`: its own `price`, number of sessions and **its own commission** (`commissionType` `percentage` with `commissionRate`, or `fixed` with `commissionFixedAmount`; required and complete, 0 = pays no commission; never inherited from the service: `parsePackageCommission` in `services/commission.service.ts`). That commission is the **sales** table; a package has two more with the same shape for cabin staff (`cabinChangeCommission*`, `cabinSaleCommission*`; optional in the API, `parseCabinCommissions`; no type = pays nothing): see "Commission tables by role". A package cannot cost more than its loose sessions: `price <= sessions * Service.unitPrice`, also the 1-session one, which may cost less than the loose session but never more (API `services/servicePackagePricing.ts` `resolvePackagePricing`). `ServicePackage.unitPrice` is only a copy of `Service.unitPrice` kept by the API so the DB CHECK `service_packages_unit_price_covers_price` can still compare (a CHECK cannot look at another table): saving the service copies it to its non-deleted packages (rejected with the package's name if one would no longer fit, `assertPackagesFitUnitPrice`), and restoring a deleted package re-syncs and re-checks it. Service and package writes take turns with `lockServiceCatalog`. `unitPrice` sent in a package request is ignored
 - `ServiceInstance` - A package sold to a patient; tracks `totalSessions` vs `completedSessions`. `unitSessionPrice` is a snapshot of the catalog's price per loose session (the service's, read from the package's copy) taken when it is sold (`soldPackageSnapshot`, source `sale`; packages sold before the column got the catalog value, source `backfill`). Changing the catalog later does not change it
@@ -794,6 +794,38 @@ const dto = PaymentOrderFactory.createFromServiceInstanceIds(
 ```
 Other methods: `createSingleServiceInstancePaymentOrder`,
 `createConsolidatedPaymentOrder`, `createWithAutoPaymentDate`.
+
+### Receiving an Appointment from the CRM
+The CRM (`sugerencias-chat`) and this ERP are two parts of the same product. When
+a sales user books an appointment in the CRM, the CRM sends it here so it shows
+up on the ERP calendar like any other appointment.
+
+- `POST /api/integrations/crm/appointments` (multipart) and
+  `GET /api/integrations/crm/ping`, both under `routes/integrations.routes.ts`.
+- Auth is a Bearer token, not a staff JWT (`middlewares/integrationAuth.ts`). An
+  admin generates it in Configuración → "Integración con el CRM" and pastes it
+  in the CRM; it can be regenerated or deactivated there
+  (`services/crmIntegrationConfig.service.ts`, routes under
+  `/api/settings/crm-integration`, admin only). Only its SHA-256 hash is stored
+  (table `integration_configs`), so it is shown once. With no token generated
+  the endpoints answer `503`: closed by default.
+- `services/crmAppointment.service.ts` does everything in one transaction:
+  finds the patient by DNI or creates it, creates a new `ServiceInstance` for the
+  chosen `ServicePackage` and a `Session` with `sessionNumber: 1`, the
+  `Appointment` (`reserved`, `externalSource: 'crm'`), a note, and, if an advance
+  was declared, a `reservation` `Payment` with its receipt plus the increment of
+  `accountBalance`.
+- Idempotent on `externalId` (`@@unique([externalSource, externalId])`): a
+  repeated send returns the same appointment with `200` and creates nothing.
+- The appointment is attributed to the ERP user whose email matches the CRM
+  seller (so the commission is theirs); otherwise to the fallback user chosen
+  on that same settings section. With neither, the appointment is rejected.
+- A patient created this way has no `dateOfBirth` or `sex` (both nullable). The
+  UI labels it "Datos por completar"; manual creation still requires both.
+- Token and fallback user live in the database, not in environment variables,
+  on purpose: when the ERP becomes multi-tenant each business has its own.
+  `integration_configs` is separate from `system_settings` because
+  `GET /api/settings` returns every row of that table to any logged-in user.
 
 ### Managing Commissions
 Commissions have a workflow: pending → approved → paid
