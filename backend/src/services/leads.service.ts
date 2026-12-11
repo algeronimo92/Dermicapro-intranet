@@ -85,7 +85,7 @@ export interface Lead {
     dni: string;
     phone: string | null;
     email: string | null;
-    sex: string;
+    sex: string | null;
     age: number | null;
   };
   registeredAt: Date;
