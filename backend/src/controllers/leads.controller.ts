@@ -204,7 +204,7 @@ export function buildLeadsWorkbook(leads: readonly Lead[], title: string[]): Exc
     l.patient.dni,
     l.patient.phone ?? '',
     l.patient.email ?? '',
-    SEX_LABELS[l.patient.sex] ?? l.patient.sex,
+    l.patient.sex ? (SEX_LABELS[l.patient.sex] ?? l.patient.sex) : '',
     l.patient.age ?? '',
     excelDay(l.registeredAt),
     l.visits,
