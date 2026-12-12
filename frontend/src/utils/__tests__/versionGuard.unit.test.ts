@@ -60,7 +60,7 @@ describe('createVersionGuard', () => {
     const { guard, reload } = setup(null);
     await guard.checkNow();
     await guard.checkInBackground();
-    guard.onNavigation();
+    await guard.onNavigation();
     expect(reload).not.toHaveBeenCalled();
   });
 
@@ -70,7 +70,7 @@ describe('createVersionGuard', () => {
     expect(reload).not.toHaveBeenCalled();
     expect(guard.hasPendingUpdate()).toBe(true);
 
-    guard.onNavigation();
+    await guard.onNavigation();
     expect(reload).toHaveBeenCalledTimes(1);
     expect(guard.hasPendingUpdate()).toBe(false);
   });
@@ -78,8 +78,21 @@ describe('createVersionGuard', () => {
   it('cambiar de pantalla sin build nuevo no recarga', async () => {
     const { guard, reload } = setup('build-A');
     await guard.checkInBackground();
-    guard.onNavigation();
+    await guard.onNavigation();
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('detecta un build al navegar antes de la siguiente comprobación periódica', async () => {
+    const { guard, reload, setServer } = setup('build-A');
+    await guard.checkNow();
+    setServer('build-B');
+
+    await guard.onNavigation();
+    expect(guard.hasPendingUpdate()).toBe(true);
+    expect(reload).not.toHaveBeenCalled();
+
+    await guard.onNavigation();
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('un archivo del build que ya no existe recarga una sola vez', () => {
@@ -99,7 +112,7 @@ describe('fetchPublishedBuildId', () => {
     const fetchFn = jest.fn(respond(true, { buildId: 'build-B' }));
     await expect(fetchPublishedBuildId(fetchFn)).resolves.toBe('build-B');
     expect(fetchFn.mock.calls[0][0]).toMatch(/^\/version\.json\?t=\d+$/);
-    expect(fetchFn.mock.calls[0][1]).toEqual({ cache: 'no-store' });
+    expect(fetchFn.mock.calls[0][1]).toMatchObject({ cache: 'no-store' });
   });
 
   it('una respuesta con error o sin buildId es "no se sabe"', async () => {

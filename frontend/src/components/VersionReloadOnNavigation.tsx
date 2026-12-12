@@ -9,14 +9,12 @@ import { getVersionGuard } from '../startVersionGuard';
  */
 export function VersionReloadOnNavigation(): null {
   const { pathname } = useLocation();
-  const firstRender = useRef(true);
+  const previousPathname = useRef(pathname);
 
   useEffect(() => {
-    if (firstRender.current) {
-      firstRender.current = false;
-      return;
-    }
-    getVersionGuard()?.onNavigation();
+    if (previousPathname.current === pathname) return;
+    previousPathname.current = pathname;
+    void getVersionGuard()?.onNavigation();
   }, [pathname]);
 
   return null;

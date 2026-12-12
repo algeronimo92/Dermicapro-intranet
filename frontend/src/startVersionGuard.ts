@@ -1,7 +1,8 @@
 import { createVersionGuard, fetchPublishedBuildId, type VersionGuard } from './utils/versionGuard';
 
 /** Cada cuánto se pregunta al servidor con la app abierta. */
-const BACKGROUND_CHECK_MS = 10 * 60 * 1000;
+const BACKGROUND_CHECK_MS = 60 * 1000;
+const REFRESH_PARAM = '_dp_refresh';
 
 let guard: VersionGuard | null = null;
 
@@ -14,10 +15,22 @@ export function getVersionGuard(): VersionGuard | null {
 export function startVersionGuard(): void {
   if (guard || __BUILD_ID__ === 'dev') return;
 
+  const currentUrl = new URL(window.location.href);
+  if (currentUrl.searchParams.has(REFRESH_PARAM)) {
+    currentUrl.searchParams.delete(REFRESH_PARAM);
+    window.history.replaceState(window.history.state, '', currentUrl.href);
+  }
+
   guard = createVersionGuard({
     currentBuildId: __BUILD_ID__,
     fetchServerBuildId: () => fetchPublishedBuildId(),
-    reload: () => window.location.reload(),
+    reload: () => {
+      // Una URL nueva fuerza una solicitud del documento aunque el navegador
+      // conserve el HTML anterior para la URL original.
+      const refreshUrl = new URL(window.location.href);
+      refreshUrl.searchParams.set(REFRESH_PARAM, String(Date.now()));
+      window.location.replace(refreshUrl.href);
+    },
     storage: window.sessionStorage,
   });
   const active = guard;

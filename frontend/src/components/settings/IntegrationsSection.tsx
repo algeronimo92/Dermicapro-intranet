@@ -1,3 +1,4 @@
+import { CrmIntegrationSettings } from '../CrmIntegrationSettings';
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ExternalLink, FlaskConical, Info, Loader2, Plug, ScanText, Unplug } from 'lucide-react';
 import { Select } from '../Select';
@@ -369,6 +370,7 @@ function Section({ children }: { children: React.ReactNode }) {
         </p>
       </div>
       {children}
+      <CrmIntegrationSettings />
     </section>
   );
 }

@@ -53,7 +53,7 @@ const MIGRATION = fs.readFileSync(
 
 /** El trozo de la migración entre «-- nombre:inicio» y «-- nombre:fin», sin el punto y coma final. */
 function migrationBlock(name: string): string {
-  const match = MIGRATION.match(new RegExp(`-- ${name}:inicio\\n([\\s\\S]*?)-- ${name}:fin`));
+  const match = MIGRATION.replace(/\r\n/g, '\n').match(new RegExp(`-- ${name}:inicio\\n([\\s\\S]*?)-- ${name}:fin`));
   if (!match) throw new Error(`La migración ya no tiene el bloque «${name}»`);
   return match[1].trim().replace(/;\s*$/, '');
 }
