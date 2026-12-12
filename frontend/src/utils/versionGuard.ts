@@ -33,8 +33,8 @@ export interface VersionGuard {
   checkNow: () => Promise<void>;
   /** App en uso: si hay un build nuevo, lo deja pendiente. */
   checkInBackground: () => Promise<void>;
-  /** Cambio de pantalla: recarga si había un build nuevo pendiente. */
-  onNavigation: () => void;
+  /** Cambio de pantalla: aplica una actualización pendiente o busca una. */
+  onNavigation: () => Promise<void>;
   /** Falló la carga de un archivo del build (ya no existe): recarga una vez. */
   onChunkLoadError: () => boolean;
   hasPendingUpdate: () => boolean;
@@ -43,6 +43,7 @@ export interface VersionGuard {
 export function createVersionGuard(deps: VersionGuardDeps): VersionGuard {
   const { currentBuildId, fetchServerBuildId, reload, storage } = deps;
   let pendingBuildId: string | null = null;
+  let versionRequest: Promise<string | null> | null = null;
 
   /** Recarga hacia `target` salvo que ya lo hayamos intentado en esta pestaña. */
   const reloadTowards = (target: string): boolean => {
@@ -52,27 +53,32 @@ export function createVersionGuard(deps: VersionGuardDeps): VersionGuard {
     return true;
   };
 
-  const newerServerBuild = async (): Promise<string | null> => {
-    const serverBuildId = await fetchServerBuildId();
-    if (!serverBuildId || serverBuildId === currentBuildId) return null;
-    return serverBuildId;
+  const readServerBuild = (): Promise<string | null> => {
+    versionRequest ??= fetchServerBuildId().finally(() => { versionRequest = null; });
+    return versionRequest;
+  };
+
+  const checkInBackground = async (): Promise<void> => {
+    const serverBuildId = await readServerBuild();
+    if (serverBuildId) {
+      pendingBuildId = serverBuildId === currentBuildId ? null : serverBuildId;
+    }
   };
 
   return {
     async checkNow() {
-      const target = await newerServerBuild();
-      if (target) reloadTowards(target);
+      const target = await readServerBuild();
+      if (target && target !== currentBuildId) reloadTowards(target);
     },
-    async checkInBackground() {
-      const target = await newerServerBuild();
-      if (target) pendingBuildId = target;
-    },
-    onNavigation() {
-      if (pendingBuildId) {
-        const target = pendingBuildId;
-        pendingBuildId = null;
-        reloadTowards(target);
-      }
+    checkInBackground,
+    async onNavigation() {
+      const target = pendingBuildId;
+      pendingBuildId = null;
+      if (target && reloadTowards(target)) return;
+
+      // La pantalla nueva ya está abierta. Si la consulta detecta un cambio,
+      // la próxima navegación lo aplica sin interrumpir lo que se haga aquí.
+      await checkInBackground();
     },
     onChunkLoadError() {
       if (storage.getItem(CHUNK_RELOAD_KEY) === currentBuildId) return false;
@@ -88,8 +94,13 @@ export function createVersionGuard(deps: VersionGuardDeps): VersionGuard {
 export async function fetchPublishedBuildId(
   fetchFn: typeof fetch = fetch,
 ): Promise<string | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5_000);
   try {
-    const response = await fetchFn(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
+    const response = await fetchFn(`/version.json?t=${Date.now()}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
     if (!response.ok) return null;
     const body: unknown = await response.json();
     if (body && typeof body === 'object' && typeof (body as { buildId?: unknown }).buildId === 'string') {
@@ -98,5 +109,7 @@ export async function fetchPublishedBuildId(
     return null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeout);
   }
 }
